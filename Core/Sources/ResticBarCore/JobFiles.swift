@@ -1,0 +1,207 @@
+import CryptoKit
+import Foundation
+
+/// What the job files need from launchd. A test passes a stand-in.
+public protocol Launchctl {
+    func isLoaded(label: String) -> Bool
+    func bootstrap(file: URL) -> Bool
+    func bootout(label: String) -> Bool
+}
+
+/// The real launchd, reached through /bin/launchctl. Only its exit code is used.
+public struct SystemLaunchctl: Launchctl {
+    public init() {}
+
+    private var domain: String { "gui/\(getuid())" }
+
+    public func isLoaded(label: String) -> Bool { run(["print", "\(domain)/\(label)"]) }
+    public func bootstrap(file: URL) -> Bool { run(["bootstrap", domain, file.path]) }
+    public func bootout(label: String) -> Bool { run(["bootout", "\(domain)/\(label)"]) }
+
+    private func run(_ arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return false
+        }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+}
+
+/// The launchd job files, one for each set, written from the settings so that the schedule has one source.
+public struct JobFiles {
+    /// launchd's ProcessType for the jobs. nil leaves the key out.
+    public static let processType: String? = nil
+
+    public let locations: Locations
+    public let launchctl: Launchctl
+    /// The helper's own full path, which launchd starts.
+    public let helperPath: String
+
+    private var store: StateStore { StateStore(folder: locations.stateFolder) }
+
+    public init(locations: Locations, launchctl: Launchctl, helperPath: String) {
+        self.locations = locations
+        self.launchctl = launchctl
+        self.helperPath = helperPath
+    }
+
+    /// The job file of one set, as XML.
+    public func plist(for set: Settings.BackupSet) -> Data {
+        let log = locations.launchdLog(forSet: set.name).path
+        var job: [String: Any] = [
+            "Label": Locations.label(forSet: set.name),
+            // This is what makes macOS count the job as the app's.
+            "AssociatedBundleIdentifiers": Locations.bundleIdentifier,
+            "ProgramArguments": [helperPath, "run", set.name],
+            "StartCalendarInterval": set.schedule.map { entry -> [String: Int] in
+                var interval: [String: Int] = [:]
+                interval["Minute"] = entry.minute
+                interval["Hour"] = entry.hour
+                interval["Day"] = entry.day
+                interval["Weekday"] = entry.weekday
+                interval["Month"] = entry.month
+                return interval
+            },
+            // Time for restic to stop cleanly before launchd kills the job.
+            "ExitTimeOut": 60,
+            "StandardOutPath": log,
+            "StandardErrorPath": log,
+        ]
+        if let type = JobFiles.processType {
+            job["ProcessType"] = type
+        }
+        // A dictionary of strings, numbers and arrays always serializes.
+        return (try? PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)) ?? Data()
+    }
+
+    /// `jobs write`: one file for each set. A file is replaced only when its content would change.
+    /// A job file of the app whose set is gone from the settings is unloaded and deleted.
+    public func write(settings: Settings) -> [String] {
+        var said: [String] = []
+        let manager = FileManager.default
+        // launchd writes each job's own log file before the helper runs, so its folder has to be there.
+        for folder in [locations.logFolder, locations.stateFolder, locations.launchAgentsFolder] {
+            try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        for set in settings.sets {
+            let file = locations.jobFile(forSet: set.name)
+            let wanted = plist(for: set)
+            if manager.contents(atPath: file.path) == wanted {
+                said.append("unchanged: \(file.lastPathComponent)")
+                continue
+            }
+            do {
+                try wanted.write(to: file, options: .atomic)
+                said.append("written: \(file.lastPathComponent)")
+            } catch {
+                said.append("could not write \(file.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        let wantedNames = Set(settings.sets.map { locations.jobFile(forSet: $0.name).lastPathComponent })
+        for name in ownJobFiles() where !wantedNames.contains(name) {
+            let label = String(name.dropLast(".plist".count))
+            if launchctl.isLoaded(label: label) { _ = launchctl.bootout(label: label) }
+            try? manager.removeItem(at: locations.launchAgentsFolder.appendingPathComponent(name))
+            forget(label: label)
+            said.append("removed: \(name), its set is gone from the settings")
+        }
+        return said
+    }
+
+    /// `jobs load`: loads what isn't loaded. A loaded job whose file changed since it was loaded is unloaded
+    /// and loaded again, which stops a run in progress. An unchanged one is left alone.
+    public func load(settings: Settings) -> [String] {
+        var said: [String] = []
+        var hashes = loadedHashes()
+        for set in settings.sets {
+            let label = Locations.label(forSet: set.name)
+            let file = locations.jobFile(forSet: set.name)
+            guard let content = FileManager.default.contents(atPath: file.path) else {
+                said.append("no job file for \(set.name): run `jobs write` first")
+                continue
+            }
+            let hash = JobFiles.hash(content)
+            if launchctl.isLoaded(label: label) {
+                if hashes[label] == hash {
+                    said.append("already loaded: \(label)")
+                    continue
+                }
+                _ = launchctl.bootout(label: label)
+                // launchd takes a moment to let a job go.
+                for _ in 0..<50 where launchctl.isLoaded(label: label) {
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+            }
+            if launchctl.bootstrap(file: file) {
+                hashes[label] = hash
+                said.append("loaded: \(label)")
+            } else {
+                hashes[label] = nil
+                said.append("launchd refused to load \(label)")
+            }
+        }
+        save(hashes)
+        return said
+    }
+
+    /// `jobs unload`: unloads every job of the settings that is loaded.
+    public func unload(settings: Settings) -> [String] {
+        var said: [String] = []
+        var hashes = loadedHashes()
+        for set in settings.sets {
+            let label = Locations.label(forSet: set.name)
+            if launchctl.isLoaded(label: label) {
+                said.append(launchctl.bootout(label: label) ? "unloaded: \(label)" : "launchd refused to unload \(label)")
+            } else {
+                said.append("not loaded: \(label)")
+            }
+            hashes[label] = nil
+        }
+        save(hashes)
+        return said
+    }
+
+    /// `jobs status`: for each set, whether its job file exists and whether launchd has it loaded.
+    public func status(settings: Settings) -> [String] {
+        settings.sets.map { set in
+            let label = Locations.label(forSet: set.name)
+            let exists = FileManager.default.fileExists(atPath: locations.jobFile(forSet: set.name).path)
+            return "\(label): file \(exists ? "there" : "missing"), \(launchctl.isLoaded(label: label) ? "loaded" : "not loaded")"
+        }
+    }
+
+    // MARK: - what was loaded
+
+    private func ownJobFiles() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: locations.launchAgentsFolder.path)) ?? []
+        return names.filter { $0.hasPrefix(Locations.jobLabelPrefix) && $0.hasSuffix(".plist") }.sorted()
+    }
+
+    /// state/jobs.json: for each label, the SHA-256 of the job file that was loaded.
+    private func loadedHashes() -> [String: String] {
+        store.read([String: String].self, from: store.jobsFile) ?? [:]
+    }
+
+    private func save(_ hashes: [String: String]) {
+        try? store.makeFolder()
+        try? store.write(hashes, to: store.jobsFile)
+    }
+
+    private func forget(label: String) {
+        var hashes = loadedHashes()
+        guard hashes[label] != nil else { return }
+        hashes[label] = nil
+        save(hashes)
+    }
+
+    static func hash(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}

@@ -1,0 +1,29 @@
+#!/bin/bash
+# The stand-in for restic in the tests. A test copies it to a temporary folder as "restic" and puts files
+# beside it. The restic command is the first argument that is backup, unlock or snapshots; any other call
+# counts as "other". For that command:
+#   calls.log         every call appends its arguments here, one line for each call
+#   <command>.stdout  printed to stdout
+#   <command>.stderr  printed to stderr
+#   <command>.hold    if it exists: only the first line of <command>.stdout is printed, then the stand-in
+#                     waits until it gets SIGINT, appends INT to calls.log and exits 130
+#   <command>.kill    if it exists: the stand-in ends itself with SIGKILL after printing
+#   <command>.exit    the exit code; 0 if the file isn't there
+DIR=$(cd "$(dirname "$0")" && pwd)
+CMD=other
+for a in "$@"; do
+  case $a in
+    backup|unlock|snapshots) CMD=$a; break ;;
+  esac
+done
+echo "$*" >> "$DIR/calls.log"
+[ -f "$DIR/$CMD.stderr" ] && cat "$DIR/$CMD.stderr" >&2
+if [ -f "$DIR/$CMD.hold" ]; then
+  [ -f "$DIR/$CMD.stdout" ] && head -1 "$DIR/$CMD.stdout"
+  trap 'echo INT >> "$DIR/calls.log"; exit 130' INT
+  while :; do sleep 0.1; done
+fi
+[ -f "$DIR/$CMD.stdout" ] && cat "$DIR/$CMD.stdout"
+[ -f "$DIR/$CMD.kill" ] && kill -KILL $$
+if [ -f "$DIR/$CMD.exit" ]; then exit "$(cat "$DIR/$CMD.exit")"; fi
+exit 0

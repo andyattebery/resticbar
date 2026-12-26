@@ -1,0 +1,109 @@
+import Foundation
+
+/// What the helper is doing for one set right now: run-<set>.json.
+public struct RunState: Codable, Equatable {
+    public enum Phase: String, Codable {
+        case waiting
+        case running
+    }
+
+    public var set: String
+    public var started: Date
+    public var phase: Phase
+    /// When this phase began.
+    public var since: Date
+    /// Absent until restic's first status line.
+    public var progress: ResticStatus?
+}
+
+/// A set's last finished run: last-<set>.json.
+public struct LastResult: Codable, Equatable {
+    public struct UnreadableItem: Codable, Equatable {
+        public var item: String
+        public var message: String
+    }
+
+    public struct Unreadable: Codable, Equatable {
+        /// How many items restic couldn't read in all.
+        public var count: Int
+        /// The first of them, at most `LastResult.maxUnreadableItems`.
+        public var items: [UnreadableItem]
+    }
+
+    public static let maxUnreadableItems = 500
+
+    public var set: String
+    public var started: Date
+    public var ended: Date
+    public var outcome: Outcome
+    /// Absent when restic didn't run, or when a signal ended it.
+    public var resticExitCode: Int32?
+    public var message: String
+    public var unreadable: Unreadable
+    /// Absent when restic stored nothing.
+    public var stored: ResticSummary?
+    /// When the set last had a run that ended `ok`.
+    public var lastOk: Date?
+}
+
+/// The newest backup of each set as the repository lists it: repository.json.
+public struct RepositoryState: Codable, Equatable {
+    public struct SetState: Codable, Equatable {
+        public var time: Date
+        public var snapshotId: String
+    }
+
+    /// When the repository last answered.
+    public var asked: Date?
+    /// When an asking failed. The next good asking removes it.
+    public var askFailed: Date?
+    public var sets: [String: SetState]
+
+    public init(asked: Date? = nil, askFailed: Date? = nil, sets: [String: SetState] = [:]) {
+        self.asked = asked
+        self.askFailed = askFailed
+        self.sets = sets
+    }
+}
+
+/// The state folder. A file is never changed in place: the new content is written beside it
+/// and renamed over it, so a reader sees the old file or the new one, never half of one.
+public struct StateStore {
+    public let folder: URL
+
+    public init(folder: URL) {
+        self.folder = folder
+    }
+
+    public func makeFolder() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    public func runFile(set: String) -> URL { folder.appendingPathComponent("run-\(set).json") }
+    public func lastFile(set: String) -> URL { folder.appendingPathComponent("last-\(set).json") }
+    public var repositoryFile: URL { folder.appendingPathComponent("repository.json") }
+    public var jobsFile: URL { folder.appendingPathComponent("jobs.json") }
+    public func setLockFile(set: String) -> URL { folder.appendingPathComponent("run-\(set).lock") }
+    public var runLockFile: URL { folder.appendingPathComponent("run.lock") }
+    public var sharedLockFile: URL { folder.appendingPathComponent(".lock") }
+
+    public func read<T: Decodable>(_ type: T.Type, from file: URL) -> T? {
+        guard let data = FileManager.default.contents(atPath: file.path) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(type, from: data)
+    }
+
+    public func write<T: Encodable>(_ value: T, to file: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var data = try encoder.encode(value)
+        data.append(0x0A)
+        try data.write(to: file, options: .atomic)
+    }
+
+    public func remove(_ file: URL) {
+        try? FileManager.default.removeItem(at: file)
+    }
+}

@@ -1,0 +1,358 @@
+import XCTest
+@testable import ResticBarCore
+
+/// A whole run, from start to end, against the stand-in for restic.
+final class BackupRunTests: XCTestCase {
+    private var home: TestHome!
+    private var power: FakePower!
+    private var awake: FakeKeepAwake!
+
+    private let statusLine = #"{"message_type":"status","percent_done":0.42,"seconds_remaining":180,"bytes_done":420,"total_bytes":1000,"files_done":4,"total_files":10}"#
+    private let summaryLine = #"{"message_type":"summary","files_new":3,"files_changed":1,"data_added":300,"total_files_processed":40,"total_bytes_processed":4000,"total_duration":12.5,"snapshot_id":"0123abcd0123abcd"}"#
+
+    override func setUpWithError() throws {
+        home = try TestHome()
+        power = FakePower()
+        awake = FakeKeepAwake()
+    }
+
+    override func tearDown() {
+        home.remove()
+    }
+
+    private func makeRun(_ set: String = "home") -> BackupRun {
+        BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake))
+    }
+
+    private func last(_ set: String = "home") -> LastResult? {
+        home.store.read(LastResult.self, from: home.store.lastFile(set: set))
+    }
+
+    private func runState() -> RunState? {
+        home.store.read(RunState.self, from: home.store.runFile(set: "home"))
+    }
+
+    private func repository() -> RepositoryState? {
+        home.store.read(RepositoryState.self, from: home.store.repositoryFile)
+    }
+
+    private func exists(_ file: URL) -> Bool {
+        FileManager.default.fileExists(atPath: file.path)
+    }
+
+    /// The commands the stand-in was called with, in order.
+    private func commands() -> [String] {
+        home.calls().map { String($0.split(separator: " ").first ?? "") }
+    }
+
+    private func goodBackup() throws {
+        try home.fake("backup.stdout", statusLine + "\n" + summaryLine + "\n")
+    }
+
+    // MARK: - good runs
+
+    func testAGoodRun() throws {
+        try home.fake("backup.stdout", fixture: "backup-ok.stdout")
+        try home.fake("backup.stderr", fixture: "backup-ok.stderr")
+        XCTAssertEqual(makeRun().run(), 0)
+
+        XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
+        let settings = try home.settings()
+        XCTAssertEqual(home.calls()[1], ResticCommand.backup(settings: settings, set: settings.sets[0]).arguments.joined(separator: " "))
+        XCTAssertEqual(home.calls()[2], ResticCommand.snapshots(settings: settings, latestOnly: true).arguments.joined(separator: " "))
+
+        let result = try XCTUnwrap(last())
+        XCTAssertEqual(result.outcome, .ok)
+        XCTAssertEqual(result.resticExitCode, 0)
+        XCTAssertEqual(result.stored?.totalFilesProcessed, 70)
+        XCTAssertFalse(result.stored?.snapshotId?.isEmpty ?? true)
+        XCTAssertEqual(result.lastOk, result.ended)
+        XCTAssertEqual(result.unreadable.count, 0)
+        XCTAssertFalse(exists(home.store.runFile(set: "home")))
+        XCTAssertEqual(repository()?.sets["home"]?.snapshotId, "0123abcd0123abcd")
+        XCTAssertNil(repository()?.askFailed)
+        XCTAssertEqual(awake.begun, 1)
+        XCTAssertEqual(awake.ended, 1)
+        XCTAssertTrue(home.log().contains("home ended: ok"))
+    }
+
+    func testProgressIsSeenWhileResticRuns() throws {
+        try goodBackup()
+        try home.fake("backup.hold", "")
+        let run = makeRun()
+        let done = expectation(description: "the run ends")
+        var code: Int32 = -1
+        Thread.detachNewThread {
+            code = run.run()
+            done.fulfill()
+        }
+        XCTAssertTrue(eventually { self.runState()?.progress != nil })
+        let state = try XCTUnwrap(runState())
+        XCTAssertEqual(state.phase, .running)
+        XCTAssertEqual(state.progress, ResticStatus(percentDone: 0.42, secondsRemaining: 180, bytesDone: 420, totalBytes: 1000,
+                                                    filesDone: 4, totalFiles: 10, errorCount: 0))
+        run.cancel()
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(code, 0)
+    }
+
+    func testOnBatteryTheMacIsNotKeptAwake() throws {
+        try goodBackup()
+        power.onMains = false
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertEqual(awake.begun, 0)
+        XCTAssertEqual(awake.ended, 0)
+    }
+
+    func testTheProtectedFolderDoesNotExist() throws {
+        try goodBackup()
+        XCTAssertFalse(exists(home.locations.protectedFolder))
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+    }
+
+    func testUnlockFailsAndTheBackupGoesOn() throws {
+        try goodBackup()
+        try home.fake("unlock.exit", "1")
+        try home.fake("unlock.stderr", "Fatal: unable to open the repository\n")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertTrue(home.log().contains("restic unlock failed"))
+        XCTAssertTrue(home.log().contains("restic unlock: Fatal: unable to open the repository"))
+    }
+
+    /// A message of several lines is in the result whole, and in the log's line for the end with its first line.
+    func testTheLogsLineForTheEndHoldsTheMessagesFirstLine() throws {
+        try home.fake("backup.stderr", fixture: "backup-locked.stderr")
+        try home.fake("backup.exit", "11")
+        try home.fake("snapshots.stderr", fixture: "backup-locked.stderr")
+        try home.fake("snapshots.exit", "11")
+        XCTAssertEqual(makeRun().run(), 11)
+        XCTAssertTrue(try XCTUnwrap(last()).message.contains("\nlock was created at"))
+        let ends = home.log().split(separator: "\n").filter { $0.contains(" home ended: ") }
+        XCTAssertEqual(ends.count, 1)
+        XCTAssertTrue(ends[0].hasSuffix("by alex (UID 501, GID 20)"))
+        // What restic said when the repository was asked is in the log as text, not as JSON.
+        XCTAssertTrue(home.log().contains("home restic snapshots: unable to create lock in backend"))
+        XCTAssertFalse(home.log().contains("message_type"))
+    }
+
+    // MARK: - failures
+
+    func testUnreadable() throws {
+        try home.fake("backup.stdout", fixture: "backup-unreadable.stdout")
+        try home.fake("backup.stderr", fixture: "backup-unreadable.stderr")
+        try home.fake("backup.exit", "3")
+        XCTAssertEqual(makeRun().run(), 3)
+        let result = try XCTUnwrap(last())
+        XCTAssertEqual(result.outcome, .unreadable)
+        XCTAssertEqual(result.resticExitCode, 3)
+        XCTAssertEqual(result.unreadable.count, 2)
+        XCTAssertEqual(result.unreadable.items.map { $0.item }.sorted(),
+                       ["/private/tmp/resticbar-fixtures/data/a/file-0.txt", "/private/tmp/resticbar-fixtures/data/b/file-1.txt"])
+        XCTAssertNotNil(result.stored?.snapshotId)
+        XCTAssertNil(result.lastOk)
+        XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
+    }
+
+    func testEachFailureWithARecording() throws {
+        let cases: [(String, Outcome)] = [("backup-no-repository", .noRepository), ("backup-locked", .locked),
+                                          ("backup-wrong-password", .wrongPassword), ("backup-unreachable", .failed)]
+        for (fixture, outcome) in cases {
+            home.remove()
+            home = try TestHome()
+            let code = try fixtureExitCode(fixture)
+            try home.fake("backup.stdout", fixture: fixture + ".stdout")
+            try home.fake("backup.stderr", fixture: fixture + ".stderr")
+            try home.fake("backup.exit", "\(code)")
+            XCTAssertEqual(makeRun().run(), code, fixture)
+            let result = try XCTUnwrap(last(), fixture)
+            XCTAssertEqual(result.outcome, outcome, fixture)
+            XCTAssertEqual(result.resticExitCode, code, fixture)
+            XCTAssertFalse(result.message.isEmpty, "\(fixture) has no message")
+            XCTAssertNil(result.stored, fixture)
+        }
+    }
+
+    func testFailuresWithoutAnyOutput() throws {
+        for code: Int32 in [2, 99] {
+            home.remove()
+            home = try TestHome()
+            try home.fake("backup.exit", "\(code)")
+            XCTAssertEqual(makeRun().run(), code)
+            XCTAssertEqual(last()?.outcome, .failed)
+            XCTAssertEqual(last()?.resticExitCode, code)
+        }
+    }
+
+    func testResticEndedByASignal() throws {
+        try home.fake("backup.stdout", statusLine + "\n")
+        try home.fake("backup.kill", "")
+        XCTAssertEqual(makeRun().run(), 1)
+        let result = try XCTUnwrap(last())
+        XCTAssertEqual(result.outcome, .failed)
+        XCTAssertEqual(result.message, "restic was ended by signal 9")
+        XCTAssertNil(result.resticExitCode)
+    }
+
+    func testNoFullDiskAccess() throws {
+        try goodBackup()
+        try FileManager.default.createDirectory(at: home.locations.protectedFolder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: home.locations.protectedFolder.path)
+        XCTAssertEqual(makeRun().run(), 40)
+        XCTAssertEqual(last()?.outcome, .noFullDiskAccess)
+        XCTAssertNil(last()?.resticExitCode)
+        // restic isn't started for the backup. The repository is still asked: that reads no protected folder.
+        XCTAssertEqual(commands(), ["snapshots"])
+        XCTAssertEqual(awake.begun, 0)
+    }
+
+    func testWrongSettings() throws {
+        var object = home.settingsObject()
+        object["colour"] = "blue"
+        try home.writeSettings(object)
+        XCTAssertEqual(makeRun().run(), 41)
+        let result = try XCTUnwrap(last())
+        XCTAssertEqual(result.outcome, .badSettings)
+        XCTAssertTrue(result.message.contains("\"colour\""))
+        XCTAssertTrue(home.calls().isEmpty)
+        XCTAssertNil(repository())
+    }
+
+    func testAnUnknownSet() throws {
+        try goodBackup()
+        XCTAssertEqual(makeRun("nosuch").run(), 41)
+        XCTAssertFalse(exists(home.store.lastFile(set: "nosuch")))
+        XCTAssertFalse(exists(home.store.setLockFile(set: "nosuch")))
+        XCTAssertTrue(home.calls().isEmpty)
+        XCTAssertTrue(home.log().contains("nosuch the settings have no set of this name"))
+    }
+
+    func testANameThatIsNotASetsName() throws {
+        XCTAssertEqual(makeRun("../x").run(), 64)
+        XCTAssertFalse(exists(home.locations.stateFolder))
+    }
+
+    // MARK: - cancel, waiting, and runs that died
+
+    func testCancelledWhileRunning() throws {
+        try goodBackup()
+        try home.fake("backup.hold", "")
+        let run = makeRun()
+        let done = expectation(description: "the run ends")
+        var code: Int32 = -1
+        Thread.detachNewThread {
+            code = run.run()
+            done.fulfill()
+        }
+        XCTAssertTrue(eventually { self.runState()?.progress != nil })
+        run.cancel()
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(last()?.outcome, .cancelled)
+        XCTAssertEqual(home.calls().last, "INT")
+        XCTAssertFalse(commands().contains("snapshots"))
+        XCTAssertFalse(exists(home.store.runFile(set: "home")))
+        XCTAssertEqual(awake.ended, 1)
+    }
+
+    func testCancelledWhileItWaitsForItsTurn() throws {
+        try goodBackup()
+        try home.store.makeFolder()
+        let other = try XCTUnwrap(FileLock.tryLock(at: home.store.runLockFile))
+        let run = makeRun()
+        let done = expectation(description: "the run ends")
+        var code: Int32 = -1
+        Thread.detachNewThread {
+            code = run.run()
+            done.fulfill()
+        }
+        XCTAssertTrue(eventually { self.runState()?.phase == .waiting })
+        run.cancel()
+        wait(for: [done], timeout: 15)
+        other.unlock()
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(last()?.outcome, .cancelled)
+        XCTAssertTrue(home.calls().isEmpty)
+        XCTAssertFalse(exists(home.store.runFile(set: "home")))
+    }
+
+    func testOneAtATime() throws {
+        try goodBackup()
+        try home.store.makeFolder()
+        let other = try XCTUnwrap(FileLock.tryLock(at: home.store.runLockFile))
+        let run = makeRun()
+        let done = expectation(description: "the run ends")
+        Thread.detachNewThread {
+            _ = run.run()
+            done.fulfill()
+        }
+        XCTAssertTrue(eventually { self.runState()?.phase == .waiting })
+        XCTAssertTrue(home.calls().isEmpty)
+        other.unlock()
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
+    }
+
+    func testTheSetIsAlreadyBeingWorkedOn() throws {
+        try goodBackup()
+        try home.store.makeFolder()
+        let other = try XCTUnwrap(FileLock.tryLock(at: home.store.setLockFile(set: "home")))
+        XCTAssertEqual(makeRun().run(), 0)
+        other.unlock()
+        XCTAssertNil(last())
+        XCTAssertTrue(home.calls().isEmpty)
+        XCTAssertFalse(exists(home.store.runFile(set: "home")))
+    }
+
+    func testARunThatDied() throws {
+        try goodBackup()
+        try home.store.makeFolder()
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        try home.store.write(RunState(set: "home", started: began, phase: .running, since: began, progress: nil),
+                             to: home.store.runFile(set: "home"))
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertTrue(home.log().contains("home the run that started 2027-01-15T08:00:00Z was interrupted"))
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertFalse(exists(home.store.runFile(set: "home")))
+    }
+
+    func testLastOkIsCarriedOverAFailure() throws {
+        try goodBackup()
+        XCTAssertEqual(makeRun().run(), 0)
+        let good = try XCTUnwrap(last()?.lastOk)
+        try home.fake("backup.stdout", "")
+        try home.fake("backup.exit", "1")
+        XCTAssertEqual(makeRun().run(), 1)
+        XCTAssertEqual(last()?.outcome, .failed)
+        XCTAssertEqual(last()?.lastOk, good)
+    }
+
+    // MARK: - asking the repository
+
+    func testTheAskingFails() throws {
+        try goodBackup()
+        XCTAssertEqual(makeRun().run(), 0)
+        let before = try XCTUnwrap(repository())
+        XCTAssertNotNil(before.sets["home"])
+        try home.fake("snapshots.exit", "1")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        let after = try XCTUnwrap(repository())
+        XCTAssertEqual(after.asked, before.asked)
+        XCTAssertEqual(after.sets, before.sets)
+        XCTAssertNotNil(after.askFailed)
+    }
+
+    func testTheFirstAskingFails() throws {
+        try goodBackup()
+        try home.fake("snapshots.exit", "1")
+        XCTAssertEqual(makeRun().run(), 0)
+        let state = try XCTUnwrap(repository())
+        XCTAssertNil(state.asked)
+        XCTAssertTrue(state.sets.isEmpty)
+        XCTAssertNotNil(state.askFailed)
+    }
+}

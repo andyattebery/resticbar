@@ -1,0 +1,169 @@
+import Foundation
+import XCTest
+@testable import ResticBarCore
+
+/// A temporary home folder with settings for a set called "home", and the stand-in for restic.
+final class TestHome {
+    let root: URL
+    let locations: Locations
+    let resticFolder: URL
+    let dataFolder: URL
+
+    var store: StateStore { StateStore(folder: locations.stateFolder) }
+    var restic: String { resticFolder.appendingPathComponent("restic").path }
+
+    init() throws {
+        let manager = FileManager.default
+        // The real path, so that it compares equal to what a child process reports.
+        root = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath()
+            .appendingPathComponent("resticbar-tests-\(UUID().uuidString)", isDirectory: true)
+        var made = Locations(home: root)
+        // Not there, so a run counts Full Disk Access as given.
+        made.protectedFolder = root.appendingPathComponent("protected", isDirectory: true)
+        locations = made
+        resticFolder = root.appendingPathComponent("fake", isDirectory: true)
+        dataFolder = root.appendingPathComponent("data", isDirectory: true)
+        for folder in [locations.supportFolder, resticFolder, dataFolder, root.appendingPathComponent("secrets")] {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let standIn = try XCTUnwrap(Bundle.module.url(forResource: "fake-restic", withExtension: nil))
+        try manager.copyItem(at: standIn, to: resticFolder.appendingPathComponent("restic"))
+        try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: restic)
+        for name in ["secrets/repository", "secrets/password", "excludes"] {
+            try Data("x\n".utf8).write(to: root.appendingPathComponent(name))
+        }
+        try writeSettings(settingsObject())
+        try fake("snapshots.stdout", ownSnapshots())
+    }
+
+    func remove() {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locations.protectedFolder.path)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// Good settings as a JSON object, for a test to change before it writes them.
+    func settingsObject() -> [String: Any] {
+        [
+            "version": 1,
+            "restic": restic,
+            "repository": [
+                "addressFile": "~/secrets/repository",
+                "passwordFile": "~/secrets/password",
+                "host": "example-mac",
+                "lockWaitMinutes": 360,
+            ],
+            "sets": [[
+                "name": "home",
+                "title": "Home",
+                "paths": ["~/data"],
+                "excludeFiles": ["~/excludes"],
+                "skipCloudOnlyFiles": true,
+                "schedule": [["minute": 0]],
+            ]],
+        ]
+    }
+
+    func writeSettings(_ object: [String: Any]) throws {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: locations.settingsFile)
+    }
+
+    func settings() throws -> Settings {
+        guard case .ok(let settings) = SettingsReader.read(locations: locations) else {
+            throw TestFailure(what: "the test's own settings are wrong")
+        }
+        return settings
+    }
+
+    /// A file beside the stand-in for restic.
+    func fake(_ name: String, _ content: String) throws {
+        try Data(content.utf8).write(to: resticFolder.appendingPathComponent(name))
+    }
+
+    func fake(_ name: String, fixture: String) throws {
+        try fixtureData(fixture).write(to: resticFolder.appendingPathComponent(name))
+    }
+
+    /// What the stand-in was called with, one entry for each call.
+    func calls() -> [String] {
+        let text = (try? String(contentsOf: resticFolder.appendingPathComponent("calls.log"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").map(String.init)
+    }
+
+    /// A list as `restic snapshots --json` prints it, with one backup of this home's set.
+    func ownSnapshots() -> String {
+        """
+        [{"time":"2026-01-05T15:00:03.123456789-06:00","paths":["\(dataFolder.path)"],"hostname":"example-mac","id":"0123abcd0123abcd","short_id":"0123abcd"}]
+
+        """
+    }
+
+    func log() -> String {
+        (try? String(contentsOf: locations.logFile, encoding: .utf8)) ?? ""
+    }
+}
+
+struct TestFailure: Error {
+    let what: String
+}
+
+func fixtureURL(_ name: String) throws -> URL {
+    let folder = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures", isDirectory: true)
+    return folder.appendingPathComponent(name)
+}
+
+func fixtureData(_ name: String) throws -> Data {
+    try Data(contentsOf: fixtureURL(name))
+}
+
+func fixtureLines(_ name: String) throws -> [String] {
+    String(decoding: try fixtureData(name), as: UTF8.self).split(separator: "\n").map(String.init)
+}
+
+func fixtureExitCode(_ name: String) throws -> Int32 {
+    let text = String(decoding: try fixtureData(name + ".exit"), as: UTF8.self)
+    return try XCTUnwrap(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+}
+
+/// Waits until a condition holds, for at most a few seconds.
+func eventually(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
+    let end = Date().addingTimeInterval(timeout)
+    while Date() < end {
+        if condition() { return true }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    return condition()
+}
+
+final class FakePower: PowerSource {
+    var onMains: Bool
+    init(onMains: Bool = true) { self.onMains = onMains }
+    func isOnMains() -> Bool { onMains }
+}
+
+final class FakeKeepAwake: KeepAwake {
+    var begun = 0
+    var ended = 0
+    func begin() { begun += 1 }
+    func end() { ended += 1 }
+}
+
+final class FakeLaunchctl: Launchctl {
+    var loaded: Set<String> = []
+    var calls: [String] = []
+
+    func isLoaded(label: String) -> Bool { loaded.contains(label) }
+
+    func bootstrap(file: URL) -> Bool {
+        let label = String(file.lastPathComponent.dropLast(".plist".count))
+        calls.append("bootstrap \(label)")
+        loaded.insert(label)
+        return true
+    }
+
+    func bootout(label: String) -> Bool {
+        calls.append("bootout \(label)")
+        loaded.remove(label)
+        return true
+    }
+}

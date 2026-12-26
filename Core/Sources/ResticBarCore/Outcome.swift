@@ -1,0 +1,49 @@
+/// How a run of one set ended.
+public enum Outcome: String, Codable, Equatable {
+    case ok
+    case unreadable
+    case noRepository = "no-repository"
+    case locked
+    case wrongPassword = "wrong-password"
+    case cancelled
+    case failed
+    case noFullDiskAccess = "no-full-disk-access"
+    case badSettings = "bad-settings"
+    case interrupted
+
+    /// restic's exit code as an outcome. An exit code that isn't known is a failure, as restic's documentation asks.
+    public init(resticExitCode code: Int32) {
+        switch code {
+        case 0: self = .ok
+        case 3: self = .unreadable
+        case 10: self = .noRepository
+        case 11: self = .locked
+        case 12: self = .wrongPassword
+        case 130: self = .cancelled
+        default: self = .failed
+        }
+    }
+
+    public var isFailure: Bool {
+        switch self {
+        case .ok, .cancelled, .interrupted: return false
+        case .unreadable, .noRepository, .locked, .wrongPassword, .failed, .noFullDiskAccess, .badSettings: return true
+        }
+    }
+
+    public static let exitNoFullDiskAccess: Int32 = 40
+    public static let exitBadSettings: Int32 = 41
+    public static let exitUsage: Int32 = 64
+
+    /// What `resticbar-helper run` exits with. `resticExitCode` is nil when restic didn't run or a signal ended it.
+    public func helperExitCode(resticExitCode: Int32?) -> Int32 {
+        switch self {
+        case .ok, .cancelled, .interrupted: return 0
+        case .noFullDiskAccess: return Outcome.exitNoFullDiskAccess
+        case .badSettings: return Outcome.exitBadSettings
+        case .unreadable, .noRepository, .locked, .wrongPassword, .failed:
+            if let code = resticExitCode, code != 0 { return code }
+            return 1
+        }
+    }
+}

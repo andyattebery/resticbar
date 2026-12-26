@@ -6,12 +6,12 @@ It is made for one person's own Mac: built from source and signed with the owner
 
 How the code does this is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Status: nothing is built yet
+## Status: the background program is built
 
 | Part | Built |
 |---|---|
-| It runs the backups | no |
-| The command line | no |
+| It runs the backups | yes, without the pause |
+| The command line | yes |
 | It shows the status | no |
 | It shows errors from the Mac's side | no |
 | It shows results from the server's side | no |
@@ -80,7 +80,7 @@ A menu bar item, with a window behind it:
   - a repository that stayed locked;
   - a wrong password;
   - no repository at the address;
-  - a destination that wasn't reached, or any other failure, in restic's own words.
+  - a destination that wasn't reached, or any other failure, in restic's own words. restic keeps trying to reach the destination for about 15 minutes before it gives up.
 - Missing Full Disk Access is said as that, not as thousands of unreadable files. restic isn't started for that run.
 - A settings file that is missing or wrong is said as that, with what is wrong. No set is backed up until it is fixed.
 - A failure shows in the icon, as a macOS notification, and as a [Pushover](https://pushover.net) message on the phone.
@@ -90,6 +90,7 @@ A menu bar item, with a window behind it:
   - Wrong settings are the exception: they can't reach the phone, because the Pushover keys are named in the settings.
 - A failure that lasts is reported once, not at every run, and once more when a run is good again.
 - A cancelled run isn't a failure. Neither is a run that a restart of the Mac cut off.
+- Until the menu bar item is built, a failed run is in the background program's state files and in its log only.
 
 **What it can't report:** that it isn't running at all. Something outside the Mac should watch that new backups keep arriving, such as an alert on the repository's side.
 

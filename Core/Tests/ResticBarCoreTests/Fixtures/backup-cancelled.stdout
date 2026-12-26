@@ -1,0 +1,6 @@
+{"message_type":"status","seconds_elapsed":1,"seconds_remaining":2,"percent_done":0.26963351567586263,"total_files":30,"files_done":6,"total_bytes":314572800,"bytes_done":84819370,"current_files":["/private/tmp/resticbar-fixtures/big/big-09.bin","/private/tmp/resticbar-fixtures/big/big-10.bin"]}
+{"message_type":"status","seconds_elapsed":2,"seconds_remaining":5,"percent_done":0.26963351567586263,"total_files":30,"files_done":7,"total_bytes":314572800,"bytes_done":84819370}
+{"message_type":"status","seconds_elapsed":3,"seconds_remaining":8,"percent_done":0.26963351567586263,"total_files":30,"files_done":7,"total_bytes":314572800,"bytes_done":84819370}
+{"message_type":"status","seconds_elapsed":4,"seconds_remaining":10,"percent_done":0.26963351567586263,"total_files":30,"files_done":7,"total_bytes":314572800,"bytes_done":84819370}
+{"message_type":"status","seconds_elapsed":5,"seconds_remaining":13,"percent_done":0.26963351567586263,"total_files":30,"files_done":7,"total_bytes":314572800,"bytes_done":84819370}
+{"message_type":"status","seconds_elapsed":6,"seconds_remaining":16,"percent_done":0.26963351567586263,"total_files":30,"files_done":7,"total_bytes":314572800,"bytes_done":84819370}

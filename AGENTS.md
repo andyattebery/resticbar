@@ -35,3 +35,5 @@ Required artifact: the output of the owner's check for private names, run over w
 - The Xcode project is generated. Change `project.yml`, never a `.xcodeproj`. Xcode builds the app: nothing puts a bundle together by hand.
 - Whatever reads restic's output has a test with recorded output. Whatever starts restic has a test with the stand-in for restic.
 - Nothing may rest on a permission that an older macOS carried over. A fresh grant has to be enough.
+- The tests: `swift test --package-path Core`. A new test is seen to fail once, with the code it tests broken, before it counts.
+- The build: `xcodegen generate`, then the `xcodebuild` line in `docs/ARCHITECTURE.md`, "Build and signing". Both need Xcode, not only its command line tools.
