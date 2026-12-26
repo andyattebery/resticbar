@@ -1,0 +1,37 @@
+# ResticBar
+
+A macOS menu bar app that runs restic backups and shows their status.
+
+## Read both documents first
+
+- `docs/SPEC.md`: what the app does.
+- `docs/ARCHITECTURE.md`: how the code is built.
+
+Triggered by: any work in this repo.
+Required artifact: before the first change, quote the line that starts `## Status:` from each of the two. No quotes = not read = don't start.
+
+## The documents lead
+
+- A change to what the app does starts in `docs/SPEC.md`. A change to how the code is built starts in `docs/ARCHITECTURE.md`. The code and the document change in the same commit.
+- Code that disagrees with a document is a bug in one of the two. Fix that one. Don't work around it.
+- Both say what is true now. A part that isn't built is marked as not built. No history, no progress notes, no dates of runs.
+- `docs/ARCHITECTURE.md` ends with a table of what the design assumes and hasn't run yet. Before building on a row, test it. Then move it to "What has been shown to work", or change the design.
+
+## This repo is public
+
+- Nothing private is in any file: no real host name, domain, address, home folder path, login name of a Mac, e-mail address, key or token. The one exception is the GitHub account's name in the app's identifier.
+- Examples use `example.com`, `backup.example.com`, `192.0.2.10`, a Mac called `example-mac`, a user called `alex`, and paths that start with `~/`.
+- restic output recorded for tests comes from a made-up folder that a script in this repo makes. Never from a real home folder: its file names would be published.
+- `tasks/` and `plans/` are working notes. They are ignored and never committed.
+
+Triggered by: a commit.
+Required artifact: the output of the owner's check for private names, run over what is staged, with `HITS: 0` in it. The check and its list of names are kept outside this repo, because that list can't be public. If you don't know where the check is, ask the owner. No output = don't commit.
+
+## Rules for the code
+
+- restic does the backup. Nothing here reads, writes or checks a repository itself.
+- Only the background program starts restic, and only `ResticCommand` builds restic's arguments.
+- No third-party packages. The build downloads nothing.
+- The Xcode project is generated. Change `project.yml`, never a `.xcodeproj`. Xcode builds the app: nothing puts a bundle together by hand.
+- Whatever reads restic's output has a test with recorded output. Whatever starts restic has a test with the stand-in for restic.
+- Nothing may rest on a permission that an older macOS carried over. A fresh grant has to be enough.
