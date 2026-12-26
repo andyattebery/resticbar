@@ -1,0 +1,54 @@
+import XCTest
+@testable import ResticBarCore
+
+final class ProblemTextTests: XCTestCase {
+    func testTheWordsForEachOutcome() {
+        let rows: [(LastResult, String, String)] = [
+            (madeUpResult(outcome: .unreadable, exitCode: 3, unreadable: 2), "2 files couldn't be read",
+             "2 files couldn't be read. A backup of everything else was stored."),
+            (madeUpResult(outcome: .unreadable, exitCode: 3, unreadable: 1), "1 file couldn't be read",
+             "1 file couldn't be read. A backup of everything else was stored."),
+            (madeUpResult(outcome: .locked, exitCode: 11), "the repository stayed locked",
+             "The repository stayed locked for the whole wait. Nothing was backed up."),
+            (madeUpResult(outcome: .wrongPassword, exitCode: 12), "the repository's password is wrong",
+             "The repository's password is wrong. Nothing was backed up."),
+            (madeUpResult(outcome: .noRepository, exitCode: 10), "no repository at the address",
+             "There is no repository at the address. Nothing was backed up."),
+            (madeUpResult(outcome: .noFullDiskAccess), "no Full Disk Access",
+             "ResticBar has no Full Disk Access, so restic wasn't started. Grant it in System Settings > Privacy & Security > Full Disk Access."),
+            (madeUpResult(outcome: .failed, message: "Fatal: it broke", exitCode: 1), "the backup failed", "Fatal: it broke"),
+        ]
+        for (result, line, message) in rows {
+            XCTAssertEqual(ProblemText.line(for: result), line, result.outcome.rawValue)
+            XCTAssertEqual(ProblemText.message(for: result), message, result.outcome.rawValue)
+        }
+    }
+
+    func testAFailuresMessageIsResticsFirstLineCut() {
+        let several = madeUpResult(outcome: .failed, message: "Fatal: first line\nsecond line\nthird", exitCode: 1)
+        XCTAssertEqual(ProblemText.message(for: several), "Fatal: first line")
+
+        let long = madeUpResult(outcome: .failed, message: String(repeating: "x", count: 300), exitCode: 1)
+        XCTAssertEqual(ProblemText.message(for: long), String(repeating: "x", count: 200))
+
+        XCTAssertEqual(ProblemText.message(for: madeUpResult(outcome: .failed, exitCode: 2)), "restic ended with exit code 2.")
+        XCTAssertEqual(ProblemText.message(for: madeUpResult(outcome: .failed)), "restic didn't run.")
+    }
+
+    func testWrongSettings() {
+        let one = madeUpResult(outcome: .badSettings, message: "the settings has a key this app doesn't know: \"colour\"")
+        XCTAssertEqual(ProblemText.message(for: one), "The settings file is wrong: the settings has a key this app doesn't know: \"colour\"")
+        let three = madeUpResult(outcome: .badSettings, message: "first\nsecond\nthird")
+        XCTAssertEqual(ProblemText.message(for: three), "The settings file is wrong: first (and 2 more)")
+    }
+
+    func testTheTitlesAndTheGoodAgainText() {
+        XCTAssertEqual(ProblemText.failureTitle("Home"), "Backup failed: Home")
+        XCTAssertEqual(ProblemText.goodAgainTitle("Home"), "Backing up again: Home")
+        let since = Date(timeIntervalSince1970: 1_767_646_803)   // 2026-01-05T21:00:03Z
+        XCTAssertEqual(ProblemText.goodAgainText(since: since, zone: TimeZone(identifier: "UTC")!),
+                       "The last backup ended well. It had failed since 2026-01-05 21:00.")
+        XCTAssertEqual(ProblemText.goodAgainText(since: since, zone: TimeZone(identifier: "Asia/Tokyo")!),
+                       "The last backup ended well. It had failed since 2026-01-06 06:00.")
+    }
+}

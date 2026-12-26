@@ -1,0 +1,58 @@
+import Foundation
+
+/// Times, durations and sizes in the menu's words. English, 24 hours. The clock and the calendar are passed in.
+public enum TimeText {
+    private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    /// "today 15:00", "yesterday 15:00", "Sunday 08:34" for two to six days before, else "5 Jan 2026 15:00".
+    public static func time(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: date)
+        let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? Int.max
+        switch days {
+        case 0: return "today \(clock)"
+        case 1: return "yesterday \(clock)"
+        case 2...6: return "\(weekdays[((parts.weekday ?? 1) - 1) % 7]) \(clock)"
+        default: return "\(parts.day ?? 0) \(months[((parts.month ?? 1) - 1) % 12]) \(parts.year ?? 0) \(clock)"
+        }
+    }
+
+    /// restic's seconds remaining, as "about 3 minutes left".
+    public static func timeLeft(seconds: Int) -> String {
+        if seconds < 60 { return "less than a minute left" }
+        if seconds < 3600 {
+            let minutes = (seconds + 59) / 60
+            return minutes == 1 ? "about 1 minute left" : "about \(minutes) minutes left"
+        }
+        return "about \(seconds / 3600) h \(seconds % 3600 / 60) min left"
+    }
+
+    /// A number of bytes, as "1.2 GB". 1 GB is 1000 MB, as Finder counts.
+    public static func size(_ bytes: Int) -> String {
+        if bytes < 1000 { return bytes == 1 ? "1 byte" : "\(bytes) bytes" }
+        var value = Double(bytes)
+        var unit = 0
+        let units = ["KB", "MB", "GB", "TB"]
+        // 999.95 would be printed as "1000.0": it belongs to the next unit.
+        repeat {
+            value /= 1000
+            unit += 1
+        } while value >= 999.95 && unit < units.count
+        return String(format: "%.1f %@", value, units[unit - 1])
+    }
+
+    /// restic's share done, from 0 to 1, as a whole percentage, rounded down. 0.29 is 29, though 0.29 * 100 is a hair less.
+    public static func percent(_ share: Double) -> Int {
+        guard share.isFinite else { return 0 }
+        return Int(min(100, max(0, share * 100 + 0.000001)))
+    }
+
+    /// "2026-01-05 15:04", in the zone given.
+    public static func stamp(_ date: Date, zone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        return String(format: "%04d-%02d-%02d %02d:%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0)
+    }
+}

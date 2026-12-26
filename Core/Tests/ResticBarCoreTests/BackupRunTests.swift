@@ -21,7 +21,16 @@ final class BackupRunTests: XCTestCase {
     }
 
     private func makeRun(_ set: String = "home") -> BackupRun {
-        BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake))
+        BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
+                                                           setLockPatience: 0.3, timeZone: TimeZone(identifier: "UTC")!))
+    }
+
+    private func alerts() -> AlertsState? {
+        home.store.read(AlertsState.self, from: home.store.alertsFile)
+    }
+
+    private func messages() -> [OwnerMessage] {
+        OwnerMessages(store: home.store).all()
     }
 
     private func last(_ set: String = "home") -> LastResult? {
@@ -206,6 +215,8 @@ final class BackupRunTests: XCTestCase {
         // restic isn't started for the backup. The repository is still asked: that reads no protected folder.
         XCTAssertEqual(commands(), ["snapshots"])
         XCTAssertEqual(awake.begun, 0)
+        XCTAssertEqual(messages().map { $0.title }, ["Backup failed: Home"])
+        XCTAssertTrue(try XCTUnwrap(messages().first?.text).hasPrefix("ResticBar has no Full Disk Access"))
     }
 
     func testWrongSettings() throws {
@@ -328,6 +339,96 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun().run(), 1)
         XCTAssertEqual(last()?.outcome, .failed)
         XCTAssertEqual(last()?.lastOk, good)
+    }
+
+    /// The set's own lock is tried for a while: the menu bar item takes it for an instant.
+    func testTheSetsLockHeldForAMoment() throws {
+        try goodBackup()
+        try home.store.makeFolder()
+        let other = try XCTUnwrap(FileLock.tryLock(at: home.store.setLockFile(set: "home")))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { other.unlock() }
+        let run = BackupRun(setName: "home", environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
+                                                                         setLockPatience: 2))
+        XCTAssertEqual(run.run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
+    }
+
+    /// As soon as it is the set's turn, the record says running, before restic's backup has started.
+    func testTheRecordSaysRunningBeforeTheBackupStarts() throws {
+        try goodBackup()
+        try home.fake("unlock.hold", "")
+        let run = makeRun()
+        let done = expectation(description: "the run ends")
+        Thread.detachNewThread {
+            _ = run.run()
+            done.fulfill()
+        }
+        XCTAssertTrue(eventually { self.runState()?.phase == .running })
+        XCTAssertNil(runState()?.progress)
+        XCTAssertTrue(eventually { self.commands() == ["unlock"] })
+        run.cancel()
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(last()?.outcome, .cancelled)
+        XCTAssertFalse(commands().contains("backup"))
+    }
+
+    // MARK: - whether a result is news
+
+    func testAFailureIsReportedOnceAndAGoodRunAfterItOnce() throws {
+        try home.fake("backup.stderr", fixture: "backup-locked.stderr")
+        try home.fake("backup.exit", "11")
+        XCTAssertEqual(makeRun().run(), 11)
+        XCTAssertEqual(alerts()?.sets["home"]?.result.outcome, .locked)
+        XCTAssertEqual(alerts()?.sets["home"]?.reported, .nothingStored)
+        XCTAssertEqual(messages().map { $0.kind }, [.failure])
+        XCTAssertEqual(messages().first?.title, "Backup failed: Home")
+        XCTAssertEqual(messages().first?.text, "The repository stayed locked for the whole wait. Nothing was backed up.")
+        let since = try XCTUnwrap(alerts()?.sets["home"]?.since)
+
+        // The failure lasts: nothing new, and it is on since the first.
+        XCTAssertEqual(makeRun().run(), 11)
+        XCTAssertEqual(messages().count, 1)
+        XCTAssertEqual(alerts()?.sets["home"]?.since, since)
+
+        // A cancelled run changes nothing.
+        try home.fake("backup.stderr", "")
+        try home.fake("backup.exit", "130")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .cancelled)
+        XCTAssertEqual(messages().count, 1)
+        XCTAssertNotNil(alerts()?.sets["home"])
+
+        // Good again.
+        try goodBackup()
+        try home.fake("backup.exit", "0")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(messages().map { $0.kind }, [.failure, .goodAgain])
+        XCTAssertEqual(messages().map { $0.number }, [1, 2])
+        XCTAssertEqual(messages().last?.title, "Backing up again: Home")
+        XCTAssertEqual(alerts()?.sets, [:])
+
+        // A good run with no failure on is no news.
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(messages().count, 2)
+    }
+
+    func testWrongSettingsAreNewsUnderTheSetsName() throws {
+        var object = home.settingsObject()
+        object["colour"] = "blue"
+        try home.writeSettings(object)
+        XCTAssertEqual(makeRun().run(), 41)
+        XCTAssertEqual(messages().count, 1)
+        XCTAssertEqual(messages().first?.title, "Backup failed: home")
+        XCTAssertTrue(try XCTUnwrap(messages().first?.text).contains("\"colour\""))
+        XCTAssertEqual(alerts()?.sets["home"]?.result.outcome, .badSettings)
+    }
+
+    func testAnUnknownSetIsNoNews() throws {
+        try goodBackup()
+        XCTAssertEqual(makeRun("nosuch").run(), 41)
+        XCTAssertNil(alerts())
+        XCTAssertTrue(messages().isEmpty)
     }
 
     // MARK: - asking the repository

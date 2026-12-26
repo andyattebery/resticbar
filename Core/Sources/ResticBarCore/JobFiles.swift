@@ -6,6 +6,10 @@ public protocol Launchctl {
     func isLoaded(label: String) -> Bool
     func bootstrap(file: URL) -> Bool
     func bootout(label: String) -> Bool
+    /// Starts a loaded job now, whatever its schedule says.
+    func kickstart(label: String) -> Bool
+    /// Sends a signal, named as launchctl names it, to a job that runs.
+    func kill(label: String, signal: String) -> Bool
 }
 
 /// The real launchd, reached through /bin/launchctl. Only its exit code is used.
@@ -17,6 +21,8 @@ public struct SystemLaunchctl: Launchctl {
     public func isLoaded(label: String) -> Bool { run(["print", "\(domain)/\(label)"]) }
     public func bootstrap(file: URL) -> Bool { run(["bootstrap", domain, file.path]) }
     public func bootout(label: String) -> Bool { run(["bootout", "\(domain)/\(label)"]) }
+    public func kickstart(label: String) -> Bool { run(["kickstart", "\(domain)/\(label)"]) }
+    public func kill(label: String, signal: String) -> Bool { run(["kill", signal, "\(domain)/\(label)"]) }
 
     private func run(_ arguments: [String]) -> Bool {
         let process = Process()
@@ -34,6 +40,33 @@ public struct SystemLaunchctl: Launchctl {
     }
 }
 
+/// How one set's launchd job stands.
+public struct JobState: Equatable {
+    public var set: String
+    public var fileExists: Bool
+    public var loaded: Bool
+    /// What macOS says about the job file: whether the owner has switched the app's background activity off.
+    public var background: BackgroundStatus
+
+    public init(set: String, fileExists: Bool, loaded: Bool, background: BackgroundStatus) {
+        self.set = set
+        self.fileExists = fileExists
+        self.loaded = loaded
+        self.background = background
+    }
+
+    /// The jobs of the settings' sets, in the settings' order.
+    public static func read(settings: Settings, locations: Locations, launchctl: Launchctl,
+                            backgroundItems: BackgroundItems) -> [JobState] {
+        settings.sets.map { set in
+            let file = locations.jobFile(forSet: set.name)
+            return JobState(set: set.name, fileExists: FileManager.default.fileExists(atPath: file.path),
+                            loaded: launchctl.isLoaded(label: Locations.label(forSet: set.name)),
+                            background: backgroundItems.status(ofJobFile: file))
+        }
+    }
+}
+
 /// The launchd job files, one for each set, written from the settings so that the schedule has one source.
 public struct JobFiles {
     /// launchd's ProcessType for the jobs. nil leaves the key out.
@@ -41,14 +74,16 @@ public struct JobFiles {
 
     public let locations: Locations
     public let launchctl: Launchctl
+    public let backgroundItems: BackgroundItems
     /// The helper's own full path, which launchd starts.
     public let helperPath: String
 
     private var store: StateStore { StateStore(folder: locations.stateFolder) }
 
-    public init(locations: Locations, launchctl: Launchctl, helperPath: String) {
+    public init(locations: Locations, launchctl: Launchctl, backgroundItems: BackgroundItems, helperPath: String) {
         self.locations = locations
         self.launchctl = launchctl
+        self.backgroundItems = backgroundItems
         self.helperPath = helperPath
     }
 
@@ -168,12 +203,12 @@ public struct JobFiles {
         return said
     }
 
-    /// `jobs status`: for each set, whether its job file exists and whether launchd has it loaded.
+    /// `jobs status`: for each set, whether its job file exists, whether launchd has it loaded,
+    /// and what macOS says about it.
     public func status(settings: Settings) -> [String] {
-        settings.sets.map { set in
-            let label = Locations.label(forSet: set.name)
-            let exists = FileManager.default.fileExists(atPath: locations.jobFile(forSet: set.name).path)
-            return "\(label): file \(exists ? "there" : "missing"), \(launchctl.isLoaded(label: label) ? "loaded" : "not loaded")"
+        JobState.read(settings: settings, locations: locations, launchctl: launchctl, backgroundItems: backgroundItems).map { job in
+            "\(Locations.label(forSet: job.set)): file \(job.fileExists ? "there" : "missing"), "
+                + "\(job.loaded ? "loaded" : "not loaded"), macOS: \(job.background.words)"
         }
     }
 

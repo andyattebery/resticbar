@@ -1,0 +1,314 @@
+import XCTest
+@testable import ResticBarCore
+
+/// What the menu shows for each state of the files, rule by rule.
+final class MenuStateTests: XCTestCase {
+    /// A Wednesday noon.
+    private let now = at("2026-01-07T12:00:00Z")
+    private let home = RepositoryState.SetState(time: at("2026-01-07T11:00:00Z"), snapshotId: "0123abcd")
+    private let containers = RepositoryState.SetState(time: at("2026-01-06T12:30:00Z"), snapshotId: "4567cdef")
+
+    private func jobs(home: (Bool, BackgroundStatus) = (true, .enabled), containers: (Bool, BackgroundStatus) = (true, .enabled),
+                      files: Bool = true) -> [JobState] {
+        [JobState(set: "home", fileExists: files, loaded: home.0, background: home.1),
+         JobState(set: "containers", fileExists: files, loaded: containers.0, background: containers.1)]
+    }
+
+    /// Both sets backed up, both jobs loaded and allowed, nothing wrong.
+    private func idle() -> StatusInputs {
+        StatusInputs(settings: .ok(madeUpSettings()), jobs: jobs(),
+                     repository: RepositoryState(asked: at("2026-01-07T11:01:00Z"), sets: ["home": home, "containers": containers]))
+    }
+
+    private func run(_ set: String, _ phase: RunState.Phase, percent: Double? = nil, seconds: Int? = nil) -> RunState {
+        let began = at("2026-01-07T11:59:00Z")
+        let progress = percent.map { ResticStatus(percentDone: $0, secondsRemaining: seconds, bytesDone: 0, totalBytes: 0,
+                                                  filesDone: 0, totalFiles: 0, errorCount: 0) }
+        return RunState(set: set, started: began, phase: phase, since: began, progress: progress)
+    }
+
+    private func failure(_ set: String, _ outcome: Outcome, message: String = "", unreadable: Int = 0) -> AlertsState.Failure {
+        AlertsState.Failure(since: at("2026-01-07T09:00:00Z"), reported: outcome == .unreadable ? .unreadable : .nothingStored,
+                            result: madeUpResult(set: set, outcome: outcome, ended: at("2026-01-07T11:00:00Z"), message: message,
+                                                 unreadable: unreadable))
+    }
+
+    private func make(_ inputs: StatusInputs) -> MenuState {
+        MenuState.make(inputs, now: now, calendar: utcCalendar)
+    }
+
+    // MARK: - idle
+
+    func testIdle() {
+        let menu = make(idle())
+        XCTAssertEqual(menu.icon, .idle)
+        XCTAssertNil(menu.headline)
+        XCTAssertEqual(menu.setLines.map { $0.text }, ["Home: today 11:00", "Containers: yesterday 12:30"])
+        XCTAssertEqual(menu.setLines.map { $0.id }, ["home", "containers"])
+        XCTAssertTrue(menu.problems.isEmpty)
+        XCTAssertTrue(menu.notes.isEmpty)
+        XCTAssertEqual(menu.action, .backUpNow(enabled: true))
+        XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Back Up Now")
+    }
+
+    func testNoBackupYet() {
+        var inputs = idle()
+        inputs.repository = RepositoryState(asked: now, sets: ["home": home])
+        XCTAssertEqual(make(inputs).setLines.map { $0.text }, ["Home: today 11:00", "Containers: no backup yet"])
+        inputs.repository = nil
+        XCTAssertEqual(make(inputs).setLines.map { $0.text }, ["Home: no backup yet", "Containers: no backup yet"])
+        XCTAssertEqual(make(inputs).icon, .idle)
+    }
+
+    // MARK: - this Mac's own record
+
+    func testAGoodBackupTheRepositoryWasNotAskedAboutIsMarked() {
+        var inputs = idle()
+        inputs.repository = RepositoryState(asked: at("2026-01-07T10:00:00Z"), askFailed: at("2026-01-07T11:05:00Z"),
+                                            sets: ["home": RepositoryState.SetState(time: at("2026-01-07T09:00:00Z"), snapshotId: "a"),
+                                                   "containers": containers])
+        inputs.lastResults = ["home": madeUpResult(outcome: .ok, lastOk: at("2026-01-07T11:04:00Z")),
+                              "containers": madeUpResult(set: "containers", outcome: .ok, lastOk: at("2026-01-06T12:31:00Z"))]
+        // Home's good run is newer than the last answer. Containers' is older: the repository's time stands.
+        XCTAssertEqual(make(inputs).setLines.map { $0.text },
+                       ["Home: today 11:04 (this Mac's record)", "Containers: yesterday 12:30"])
+    }
+
+    func testWithoutAFailedAskingTheRepositorysTimeStands() {
+        var inputs = idle()
+        inputs.lastResults = ["home": madeUpResult(outcome: .ok, lastOk: at("2026-01-07T11:30:00Z"))]
+        XCTAssertEqual(make(inputs).setLines[0].text, "Home: today 11:00")
+    }
+
+    func testTheFirstAskingFailed() {
+        var inputs = idle()
+        inputs.repository = RepositoryState(askFailed: at("2026-01-07T11:05:00Z"))
+        inputs.lastResults = ["home": madeUpResult(outcome: .ok, lastOk: at("2026-01-07T11:04:00Z"))]
+        XCTAssertEqual(make(inputs).setLines.map { $0.text }, ["Home: today 11:04 (this Mac's record)", "Containers: no backup yet"])
+    }
+
+    // MARK: - a backup runs
+
+    func testBackingUpWithAPercentageAndTheTimeLeft() {
+        var inputs = idle()
+        inputs.liveRuns = [run("home", .running, percent: 0.429, seconds: 170)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .backingUp)
+        XCTAssertEqual(menu.headline, "Backing up Home: 42%, about 3 minutes left")
+        XCTAssertEqual(menu.action, .cancel)
+        XCTAssertEqual(menu.setLines.map { $0.text }, ["Home: today 11:00", "Containers: yesterday 12:30"])
+    }
+
+    func testBackingUpWithoutATimeLeft() {
+        var inputs = idle()
+        inputs.liveRuns = [run("home", .running, percent: 0.999, seconds: nil)]
+        XCTAssertEqual(make(inputs).headline, "Backing up Home: 99%")
+        inputs.liveRuns = [run("home", .running, percent: 0.5, seconds: 0)]
+        XCTAssertEqual(make(inputs).headline, "Backing up Home: 50%")
+    }
+
+    func testBackingUpBeforeResticsFirstStatus() {
+        var inputs = idle()
+        inputs.liveRuns = [run("containers", .running)]
+        XCTAssertEqual(make(inputs).headline, "Backing up Containers: starting")
+    }
+
+    func testOneRunsAndTheOtherWaits() {
+        var inputs = idle()
+        inputs.liveRuns = [run("containers", .waiting), run("home", .running, percent: 0.1, seconds: 30)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.headline, "Backing up Home: 10%, less than a minute left")
+        XCTAssertEqual(menu.setLines.map { $0.text }, ["Home: today 11:00", "Containers: yesterday 12:30 · waits for its turn"])
+        XCTAssertEqual(menu.action, .cancel)
+    }
+
+    func testOnlyWaitingRunsNameTheFirstInTheSettingsOrder() {
+        var inputs = idle()
+        inputs.liveRuns = [run("containers", .waiting), run("home", .waiting)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.headline, "Home waits for its turn")
+        XCTAssertEqual(menu.icon, .backingUp)
+        // Nobody runs, so no set's line says that it waits for another.
+        XCTAssertEqual(menu.setLines.map { $0.text }, ["Home: today 11:00", "Containers: yesterday 12:30"])
+    }
+
+    func testBackingUpWinsOverAProblem() {
+        var inputs = idle()
+        inputs.liveRuns = [run("home", .running)]
+        inputs.alerts = AlertsState(sets: ["containers": failure("containers", .locked)])
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .backingUp)
+        XCTAssertEqual(menu.problems.count, 1)
+    }
+
+    func testARunOfASetTheSettingsDoNotHaveGoesByItsName() {
+        var inputs = idle()
+        inputs.liveRuns = [run("old-set", .running, percent: 0.5, seconds: 61)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.headline, "Backing up old-set: 50%, about 2 minutes left")
+        XCTAssertEqual(menu.action, .cancel)
+    }
+
+    /// A helper that has written its result and still asks the repository: launchd would start no new run.
+    func testWhileAHelperIsFinishingNothingCanBeStarted() {
+        var inputs = idle()
+        inputs.finishing = ["containers"]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.headline, "Containers: finishing its last run")
+        XCTAssertEqual(menu.icon, .idle)
+        XCTAssertEqual(menu.action, .backUpNow(enabled: false))
+        // A run that is live is what the first line is about.
+        inputs.liveRuns = [run("home", .running)]
+        XCTAssertEqual(make(inputs).headline, "Backing up Home: starting")
+        XCTAssertEqual(make(inputs).action, .cancel)
+    }
+
+    func testThePercentageIsRoundedDown() {
+        var inputs = idle()
+        inputs.liveRuns = [run("home", .running, percent: 0.29, seconds: nil)]
+        XCTAssertEqual(make(inputs).headline, "Backing up Home: 29%")
+    }
+
+    // MARK: - wrong settings
+
+    func testWrongSettingsAreTheOnlyProblem() {
+        var inputs = idle()
+        inputs.settings = .wrong(["first mistake", "second mistake"])
+        inputs.jobs = []
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .locked)])
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .problem)
+        XCTAssertTrue(menu.setLines.isEmpty)
+        XCTAssertEqual(menu.problems.map { $0.text }, ["The settings file is wrong"])
+        XCTAssertEqual(menu.problems[0].kind, .settings)
+        XCTAssertEqual(menu.problems[0].detail.text, "first mistake\nsecond mistake")
+        XCTAssertEqual(menu.action, .backUpNow(enabled: false))
+        XCTAssertEqual(menu.logLine, "menu: problem | ! The settings file is wrong | Back Up Now (can't be clicked)")
+    }
+
+    func testWrongSettingsWhileABackupRuns() {
+        var inputs = StatusInputs(settings: .wrong(["a mistake"]))
+        inputs.liveRuns = [run("home", .running, percent: 0.2, seconds: 600)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .backingUp)
+        XCTAssertEqual(menu.headline, "Backing up home: 20%, about 10 minutes left")
+        XCTAssertEqual(menu.action, .cancel)
+        XCTAssertEqual(menu.problems.map { $0.kind }, [.settings])
+    }
+
+    func testAFailureFromWrongSettingsIsNoProblemOnceTheSettingsAreRight() {
+        var inputs = idle()
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .badSettings, message: "a mistake")])
+        let menu = make(inputs)
+        XCTAssertTrue(menu.problems.isEmpty)
+        XCTAssertEqual(menu.icon, .idle)
+    }
+
+    // MARK: - the jobs
+
+    func testSwitchedOffIsOneLineForTheApp() {
+        var inputs = idle()
+        inputs.jobs = jobs(home: (false, .requiresApproval), containers: (false, .requiresApproval))
+        let menu = make(inputs)
+        XCTAssertEqual(menu.problems.map { $0.text }, ["ResticBar's background activity is switched off in System Settings"])
+        XCTAssertEqual(menu.problems[0].kind, .switchedOff)
+        XCTAssertEqual(menu.icon, .problem)
+        // launchd has dropped the jobs, so there is nothing to start.
+        XCTAssertEqual(menu.action, .backUpNow(enabled: false))
+    }
+
+    func testSwitchedOffForOneSetAndNotLoadedForTheOther() {
+        var inputs = idle()
+        inputs.jobs = jobs(home: (false, .requiresApproval), containers: (false, .enabled))
+        XCTAssertEqual(make(inputs).problems.map { $0.kind }, [.switchedOff, .notScheduled])
+        XCTAssertEqual(make(inputs).problems.map { $0.text },
+                       ["ResticBar's background activity is switched off in System Settings", "Containers isn't scheduled"])
+    }
+
+    func testNotScheduled() {
+        var inputs = idle()
+        inputs.jobs = jobs(home: (true, .enabled), containers: (false, .enabled))
+        let menu = make(inputs)
+        XCTAssertEqual(menu.problems.map { $0.text }, ["Containers isn't scheduled"])
+        XCTAssertEqual(menu.problems[0].id, "not-scheduled-containers")
+        XCTAssertEqual(menu.icon, .problem)
+        // One job is loaded, so there is something to start.
+        XCTAssertEqual(menu.action, .backUpNow(enabled: true))
+
+        inputs.jobs = jobs(home: (false, .notRegistered), containers: (false, .notFound))
+        XCTAssertEqual(make(inputs).problems.map { $0.text }, ["Home isn't scheduled", "Containers isn't scheduled"])
+        XCTAssertEqual(make(inputs).action, .backUpNow(enabled: false))
+    }
+
+    func testAJobThatIsLoadedAndHasNoFileIsNotScheduled() {
+        var inputs = idle()
+        inputs.jobs = jobs(files: false)
+        XCTAssertEqual(make(inputs).problems.map { $0.kind }, [.notScheduled, .notScheduled])
+    }
+
+    // MARK: - failures
+
+    func testAFailureOnForEachOutcome() {
+        let rows: [(Outcome, Int, String)] = [
+            (.unreadable, 2, "Home: 2 files couldn't be read"), (.unreadable, 1, "Home: 1 file couldn't be read"),
+            (.locked, 0, "Home: the repository stayed locked"), (.wrongPassword, 0, "Home: the repository's password is wrong"),
+            (.noRepository, 0, "Home: no repository at the address"), (.failed, 0, "Home: the backup failed"),
+            (.noFullDiskAccess, 0, "Home: no Full Disk Access"),
+        ]
+        for (outcome, unreadable, text) in rows {
+            var inputs = idle()
+            inputs.alerts = AlertsState(sets: ["home": failure("home", outcome, unreadable: unreadable)])
+            let menu = make(inputs)
+            XCTAssertEqual(menu.problems.map { $0.text }, [text])
+            XCTAssertEqual(menu.problems[0].kind, .failure)
+            XCTAssertEqual(menu.icon, .problem)
+            XCTAssertEqual(menu.action, .backUpNow(enabled: true))
+        }
+    }
+
+    func testAFailuresDetail() {
+        var inputs = idle()
+        var unreadable = failure("home", .unreadable, message: "Warning: at least one source file could not be read", unreadable: 2)
+        unreadable.result.unreadable.count = 700
+        inputs.alerts = AlertsState(sets: ["home": unreadable, "containers": failure("containers", .locked)])
+        let menu = make(inputs)
+        XCTAssertEqual(menu.problems.map { $0.id }, ["failure-home", "failure-containers"])
+        let detail = menu.problems[0].detail
+        XCTAssertEqual(detail.title, "Home: 700 files couldn't be read")
+        XCTAssertEqual(detail.since, at("2026-01-07T09:00:00Z"))
+        XCTAssertEqual(detail.lastTried, at("2026-01-07T11:00:00Z"))
+        XCTAssertEqual(detail.text, "Warning: at least one source file could not be read")
+        XCTAssertEqual(detail.unreadable.map { $0.item }, ["/data/file-0.txt", "/data/file-1.txt"])
+        XCTAssertEqual(detail.more, 698)
+        // A failure without words of restic's gets the message's own.
+        XCTAssertEqual(menu.problems[1].detail.text, "The repository stayed locked for the whole wait. Nothing was backed up.")
+    }
+
+    func testAFailureForASetTheSettingsDoNotHaveIsPassedOver() {
+        var inputs = idle()
+        inputs.alerts = AlertsState(sets: ["old-set": failure("old-set", .failed)])
+        XCTAssertTrue(make(inputs).problems.isEmpty)
+        XCTAssertEqual(make(inputs).icon, .idle)
+    }
+
+    // MARK: - plain lines
+
+    func testPlainLinesAreShownAndAreNoProblem() {
+        var inputs = idle()
+        inputs.notes = ["Notifications are switched off for ResticBar", "Containers couldn't be started"]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.notes, inputs.notes)
+        XCTAssertEqual(menu.icon, .idle)
+        XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | "
+                       + "Notifications are switched off for ResticBar | Containers couldn't be started | Back Up Now")
+    }
+
+    func testTheLogsLineDoesNotChangeWithThePercentage() {
+        var inputs = idle()
+        inputs.liveRuns = [run("home", .running, percent: 0.1, seconds: 100)]
+        let first = make(inputs).logLine
+        inputs.liveRuns = [run("home", .running, percent: 0.9, seconds: 10)]
+        XCTAssertEqual(make(inputs).logLine, first)
+        XCTAssertEqual(first, "menu: backing up | Home: today 11:00 | Containers: yesterday 12:30 | Cancel Backup")
+    }
+}

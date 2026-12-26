@@ -35,6 +35,20 @@ final class FileLockTests: XCTestCase {
         second.unlock()
     }
 
+    func testWhetherAnotherHolderHasTheLock() throws {
+        // No file: not held, and the question makes none.
+        XCTAssertFalse(FileLock.isHeld(at: file))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+
+        let holder = try XCTUnwrap(FileLock.tryLock(at: file))
+        XCTAssertTrue(FileLock.isHeld(at: file))
+        holder.unlock()
+        XCTAssertFalse(FileLock.isHeld(at: file))
+        // The question left the lock free.
+        let next = try XCTUnwrap(FileLock.tryLock(at: file))
+        next.unlock()
+    }
+
     func testAWaitingTakerGivesUpWhenTold() throws {
         let first = try XCTUnwrap(FileLock.tryLock(at: file))
         let began = Date()

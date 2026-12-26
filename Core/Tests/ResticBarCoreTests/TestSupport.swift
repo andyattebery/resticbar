@@ -103,6 +103,36 @@ final class TestHome {
     }
 }
 
+/// A finished run's record, for tests that need one without a run.
+func madeUpResult(set: String = "home", outcome: Outcome, ended: Date = Date(timeIntervalSince1970: 1_800_000_000),
+                  message: String = "", exitCode: Int32? = nil, unreadable: Int = 0, lastOk: Date? = nil) -> LastResult {
+    let items = (0..<unreadable).map { LastResult.UnreadableItem(item: "/data/file-\($0).txt", message: "permission denied") }
+    return LastResult(set: set, started: ended.addingTimeInterval(-60), ended: ended, outcome: outcome, resticExitCode: exitCode,
+                      message: message, unreadable: LastResult.Unreadable(count: unreadable, items: items), stored: nil, lastOk: lastOk)
+}
+
+/// A time from its ISO 8601 text, for tests that read better with a date than with a number.
+func at(_ text: String) -> Date {
+    ISO8601DateFormatter().date(from: text)!
+}
+
+/// A calendar in UTC, so that "today" in a test doesn't depend on the machine that runs it.
+var utcCalendar: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    return calendar
+}
+
+/// Settings with the usual two sets, without a file behind them.
+func madeUpSettings(sets: [(name: String, title: String, paths: [String])] = [("home", "Home", ["/data/home"]),
+                                                                              ("containers", "Containers", ["/data/containers"])]) -> Settings {
+    Settings(restic: "/opt/restic",
+             repository: Settings.Repository(addressFile: "/s/r", passwordFile: "/s/p", host: "example-mac", lockWaitMinutes: 0),
+             sets: sets.map { Settings.BackupSet(name: $0.name, title: $0.title, paths: $0.paths, excludeFiles: [],
+                                                 skipCloudOnlyFiles: false, schedule: []) },
+             pauseChoicesDays: [1], openAtLogin: true, healthchecks: nil, grafana: nil, pushover: nil)
+}
+
 struct TestFailure: Error {
     let what: String
 }
@@ -165,5 +195,27 @@ final class FakeLaunchctl: Launchctl {
         calls.append("bootout \(label)")
         loaded.remove(label)
         return true
+    }
+
+    func kickstart(label: String) -> Bool {
+        calls.append("kickstart \(label)")
+        return loaded.contains(label)
+    }
+
+    func kill(label: String, signal: String) -> Bool {
+        calls.append("kill \(signal) \(label)")
+        return loaded.contains(label)
+    }
+}
+
+final class FakeBackgroundItems: BackgroundItems {
+    var answer: BackgroundStatus = .enabled
+    /// A different answer for some job files, by path.
+    var answers: [String: BackgroundStatus] = [:]
+    var asked: [String] = []
+
+    func status(ofJobFile file: URL) -> BackgroundStatus {
+        asked.append(file.path)
+        return answers[file.path] ?? answer
     }
 }

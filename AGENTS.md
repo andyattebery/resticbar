@@ -30,7 +30,8 @@ Required artifact: the output of the owner's check for private names, run over w
 ## Rules for the code
 
 - restic does the backup. Nothing here reads, writes or checks a repository itself.
-- Only the background program starts restic, and only `ResticCommand` builds restic's arguments.
+- Only the background program starts restic, and only `ResticCommand` builds restic's arguments. The menu bar item starts `launchctl` and `resticbar-helper`, never restic.
+- What the menu bar item decides is in `Core/`, where it has tests. `App/` reads, draws and asks macOS.
 - No third-party packages. The build downloads nothing.
 - The Xcode project is generated. Change `project.yml`, never a `.xcodeproj`. Xcode builds the app: nothing puts a bundle together by hand.
 - Whatever reads restic's output has a test with recorded output. Whatever starts restic has a test with the stand-in for restic.

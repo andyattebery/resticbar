@@ -9,7 +9,7 @@ public enum Commands {
         resticbar-helper jobs write           writes one launchd job file for each set, from the settings
         resticbar-helper jobs load            loads the job files into launchd
         resticbar-helper jobs unload          unloads them
-        resticbar-helper jobs status          for each job: its file, and whether it is loaded
+        resticbar-helper jobs status          for each job: its file, whether it is loaded, and what macOS says
         resticbar-helper check-settings       says what is wrong with the settings file
         resticbar-helper version
         """
@@ -44,10 +44,11 @@ public enum Commands {
         let store = StateStore(folder: locations.stateFolder)
         try? store.makeFolder()
         var output = Data()
+        let began = clock()
         let child = ChildProcess(command: .snapshots(settings: settings, latestOnly: false))
         let end = child.run(onStdout: { output.append(Data(($0 + "\n").utf8)) },
                             onStderr: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
-        Snapshots.record(output: end == .exit(0) ? output : nil, settings: settings, store: store, now: clock())
+        Snapshots.record(output: end == .exit(0) ? output : nil, settings: settings, store: store, began: began, now: clock())
         if end == .exit(0) {
             say(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .newlines))
         }

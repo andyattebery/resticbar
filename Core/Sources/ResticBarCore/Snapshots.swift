@@ -6,6 +6,11 @@ public struct SnapshotInfo: Equatable {
     public var time: Date
     public var paths: [String]
     public var hostname: String
+    public var shortId: String?
+    /// What the backup stored, from restic's summary. Absent when restic's entry has none.
+    public var dataAdded: Int?
+    public var totalFilesProcessed: Int?
+    public var totalBytesProcessed: Int?
 }
 
 public enum Snapshots {
@@ -19,8 +24,12 @@ public enum Snapshots {
         return list.compactMap { entry in
             guard let id = entry["id"] as? String, let timeText = entry["time"] as? String,
                   let time = date(timeText) else { return nil }
+            let summary = entry["summary"] as? [String: Any]
+            let number: (String) -> Int? = { (summary?[$0] as? NSNumber)?.intValue }
             return SnapshotInfo(id: id, time: time, paths: entry["paths"] as? [String] ?? [],
-                                hostname: entry["hostname"] as? String ?? "")
+                                hostname: entry["hostname"] as? String ?? "", shortId: entry["short_id"] as? String,
+                                dataAdded: number("data_added"), totalFilesProcessed: number("total_files_processed"),
+                                totalBytesProcessed: number("total_bytes_processed"))
         }
     }
 
@@ -39,11 +48,15 @@ public enum Snapshots {
 
     /// Writes repository.json from restic's answer, or notes that the asking failed and keeps what the file had.
     /// The file is shared by the helpers of all sets, so it is changed under the lock on `state/.lock`.
-    public static func record(output: Data?, settings: Settings, store: StateStore, now: Date) {
-        let lock = FileLock.lock(at: store.sharedLockFile)
+    /// `began` is when the repository was asked, `now` when it had answered. An answer to an asking that
+    /// began before the file's own answer arrived is the older of the two, and is dropped: two helpers,
+    /// or a helper and the window with the list, can ask at the same time.
+    public static func record(output: Data?, settings: Settings, store: StateStore, began: Date, now: Date) {
+        let lock = FileLock.lock(at: store.sharedLockFile, patience: AlertPolicy.lockPatience)
         defer { lock?.unlock() }
         var state = store.read(RepositoryState.self, from: store.repositoryFile) ?? RepositoryState()
         if let output, let snapshots = try? parse(output) {
+            if let asked = state.asked, asked > began { return }
             state.asked = now
             state.askFailed = nil
             state.sets = newest(in: snapshots, settings: settings)
@@ -64,7 +77,7 @@ public enum Snapshots {
         return ISO8601DateFormatter().date(from: plain)
     }
 
-    private static func normalised(_ paths: [String]) -> [String] {
+    static func normalised(_ paths: [String]) -> [String] {
         paths.map { path in
             var trimmed = path
             while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }

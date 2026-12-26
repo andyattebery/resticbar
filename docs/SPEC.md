@@ -6,18 +6,18 @@ It is made for one person's own Mac: built from source and signed with the owner
 
 How the code does this is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Status: the background program is built
+## Status: the menu bar item is built, without the pause and the server's side
 
 | Part | Built |
 |---|---|
 | It runs the backups | yes, without the pause |
 | The command line | yes |
-| It shows the status | no |
-| It shows errors from the Mac's side | no |
+| It shows the status | yes |
+| It shows errors from the Mac's side | yes, without the Pushover message |
 | It shows results from the server's side | no |
-| Cancel | no |
+| Cancel | yes |
 | Pause | no |
-| It lists the backups | no |
+| It lists the backups | yes |
 
 A change that builds a part changes its row.
 
@@ -51,27 +51,34 @@ A change that builds a part changes its row.
 A menu bar item, with a window behind it:
 
 ```
- ◉   the icon: idle · backing up · problem · paused
-┌─────────────────────────────────────────────┐
-│ Backing up: 42%, about 3 minutes left       │
-│ Home:        today 15:00                    │
-│ Containers:  today 12:30                    │
-├─────────────────────────────────────────────┤
-│ ⚠ 2 files couldn't be read          Show…   │
-│ Server: checks passed, Sunday 08:34         │
-├─────────────────────────────────────────────┤
-│ Cancel Backup                               │
-│ Pause for…        ▸ 1 day · 3 days · 7 days │
-│ Backups…                     (window: list) │
-└─────────────────────────────────────────────┘
+ ◉   the icon: idle · backing up · problem · paused (not built)
+┌──────────────────────────────────────────────────┐
+│ Backing up Home: 42%, about 3 minutes left       │
+│ Home: today 15:00                                │
+│ Containers: today 12:30 · waits for its turn     │
+├──────────────────────────────────────────────────┤
+│ ⚠ Home: 2 files couldn't be read          Show…  │
+│ Server: checks passed, Sunday 08:34  (not built) │
+├──────────────────────────────────────────────────┤
+│ Cancel Backup                                    │
+│ Pause for… ▸ 1 day · 3 days · 7 days (not built) │
+│ Backups…                          (window: list) │
+├──────────────────────────────────────────────────┤
+│ Quit ResticBar                                   │
+└──────────────────────────────────────────────────┘
 ```
 
-- While a backup runs: the percentage and the time left, as restic reports them.
-- For each set: when its last backup was. The time is the repository's own: the newest backup it lists for the set. The app asks after every run. If the repository couldn't be asked then, the line shows the Mac's own record of its last backup and says so.
+- While a backup runs: which set, the percentage and the time left, as restic reports them. A set that waits for another says so on its own line.
+- For each set: when its last backup was. The time is the repository's own: the newest backup it lists for the set. The app asks after every run. If the repository couldn't be asked then, and the Mac has had a good backup since the repository last answered, the line shows the Mac's own record and says so.
 - "Back Up Now" stands in place of "Cancel Backup" while no set runs or waits. It backs up every set, one after the other.
-- The icon shows one state: backing up, else paused, else a problem, else idle. What the problem is, is in the menu.
-- When the backups can't start, the menu says why, and that is a problem: the sets aren't scheduled, or the app's entry was switched off in System Settings' Background App Activity list.
-- The menu bar item opens at login. A setting turns that off.
+  - It can't be clicked while the settings are wrong, while no set is scheduled, or while the background program is still finishing its last run: launchd would start nothing then.
+  - A few seconds after a click, the menu says so if a set shows no sign of having started. macOS can accept a start and still refuse to launch the background program.
+- The icon shows one state: backing up, else paused, else a problem, else idle. What the problem is, is in the menu, and every problem has "Show…", which opens a window with the whole of it.
+- When the backups can't start, the menu says why, and that is a problem:
+  - a set "isn't scheduled": launchd has no job for it. An installer loads the jobs;
+  - "ResticBar's background activity is switched off in System Settings": a set's job was switched off in System Settings' Background App Activity list, where the jobs are listed under the background program's name. The line has "Open…", which opens that page. launchd has no such job until it is switched on again; macOS then loads it again by itself.
+- The menu bar item opens at login. A setting turns that off. If the owner switches it off in System Settings instead, that stands.
+- The rows for the pause and for the server's side aren't in the menu until they are built.
 
 ## It shows errors from the Mac's side
 
@@ -83,14 +90,16 @@ A menu bar item, with a window behind it:
   - a destination that wasn't reached, or any other failure, in restic's own words. restic keeps trying to reach the destination for about 15 minutes before it gives up.
 - Missing Full Disk Access is said as that, not as thousands of unreadable files. restic isn't started for that run.
 - A settings file that is missing or wrong is said as that, with what is wrong. No set is backed up until it is fixed.
-- A failure shows in the icon, as a macOS notification, and as a [Pushover](https://pushover.net) message on the phone.
+- A failure shows in the icon, as a macOS notification, and as a [Pushover](https://pushover.net) message on the phone. The Pushover message isn't built.
   - With no Pushover keys in the settings, no message is sent.
-  - The Pushover message is sent also while the menu bar item is quit. The notification then appears when the menu bar item is opened again.
+  - The Pushover message is sent also while the menu bar item is quit. The notification then appears when the menu bar item is opened again: of the messages it missed, the newest of each set.
   - A message that couldn't be sent is tried again at the set's next run.
-  - Wrong settings are the exception: they can't reach the phone, because the Pushover keys are named in the settings.
+  - Wrong settings are the exception: they can't reach the phone, because the Pushover keys are named in the settings. The menu shows wrong settings at once, since the menu bar item reads the settings itself, and each set that tries to run meanwhile is reported once.
 - A failure that lasts is reported once, not at every run, and once more when a run is good again.
+  - One exception: a failure that was reported as "some files couldn't be read", where a backup was still stored, is reported once more if a later run stores nothing at all. Otherwise one file that can never be read would hide every later failure of that set.
+- A problem stays in the menu until the set's next good run. After Full Disk Access was granted, "Back Up Now" clears it.
 - A cancelled run isn't a failure. Neither is a run that a restart of the Mac cut off.
-- Until the menu bar item is built, a failed run is in the background program's state files and in its log only.
+- If notifications aren't allowed for the app, the menu says so in a plain line.
 
 **What it can't report:** that it isn't running at all. Something outside the Mac should watch that new backups keep arriving, such as an alert on the repository's side.
 
@@ -124,7 +133,7 @@ A menu bar item, with a window behind it:
 
 - **Full Disk Access** is granted to the app, once, by the owner in System Settings. macOS has no way to grant it from a script. The background program has the app's access, and restic inherits it from the background program. So a new version of restic changes nothing, and nothing has to sign restic.
 - Nothing may rest on a permission that an older macOS carried over. After a macOS update, the owner can remove the grant and give it again, and that has to be enough.
-- **Notifications** are allowed once by the owner, when macOS asks.
+- **Notifications** are allowed once by the owner, when macOS asks at the menu bar item's first start. That works for an app signed with a self-signed certificate.
 - **Local Network** isn't needed as long as every address in the settings is reached through a VPN or is on the internet: the repository, Healthchecks, Grafana and Pushover. An address on the local network is in "After the first version".
 
 ## Settings

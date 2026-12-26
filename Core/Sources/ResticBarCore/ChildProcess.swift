@@ -16,9 +16,14 @@ public final class ChildProcess {
     private var started = false
     private var interruptWanted = false
 
-    public init(command: ResticCommand, environment: [String: String]? = nil) {
-        process.executableURL = URL(fileURLWithPath: command.executable)
-        process.arguments = command.arguments
+    public convenience init(command: ResticCommand, environment: [String: String]? = nil) {
+        self.init(executable: command.executable, arguments: command.arguments, environment: environment)
+    }
+
+    /// Any program with its arguments. The menu bar item starts the helper this way.
+    public init(executable: String, arguments: [String], environment: [String: String]? = nil) {
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
         if let environment {
             process.environment = environment
         }

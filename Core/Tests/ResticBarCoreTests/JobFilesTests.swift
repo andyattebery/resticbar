@@ -4,13 +4,16 @@ import XCTest
 final class JobFilesTests: XCTestCase {
     private var home: TestHome!
     private var launchctl: FakeLaunchctl!
+    private var background: FakeBackgroundItems!
     private var jobs: JobFiles!
     private let label = "io.github.andyattebery.resticbar.backup.home"
 
     override func setUpWithError() throws {
         home = try TestHome()
         launchctl = FakeLaunchctl()
-        jobs = JobFiles(locations: home.locations, launchctl: launchctl, helperPath: "/Applications/ResticBar.app/Contents/MacOS/resticbar-helper")
+        background = FakeBackgroundItems()
+        jobs = JobFiles(locations: home.locations, launchctl: launchctl, backgroundItems: background,
+                        helperPath: "/Applications/ResticBar.app/Contents/MacOS/resticbar-helper")
     }
 
     override func tearDown() {
@@ -132,16 +135,40 @@ final class JobFilesTests: XCTestCase {
 
     func testUnloadAndStatus() throws {
         let settings = try home.settings()
-        XCTAssertEqual(jobs.status(settings: settings), ["\(label): file missing, not loaded"])
+        background.answer = .notRegistered
+        XCTAssertEqual(jobs.status(settings: settings), ["\(label): file missing, not loaded, macOS: not registered"])
+        background.answer = .enabled
         _ = jobs.write(settings: settings)
         _ = jobs.load(settings: settings)
-        XCTAssertEqual(jobs.status(settings: settings), ["\(label): file there, loaded"])
+        XCTAssertEqual(jobs.status(settings: settings), ["\(label): file there, loaded, macOS: enabled"])
         XCTAssertEqual(jobs.unload(settings: settings), ["unloaded: \(label)"])
         XCTAssertEqual(jobs.unload(settings: settings), ["not loaded: \(label)"])
-        XCTAssertEqual(jobs.status(settings: settings), ["\(label): file there, not loaded"])
+        XCTAssertEqual(jobs.status(settings: settings), ["\(label): file there, not loaded, macOS: enabled"])
         // Nothing is on record as loaded any more, so the next load is a plain load.
         launchctl.calls = []
         _ = jobs.load(settings: settings)
         XCTAssertEqual(launchctl.calls, ["bootstrap \(label)"])
+    }
+
+    func testStatusSaysEachOfMacOSsWords() throws {
+        let settings = try home.settings()
+        let words: [(BackgroundStatus, String)] = [(.enabled, "enabled"), (.requiresApproval, "requires approval"),
+                                                   (.notRegistered, "not registered"), (.notFound, "not found"), (.unknown, "unknown")]
+        for (answer, word) in words {
+            background.answer = answer
+            XCTAssertEqual(jobs.status(settings: settings), ["\(label): file missing, not loaded, macOS: \(word)"])
+        }
+        XCTAssertEqual(background.asked, Array(repeating: jobFile().path, count: 5))
+    }
+
+    func testTheStatesOfTheJobs() throws {
+        let settings = try twoSets()
+        _ = jobs.write(settings: settings)
+        try FileManager.default.removeItem(at: jobFile("containers"))
+        launchctl.loaded = [label]
+        background.answer = .requiresApproval
+        let states = JobState.read(settings: settings, locations: home.locations, launchctl: launchctl, backgroundItems: background)
+        XCTAssertEqual(states, [JobState(set: "home", fileExists: true, loaded: true, background: .requiresApproval),
+                                JobState(set: "containers", fileExists: false, loaded: false, background: .requiresApproval)])
     }
 }

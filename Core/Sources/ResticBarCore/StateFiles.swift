@@ -83,6 +83,9 @@ public struct StateStore {
     public func lastFile(set: String) -> URL { folder.appendingPathComponent("last-\(set).json") }
     public var repositoryFile: URL { folder.appendingPathComponent("repository.json") }
     public var jobsFile: URL { folder.appendingPathComponent("jobs.json") }
+    public var alertsFile: URL { folder.appendingPathComponent("alerts.json") }
+    public var notificationsFile: URL { folder.appendingPathComponent("notifications.json") }
+    public var postedFile: URL { folder.appendingPathComponent("posted.json") }
     public func setLockFile(set: String) -> URL { folder.appendingPathComponent("run-\(set).lock") }
     public var runLockFile: URL { folder.appendingPathComponent("run.lock") }
     public var sharedLockFile: URL { folder.appendingPathComponent(".lock") }

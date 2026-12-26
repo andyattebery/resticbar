@@ -2,17 +2,17 @@
 
 What the app does is in [SPEC.md](SPEC.md). This document says how.
 
-## Status: the background program is built
+## Status: the menu bar item is built, without the pause and the server's side
 
 | Part | Built |
 |---|---|
 | The helper's commands: `run`, `restic`, `snapshots`, `jobs`, `check-settings`, `version` | yes |
-| A run: every step but the pause (step 3) and the alerts (step 12) | yes |
-| The launchd job files | yes |
-| `jobs status`: whether macOS allows a job | no |
+| A run: every step but the pause (step 3) | yes |
+| The launchd job files, and `jobs status` with what macOS says about each | yes |
+| The alerts: whether a result is news, and the messages for the owner | yes, without the Pushover message |
+| The menu bar item: status, errors, Back Up Now, Cancel, notifications, the window with the backups, opening at login | yes, without the rows for the pause and the server's side |
 | The pause, and the silence in Grafana | no |
-| The alerts, and the three web clients | no |
-| The menu bar item | no: a placeholder that shows its name and Quit |
+| The three web clients: Pushover, Healthchecks, Grafana | no |
 
 A part that isn't built is still described below, as the design it will be built to. "What has been shown to work" lists what has run on a Mac, and "Not run yet" lists what the design assumes without having run it.
 
@@ -31,7 +31,7 @@ launchd ──starts──▶ resticbar-helper run <set> ──starts──▶ r
 - **Two programs in one app bundle.** `ResticBar` is the menu bar item. `resticbar-helper` is the background program, in the same bundle's `Contents/MacOS`.
 - **They share files, not a connection.** The helper writes small JSON files about what it does. The menu bar item reads them. Neither needs the other to run.
 - **launchd is the only thing that starts a backup.** On the schedule, and when the menu bar item asks it to.
-- **One shared library,** `ResticBarCore`, holds everything that can be tested without macOS's permissions: the settings, restic's arguments and output, the state, the pause, the three web clients.
+- **One shared library,** `ResticBarCore`, holds everything that can be tested without macOS's permissions: the settings, restic's arguments and output, the state, the alerts, what the menu shows, and later the pause and the three web clients.
 
 ## Two programs
 
@@ -49,13 +49,23 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 - restic started by that program inherits the access.
 - The access lasts through a different version of restic, and through a rebuild of the app.
 - After a refused run, macOS lists the app by itself under Full Disk Access, switched off, under the app's name. Switching that entry on is the grant.
-- The job shows in System Settings' Background App Activity list under the app's name.
 - `tccutil reset SystemPolicyAllFiles <bundle identifier>` removes the grant.
+- After the grant, macOS offers to restart the app, and the grant holds through a rebuild of the app.
+
+**Background activity**
+- Each job shows in System Settings' Background App Activity list. Seen under the helper's name, `resticbar-helper`, once for each job, beside an entry for the app itself; for another app the name changed to the app's a while after loading.
+- `SMAppService.statusForLegacyPlist(at:)` tells a switched-off job apart: `enabled` while it is allowed, `requiresApproval` once the owner has switched it off. A program inside the app and one outside any app get the same answer.
+- It says `enabled` also for a job file in `~/Library/LaunchAgents` that was never loaded, and `notRegistered` for a path that doesn't exist. So only `requiresApproval` means something.
+- A switched-off job isn't loaded at all: `launchctl print` doesn't find it, `launchctl kickstart` fails, and its schedule starts nothing.
+- Switched on again, macOS loads the job again by itself, and with it every job file of the app in `~/Library/LaunchAgents`, also one that was written and never loaded.
+- `SMAppService.mainApp.register()` works for an app signed with a self-signed certificate: the status is `enabled` afterwards, and `unregister()` takes it out again. That the app then opens at a login wasn't watched.
+- A notification from an app signed that way appears once the owner has allowed it. While macOS's question is still open, the app's notification settings already read as not allowed.
 
 **launchd**
 - launchd starts a job at its calendar minute, a few seconds into it.
 - A job file without `ProcessType` lets restic work at full speed. A full backup of 2 GB to a repository on the same disk, the median of three runs: 4.7 s without the key, 4.7 s with `Interactive`, 22.9 s with `Background`. Started from a shell it took 5.7 s. Not measured: `Standard`, which launchd's manual calls the same as leaving the key out, and a repository reached over a network.
 - `launchctl kill SIGTERM` reaches the helper. The helper sends restic SIGINT, restic ends with exit code 130, stores no backup and leaves no lock.
+- **After the app was replaced while its jobs were loaded, launchd refused the first start of each job.** Its log said `OS_REASON_CODESIGNING | Launch Constraint Violation … (Constraint not matched)`; `launchctl kickstart` still exited 0, the helper never ran, and the next start worked. With the jobs unloaded before the app was replaced and loaded after, the first start worked. Seen once each way; why macOS does it isn't known.
 - When the helper is killed with SIGKILL, launchd ends its restic with it. restic's lock stays in the repository.
 - Loading a job file starts nothing.
 
@@ -74,7 +84,8 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 
 ```
 project.yml                 XcodeGen's spec. The .xcodeproj is generated from it and ignored by git
-App/                        the menu bar item (SwiftUI)
+App/                        the menu bar item (SwiftUI): the scenes, the model that reads, the menu, two windows,
+                            the notifications, opening at login, the log
 Helper/                     resticbar-helper: reads its arguments, calls ResticBarCore
 Core/                       the Swift package ResticBarCore
   Package.swift
@@ -107,6 +118,7 @@ docs/
   ```
   A self-signed certificate for code signing is enough. An ad hoc signature isn't: Apple's TN3127 says macOS can't track ad hoc signed code across versions, so the grant wouldn't carry over to the next build.
 - **A build with a certificate starts from an empty build folder,** hence the `rm -rf build`. Otherwise the app can keep a helper that an earlier build signed another way, and macOS then doesn't count the helper as the app.
+- **An installer unloads the jobs before it replaces the app, and loads them after** (`resticbar-helper jobs unload` of the old app, then `jobs load` of the new one). Otherwise launchd refuses the first start of each job ("What has been shown to work"), and `jobs load` alone doesn't help: the job files don't change, so it leaves loaded jobs alone.
 - **An installer checks both signatures,** the app's and that of the helper inside it:
   ```
   codesign --verify --strict -R='identifier "io.github.andyattebery.resticbar.helper" and certificate leaf = H"<the certificate's SHA-1>"' \
@@ -130,6 +142,8 @@ docs/
 | wherever the settings say | the repository's address, its password, the services' keys, each in a file of its own | the installer |
 
 A line of the log is `<time, ISO 8601, UTC> <set, or - > <text>`. The log is cut at 5 MB: the full file becomes `resticbar.log.1`, and the one before it is deleted.
+
+The menu bar item keeps no file. It writes what it does to macOS's own log, under the subsystem `io.github.andyattebery.resticbar`: `log show --predicate 'subsystem == "io.github.andyattebery.resticbar"'`.
 
 ## The settings file
 
@@ -202,12 +216,12 @@ resticbar-helper snapshots            lists the backups as JSON, and refreshes s
 resticbar-helper jobs write           writes one job file for each set, from the settings
 resticbar-helper jobs load            loads the job files into launchd
 resticbar-helper jobs unload          unloads them
-resticbar-helper jobs status          for each job: its file, and whether it is loaded
+resticbar-helper jobs status          for each job: its file, whether it is loaded, and what macOS says
 resticbar-helper check-settings       says what is wrong with the settings file
 resticbar-helper version
 ```
 
-Not built: `jobs status` doesn't say yet whether macOS allows a job. That comes with the menu bar item.
+A line of `jobs status` is `<label>: file there, loaded, macOS: enabled`. macOS's word is one of `enabled`, `requires approval` (the owner switched the job off in System Settings), `not registered`, `not found`, `unknown`.
 
 Started in a terminal, the helper has the terminal's permissions, not the app's. That is enough for `restic`, `snapshots` and `jobs`, which read no protected folder. `run` is for launchd: in a terminal without Full Disk Access it reports the access as missing.
 
@@ -249,21 +263,21 @@ How the commands treat them:
 
 `resticbar-helper run <set>`, in `BackupRun`. A name that isn't small letters, digits and hyphens is a wrong call: nothing is written.
 
-1. **The set's lock.** Take a lock on `state/run-<set>.lock` (`flock`), without waiting, and hold it to the end. If another process holds it, the set is being worked on already: exit 0. The kernel drops a lock when its process ends, however it ends, so none can be left behind.
-2. **Settings.** Read and check them. If that fails, the outcome is `bad-settings`, with what is wrong as its message: go to step 11, and steps 12 and 13 are left out. If the settings are right and have no set of this name, the log says so, the set's lock file is deleted, and the helper exits 41: there is no set to write a result for.
+1. **The set's lock.** Take a lock on `state/run-<set>.lock` (`flock`), trying for up to 2 seconds, and hold it to the end. If another process keeps it that long, the set is being worked on already: exit 0. The 2 seconds are for the menu bar item, which takes this lock for an instant to see whether a helper is alive: a start in that instant must not be skipped. The kernel drops a lock when its process ends, however it ends, so none can be left behind.
+2. **Settings.** Read and check them. If that fails, the outcome is `bad-settings`, with what is wrong as its message: go to steps 11 and 12, and step 13 is left out. If the settings are right and have no set of this name, the log says so, the set's lock file is deleted, and the helper exits 41: there is no set to write a result for.
 3. **Pause.** *Not built.* If a pause is on: make sure Grafana's silence is set (below), and exit 0. If a pause has run out: clear it, ask launchd to start every other set (`launchctl kickstart`), and go on.
 4. **A run that died.** If `state/run-<set>.json` is there, its writer is gone, since this process holds the set's lock. Write it as the set's last result with the outcome `interrupted`, its start kept and its end the time it was found, note it in the log, and delete the file.
-5. **One at a time.** Write `state/run-<set>.json` with `waiting`. Take the lock on `state/run.lock`, trying five times a second for as long as another set holds it.
+5. **One at a time.** Write `state/run-<set>.json` with `waiting`. Take the lock on `state/run.lock`, trying five times a second for as long as another set holds it. Then write `running`: what comes before restic's backup is part of the run, and a set that is alone must not show as waiting.
 6. **Full Disk Access.** Try to list `~/Library/Safari`, which macOS protects. If that is refused, the outcome is `no-full-disk-access`: go to step 11, and restic isn't started for the backup. If the folder doesn't exist, go on.
 7. **Awake.** If the Mac is on mains power, hold a power assertion named `ResticBar backup` that prevents idle sleep until the run ends. It doesn't prevent sleep when the lid closes.
 8. **Stale locks.** `restic unlock`. It removes only locks that restic itself counts as stale: older than 30 minutes, or made on this Mac by a process that is gone. What it prints goes to the log. If it fails, go on: the backup will say why.
 9. **The backup.** Start restic (below), read its output line by line, and write `state/run-<set>.json` with `running` and restic's last status, at most twice a second.
 10. **The outcome.** Turn restic's exit code into an outcome (below).
 11. **The result.** Write `state/last-<set>.json`, delete `state/run-<set>.json`, and let go of the lock on `state/run.lock`.
-12. **Alerts.** *Not built.* `AlertPolicy` decides whether this result is news (below).
+12. **Alerts.** `AlertPolicy` decides whether this result is news, and if so adds a message for the owner (below). The Pushover message isn't built.
 13. **The newest backups.** Ask the repository for its newest backup of each set (`restic snapshots --json --latest 1`), and write `state/repository.json`. If that fails, the file keeps what it had, and notes when the asking failed. This runs after every outcome but `bad-settings` and `cancelled`, so also without Full Disk Access: asking the repository reads no protected folder.
 
-**A signal.** On SIGTERM or SIGINT from step 5 on: if restic runs, send it SIGINT and wait for it. A run that waits for its turn gives up. The outcome is `cancelled`. Step 11 follows, and steps 12 and 13 are left out. A backup that had already ended well stays `ok`. One exception: when the helper's input is a terminal, SIGINT isn't passed on, because Ctrl-C has reached restic already.
+**A signal.** On SIGTERM or SIGINT from step 5 on: if restic runs, send it SIGINT and wait for it. A run that waits for its turn gives up. The outcome is `cancelled`. Step 11 follows, step 12 finds nothing to report, and step 13 is left out. A backup that had already ended well stays `ok`. One exception: when the helper's input is a terminal, SIGINT isn't passed on, because Ctrl-C has reached restic already.
 
 ## restic
 
@@ -313,9 +327,9 @@ All in `~/Library/Application Support/ResticBar/state/`, all JSON, with times as
 | `last-<set>.json` | the set's last finished run | the helper | yes |
 | `repository.json` | the newest backup of each set as the repository lists it, and when that was asked | the helper | yes |
 | `jobs.json` | for each launchd job the helper loaded, the SHA-256 of its job file | the helper | yes |
-| `alerts.json` | for each set with a failure on: since when, the failed run's record, and which messages still have to be sent | the helper | no |
-| `notifications.json` | the last 50 messages for the owner, each with a number, a time, a title and a text | the helper | no |
-| `posted.json` | the number of the last message the menu bar item showed as a notification | the menu bar item | no |
+| `alerts.json` | for each set with a failure on: since when, the worst that was reported, and the failed run's record. Not built: which Pushover messages still have to be sent | the helper | yes |
+| `notifications.json` | the last 50 messages for the owner, each with a number, a time, its set, its kind, a title and a text | the helper | yes |
+| `posted.json` | the number of the last message the menu bar item showed as a notification | the menu bar item | yes |
 | `pause.json` | a pause: its start, its end, and the silence's identifier and state. It is there while a pause is on, and after one for as long as its silence still has to be shortened | both programs | no |
 
 `run-<set>.json`: `phase` is `waiting` or `running`, `since` is when that phase began, and `progress` is absent until restic's first status line.
@@ -335,36 +349,69 @@ All in `~/Library/Application Support/ResticBar/state/`, all JSON, with times as
  "lastOk": "2026-01-05T14:00:31Z"}
 ```
 
-`repository.json`: `asked` is when the repository last answered. After an asking that failed, the file keeps its `asked` and `sets` and gains `askFailed` with that time, which the next good asking removes. A backup's set is the one whose paths equal the backup's paths.
+`repository.json`: `asked` is when the repository last answered. After an asking that failed, the file keeps its `asked` and `sets` and gains `askFailed` with that time, which the next good asking removes. A backup's set is the one whose paths equal the backup's paths. Two askings can overlap, a run's and the window's with the list: the answer to the one that began before the file's own answer came is dropped.
 ```json
 {"asked": "2026-01-05T15:04:12Z", "sets": {"home": {"time": "2026-01-05T15:00:03Z", "snapshotId": "0123abcd"}}}
 ```
 
+`alerts.json`: `since` is when the failure came on, `result` is the content of the set's `last-<set>.json` at its newest failed run, and `reported` is the worst that the owner was told: `unreadable` (a backup was stored, without some files) or `nothing-stored`.
+```json
+{"sets": {"home": {"since": "2026-01-05T15:04:10Z", "reported": "nothing-stored",
+  "result": {"set": "home", "started": "2026-01-05T15:00:02Z", "ended": "2026-01-05T15:04:10Z", "outcome": "locked",
+             "resticExitCode": 11, "message": "unable to create lock in backend", "unreadable": {"count": 0, "items": []}}}}}
+```
+
+`notifications.json`: a message's `number` is one above the highest in the file, and 1 in a new file. `kind` is `failure` or `good-again`.
+```json
+{"messages": [{"number": 7, "time": "2026-01-05T15:04:10Z", "set": "home", "kind": "failure",
+               "title": "Backup failed: Home", "text": "The repository stayed locked for the whole wait. Nothing was backed up."}]}
+```
+
+`posted.json`: `{"number": 7}`. A number above the highest in `notifications.json` counts for nothing: that file was lost and its numbers began again.
+
 Three more files are empty and exist to be locked with `flock`:
-- `run-<set>.lock`: held by the helper for as long as it works on the set. A reader that can take this lock knows that no helper does, and treats a `run-<set>.json` it finds as left over.
+- `run-<set>.lock`: held by the helper for as long as it works on the set. The menu bar item asks whether it is held (`FileLock.isHeld`: it makes no file, and lets go at once if it gets the lock). Held with a `run-<set>.json`: the run is live. Not held: a `run-<set>.json` is left over from a killed run; it isn't shown, and the helper's next run records it as interrupted. Held without a `run-<set>.json`: the helper is at its very start, or has written its result and is still asking the repository.
 - `run.lock`: held by the one helper that may run restic now.
-- `.lock`: held for a moment around every change to a file that more than one process writes. That is `repository.json` today, which the helpers of two sets can write at the same time, and will be `pause.json`, `alerts.json` and `notifications.json`.
+- `.lock`: held for a moment around every change to a file that more than one process writes: `repository.json`, `alerts.json` and `notifications.json`, which the helpers of two sets can write at the same time, and later `pause.json`. A helper waits for it for 30 seconds at most, then notes that in the log and goes on without it: a helper that never ends is never started again.
 
 ## The menu bar item
 
-*Not built.* What is there is a placeholder: SwiftUI's `MenuBarExtra` with the app's name and Quit. The design:
+SwiftUI's `MenuBarExtra` in its window style, so the status can change while it is open, with two windows behind it. Everything it decides is in `ResticBarCore` and has tests; `App/` reads, draws and asks macOS.
 
-- SwiftUI's `MenuBarExtra`, in its window style, so the status can change while it is open.
-- `StatusModel` reads the state folder and the settings. It watches the folder for changes, and reads again every 30 seconds for what changes with time alone: a pause that ran out, "today" turning into "yesterday".
-- **The icon** shows the first of these that is true:
-  1. `backing up`, if a set runs or waits;
-  2. `paused`, if a pause is on;
-  3. `problem`, if `alerts.json` has a failure on for a set, a watched check on Healthchecks is `down`, the settings are wrong, the backups can't start, or a silence is still to be set or shortened;
-  4. `idle`.
-- **The line for each set:** the time of its newest backup from `repository.json`. If the last asking failed, the time from `last-<set>.json`, marked as the Mac's own record.
-- **Back Up Now:** `launchctl kickstart gui/<uid>/<label>` for every set. They queue on `run.lock`.
-- **Cancel Backup:** `launchctl kill SIGTERM gui/<uid>/<label>` for every set that runs or waits.
-- **Pause for…** and **End Pause:** below.
-- **Backups…:** a window that starts `resticbar-helper snapshots` and shows its list.
-- **Whether the backups can start.** For each set's job file: `launchctl print` says whether it is loaded, and `SMAppService.statusForLegacyPlist(at:)` says whether macOS allows it. A job that isn't loaded shows as "not scheduled". A status other than `enabled` shows as "switched off in System Settings".
-- **Notifications.** At its first start the menu bar item asks macOS for permission. It shows every entry of `notifications.json` with a number above the one in `posted.json`, then writes the new number.
-- **Open at login.** With `openAtLogin` true, it registers itself with `SMAppService.mainApp.register()` when it isn't registered. With false, it unregisters.
-- **Healthchecks.** When the window opens, and every 15 minutes, `HealthchecksClient` asks `GET <url>/api/v3/checks/` with the read-only key in the header `X-Api-Key`, and keeps the checks whose `name` the settings list: their `status` and `last_ping`.
+**What it starts:** `launchctl`, and `resticbar-helper snapshots` for the window with the backups. Never restic.
+
+**Reading.** `StatusModel` keeps a `StatusInputs`, read by `StatusReader`:
+- everything, on a queue of its own: at its start, every 30 seconds, when the menu opens, and after an action. That is the settings (read and checked as the helper does), each set's job (`launchctl print` for loaded, `SMAppService.statusForLegacyPlist(at:)` for macOS's word), and the state files;
+- only the state files, whenever the state folder changes (a `DispatchSource` on the folder): the helper renames each new file into it.
+- The live runs come from the folder's own `run-<set>.json` files, each checked against its set's lock, so a run is found also when the settings are wrong or no longer have its set.
+
+**What the menu shows,** made by `MenuState.make` from the inputs alone:
+
+| Part | Rule |
+|---|---|
+| A live run's title | the `title` of the settings' set of that name. With wrong settings, or for a set the settings don't have: the set's name |
+| The icon | backing up, if there is a live run; else a problem, if the list of problems isn't empty; else idle. Paused isn't built |
+| The first line | a run that says `running`, with a status from restic: `Backing up <Title>: 42%`, and `, about 3 minutes left` when restic gives a time left above 0. Without a status yet: `Backing up <Title>: starting`. No run says `running` and at least one says `waiting`: `<Title> waits for its turn`, for the first of them in the settings' order. No live run, and a helper alive for a set: `<Title>: finishing its last run`. Else no first line |
+| A set's line | `<Title>: <time>`. The time is the set's in `repository.json`. If `repository.json` has `askFailed`, and the set's `lastOk` in `last-<set>.json` is newer than `asked`: `lastOk`, followed by ` (this Mac's record)`. No time: `no backup yet`. A set that waits while another runs gets ` · waits for its turn` |
+| A time | the same day `today 15:00`, the day before `yesterday 15:00`, two to six days before the weekday, older `5 Jan 2026 15:00`. English, 24 hours |
+| The problems, in this order | 1. The settings are wrong: `The settings file is wrong`. It is then the only problem, and there are no lines for sets. 2. A set's job has macOS's word `requiresApproval`: one line for the app, `ResticBar's background activity is switched off in System Settings`, with "Open…" (`SMAppService.openSystemSettingsLoginItems()`). 3. For each set whose job isn't loaded or has no file, unless rule 2 holds for it: `<Title> isn't scheduled`. 4. For each set of the settings with a failure on in `alerts.json`, but not one whose record's outcome is `bad-settings`: `<Title>: <the words below>` |
+| A problem's detail | behind "Show…", in a window: the whole of what is wrong, since when, the last try, and the unreadable items with their reasons |
+| The plain lines | never a problem for the icon: `Notifications are switched off for ResticBar`; `ResticBar couldn't be set to open at login: <the error>`; `<Title> couldn't be started`; `<Title> didn't start. Click "Back Up Now" again.` |
+| The action | a live run: `Cancel Backup`, also with wrong settings. Else `Back Up Now`, which can be clicked when the settings are right, at least one job is loaded, and no helper is finishing |
+
+**The actions,** in `Actions`:
+- **Back Up Now:** `launchctl kickstart gui/<uid>/<label>` for every set whose job is loaded, in the settings' order. They queue on `run.lock`. Five seconds later the menu bar item looks whether each set it started shows a sign of it: a run, a helper alive, or a result since the click. If not, it says so in a plain line: launchd can exit 0 and still not launch the helper.
+- **Cancel Backup:** `launchctl kill SIGTERM gui/<uid>/<label>` for every live run, by the set's name in its file's name. It reaches runs that launchd started.
+
+**Backups…:** a window that starts `resticbar-helper snapshots` from the app's own bundle, off the main thread, and shows `BackupList`'s rows: time, the set's title or the backup's paths, files, size, what was added, and the short identifier, newest first. Exit code 11 is shown as "the repository is locked right now", anything else in restic's own words. restic can take about 15 minutes to give up on a destination; the window waits with it.
+
+**Notifications.** At its start the menu bar item asks macOS for the permission, with the standard sound. Whenever it has read the state, and only if notifications are allowed, it shows what `OwnerMessages.toShow()` gives, then writes the newest number to `posted.json`: of the entries of `notifications.json` above that number, the newest of each set. So after being quit for a while it doesn't show every message it missed. Not allowed: nothing is shown, `posted.json` is left alone, and the menu has its plain line.
+
+**Open at login.** With `openAtLogin` true and a status of not registered, `SMAppService.mainApp.register()`. With false, `unregister()`. A status of `requiresApproval` while the settings say true means the owner switched it off in System Settings: that stands, and nothing registers it again.
+
+**Its log.** One line in macOS's log for: its start, the permission's answer, each message shown, each action, each change of the login item, and the menu's words whenever they change (`menu: <icon> | <the sets' lines> | <the problems> | <the plain lines> | <the action>`, without the first line and its percentage).
+
+**Not built:** the rows for the pause and for the server's side, the paused icon, and the Healthchecks client. The design for the last: when the menu opens, and every 15 minutes, `HealthchecksClient` asks `GET <url>/api/v3/checks/` with the read-only key in the header `X-Api-Key`, and keeps the checks whose `name` the settings list: their `status` and `last_ping`. A check that is `down` is a problem for the icon.
 
 ## Pause, and the silence in Grafana
 
@@ -381,32 +428,54 @@ Three more files are empty and exist to be locked with `flock`:
 
 ## Alerts
 
-*Not built.* Until they are, a failed run is in `last-<set>.json` and in the log only. The design:
+`AlertPolicy.record` runs after a run's result is written (step 12), under the lock on `state/.lock`, and keeps `alerts.json`:
 
-`AlertPolicy` keeps `alerts.json`:
-- A failure for a set with no failure on: report it, and mark the failure as on.
-- A failure while one is on: don't report it again. The record becomes the newest failure's.
-- `ok` while a failure is on: report that the set is good again, and clear it.
-- `cancelled` and `interrupted` change nothing.
+| The run's outcome | A failure is on for the set | What happens |
+|---|---|---|
+| a failure | no | the failure is on from now, with the run's result as its record, and `reported` is `unreadable` or `nothing-stored`, by this run. One message, kind `failure` |
+| a failure | yes | the record becomes this run's. No message, with the exception of the next row |
+| a failure that stored nothing | yes, and its `reported` is `unreadable` | the record becomes this run's, and `reported` becomes `nothing-stored`. One message, kind `failure`. So this happens once while a failure is on |
+| `ok` | yes | the failure is cleared. One message, kind `good-again` |
+| `ok` | no | nothing |
+| `cancelled`, `interrupted` | either | nothing |
 
-A report is two things:
-- The helper sends the Pushover message itself: `PushoverClient`, one `POST https://api.pushover.net/1/messages.json` with `token`, `user`, `title` and `message`. So the phone gets it whether or not the menu bar item runs. If sending fails, `alerts.json` keeps the message as still to be sent, and the helper tries again at the set's next run.
-- It adds an entry to `notifications.json`, which the menu bar item shows as a macOS notification.
+A failure is any outcome that the table under "restic" marks as one, and `no-full-disk-access` and `bad-settings`. "Stored nothing" is any of them but `unreadable`. After wrong settings the message's title has the set's name, since the settings can't say its title.
 
-With the outcome `bad-settings`, only the second happens: the Pushover keys are named in the settings.
+**The words,** in `ProblemText`, for the messages and for the menu:
+
+| Outcome | In the menu, after "<Title>: " | The message's text |
+|---|---|---|
+| `unreadable` | `2 files couldn't be read` | `2 files couldn't be read. A backup of everything else was stored.` |
+| `locked` | `the repository stayed locked` | `The repository stayed locked for the whole wait. Nothing was backed up.` |
+| `wrong-password` | `the repository's password is wrong` | `The repository's password is wrong. Nothing was backed up.` |
+| `no-repository` | `no repository at the address` | `There is no repository at the address. Nothing was backed up.` |
+| `failed` | `the backup failed` | the first line of restic's message, cut at 200 characters. Without one: `restic ended with exit code <n>.` |
+| `no-full-disk-access` | `no Full Disk Access` | `ResticBar has no Full Disk Access, so restic wasn't started. Grant it in System Settings > Privacy & Security > Full Disk Access.` |
+| `bad-settings` | not shown for a set: the menu has one line of its own for the settings | `The settings file is wrong: <the first problem>`, and ` (and <n> more)` |
+
+A message's title is `Backup failed: <Title>`, or `Backing up again: <Title>`, whose text says since when the set had failed.
+
+A message is two things:
+- an entry in `notifications.json`, which the menu bar item shows as a macOS notification. Built.
+- *Not built:* the Pushover message, which the helper sends itself: `PushoverClient`, one `POST https://api.pushover.net/1/messages.json` with `token`, `user`, `title` and `message`. So the phone gets it whether or not the menu bar item runs. If sending fails, `alerts.json` keeps the message as still to be sent, and the helper tries again at the set's next run. With the outcome `bad-settings` it isn't sent: the Pushover keys are named in the settings.
 
 ## Tests
 
 - **`swift test --package-path Core`** runs everything that needs no permission and no network, with XCTest:
   - `ResticOutput` against recorded output in `Fixtures/`, one recording for each outcome in the table above;
   - `ResticCommand`, `Settings`, `Outcome`, `Snapshots`, the state files, the lock, the log and the job files as plain input and output, the job files against a stand-in for launchd;
-  - `BackupRun` from start to end, and the commands `restic` and `snapshots`, against `fake-restic`.
+  - `BackupRun` from start to end, and the commands `restic` and `snapshots`, against `fake-restic`;
+  - `AlertPolicy` row by row, and `ProblemText`, `OwnerMessages` and `TimeText` as plain input and output;
+  - `StatusReader` against a temporary state folder, with a test holding a set's lock for a live run;
+  - `MenuState.make` rule by rule, `Actions` against a stand-in for launchd, `BackupList` against a recorded list, and that macOS has each symbol the menu bar item uses.
 - **`fake-restic`** is a script that a test copies to a temporary folder as `restic`, with files beside it. For the restic command it is called with (`backup`, `unlock`, `snapshots`, or `other`) it prints `<command>.stdout` and `<command>.stderr`, and exits with the number in `<command>.exit`. It appends every call's arguments to `calls.log`. If `<command>.hold` exists it prints one line, waits for SIGINT and exits 130. If `<command>.kill` exists it ends itself with SIGKILL.
 - **`scripts/record-fixtures.sh`** makes the recordings. It builds a folder of made-up files under `/private/tmp/resticbar-fixtures`, throwaway repositories beside it, and runs the real restic over it with the host name `example-mac`, once for each case, insisting on each case's exit code. In what restic printed it replaces the name of the user who ran it with `alex` and the Mac's own names with `example-mac`, and it copies nothing into `Fixtures/` if a recording still names the machine. No recording comes from a real folder. Its last case, a destination that isn't reached, takes about 15 minutes.
 - **A test fails if a file in `Fixtures/` holds a home folder's path.**
 - **A test that has never failed proves nothing.** A new test is seen to fail once, with the code it tests broken, before it counts.
 - **By hand, before a real repository:** the built helper, signed with a certificate, started by launchd from the job files it wrote, against a throwaway repository: without the grant, a good backup, a start by the schedule, two sets at once, a cancel, a killed helper, a killed restic, a lock that is released and one that stays, an unreadable file, a wrong password, no repository, wrong settings, and a restore with `resticbar-helper restic`.
-- Not built, so not tested: `AlertPolicy`, `Pause`, and the three web clients against a stand-in for the network.
+- **By hand, the menu bar item:** the built app, signed with a certificate, with throwaway settings and made-up state files for each kind of problem: the first start with macOS's question about notifications, a failure and a good-again notification, a backup with its percentage, a cancel, each problem's line and "Show…", the window with the backups, wrong settings, unloaded jobs, a job switched off and on in System Settings, a quit during a backup, and `openAtLogin` set to false.
+- Nothing in `App/` has a unit test: what it decides is in `ResticBarCore`.
+- Not built, so not tested: `Pause`, and the three web clients against a stand-in for the network.
 
 ## Not run yet
 
@@ -415,9 +484,9 @@ Each row is something the design assumes. Whoever builds on a row tests it first
 | The design assumes | Tested when | If it doesn't hold |
 |---|---|---|
 | The helper, started by launchd, can ask launchd to start another job with `launchctl kickstart` | the pause is built | after a pause each set waits for its own next scheduled start |
-| `statusForLegacyPlist(at:)` tells a job that was switched off in System Settings from one that is allowed, for a job file that names the app | the menu bar item is built | the menu can't say it. Then a set whose newest backup is older than two of its intervals shows as a problem |
-| `SMAppService.mainApp.register()` works for an app signed with a self-signed certificate | the menu bar item is built | a launchd job file with `RunAtLoad` that starts the menu bar item |
-| A notification from an app signed that way appears once the owner allowed it | the menu bar item is built | the icon and Pushover remain |
+| The menu bar item, registered with `SMAppService.mainApp.register()`, opens at the next login | the owner logs in again | a launchd job file with `RunAtLoad` that starts the menu bar item |
+| Switching off the app's own entry in the Background App Activity list, the one named after the app, leaves the backups' jobs alone | someone tries it | the menu's line about background activity also has to look at that entry |
+| The first start of a job is refused only when the app was replaced while the job was loaded | an installer replaces the app | the installer starts each job once after an install and looks whether it ran |
 | A job file with `ProcessType` `Standard` lets restic work at full speed, as one without the key does | a job file is given that key | the key is left out |
 | A backup to a repository over a network is as fast from launchd as from a shell | the app backs up to a real repository | the job files set `ProcessType` to `Interactive` |
 | Full Disk Access granted afresh on macOS 27.3, where an app signed with a self-signed certificate goes through System Settings' longer steps ("Bypass System Protections") | that macOS is installed | not known |

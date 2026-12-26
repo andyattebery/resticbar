@@ -66,7 +66,7 @@ case "version":
 case "jobs":
     guard arguments.count == 2 else { wrongCall() }
     let helper = Bundle.main.executablePath ?? CommandLine.arguments[0]
-    let jobs = JobFiles(locations: locations, launchctl: SystemLaunchctl(), helperPath: helper)
+    let jobs = JobFiles(locations: locations, launchctl: SystemLaunchctl(), backgroundItems: SystemBackgroundItems(), helperPath: helper)
     let settings = settingsOrExit(locations)
     switch arguments[1] {
     case "write": jobs.write(settings: settings).forEach(say)
