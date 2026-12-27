@@ -5,6 +5,9 @@ import SwiftUI
 struct MenuView: View {
     @ObservedObject var model: StatusModel
     @Environment(\.openWindow) private var openWindow
+    /// Whether "Pause for…" shows its lengths.
+    @State private var choosingPause = false
+    @State private var otherDays = ""
 
     var body: some View {
         let menu = model.menu
@@ -15,7 +18,7 @@ struct MenuView: View {
             ForEach(menu.setLines) { line in
                 Text(line.text).modifier(Line())
             }
-            if !menu.problems.isEmpty || !menu.notes.isEmpty {
+            if !menu.problems.isEmpty || menu.serverLine != nil || !menu.notes.isEmpty {
                 Divider().padding(.vertical, 4)
             }
             ForEach(menu.problems) { problem in
@@ -26,11 +29,15 @@ struct MenuView: View {
                     if problem.kind == .switchedOff {
                         Button("Open…") { model.openBackgroundActivitySettings() }.buttonStyle(.link)
                     }
-                    Button("Show…") {
-                        model.detail = problem.detail
-                        open("details")
-                    }
-                    .buttonStyle(.link)
+                    Button("Show…") { show(problem.detail) }.buttonStyle(.link)
+                }
+                .modifier(Line())
+            }
+            if let server = menu.serverLine {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(server.text)
+                    Spacer(minLength: 8)
+                    Button("Show…") { show(server.detail) }.buttonStyle(.link)
                 }
                 .modifier(Line())
             }
@@ -43,6 +50,33 @@ struct MenuView: View {
                 MenuRow(title: "Cancel Backup") { model.cancelBackup() }
             case .backUpNow(let enabled):
                 MenuRow(title: "Back Up Now", enabled: enabled) { model.backUpNow() }
+            case nil:
+                EmptyView()
+            }
+            switch menu.pauseRow {
+            case .offer(let lengths):
+                MenuRow(title: "Pause for…") { choosingPause.toggle() }
+                if choosingPause {
+                    ForEach(lengths, id: \.self) { days in
+                        MenuRow(title: MenuState.daysText(days), indent: true) { pause(days) }
+                    }
+                    HStack(spacing: 6) {
+                        Text("Other:")
+                        TextField("days", text: $otherDays)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 56)
+                            .onSubmit { if let days = Pause.days(from: otherDays) { pause(days) } }
+                        Text("days")
+                        Button("Pause") { if let days = Pause.days(from: otherDays) { pause(days) } }
+                            .disabled(Pause.days(from: otherDays) == nil)
+                    }
+                    .padding(.leading, 28)
+                    .padding(.vertical, 3)
+                }
+            case .end:
+                MenuRow(title: "End Pause") { model.endPause() }
+            case .none:
+                EmptyView()
             }
             MenuRow(title: "Backups…") { open("backups") }
             Divider().padding(.vertical, 4)
@@ -50,7 +84,18 @@ struct MenuView: View {
         }
         .padding(.vertical, 6)
         .frame(width: 360)
-        .onAppear { model.refreshAll() }
+        .onAppear { model.opened() }
+    }
+
+    private func pause(_ days: Int) {
+        choosingPause = false
+        otherDays = ""
+        model.startPause(days: days)
+    }
+
+    private func show(_ detail: MenuState.Detail) {
+        model.detail = detail
+        open("details")
     }
 
     /// Opens one of the app's windows in front of other apps' windows: the app has no Dock icon to click.
@@ -75,6 +120,8 @@ private struct Line: ViewModifier {
 private struct MenuRow: View {
     let title: String
     var enabled = true
+    /// One of the lengths under "Pause for…".
+    var indent = false
     let action: () -> Void
     @State private var hovered = false
 
@@ -82,7 +129,8 @@ private struct MenuRow: View {
         Button(action: action) {
             Text(title)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 9)
+                .padding(.leading, indent ? 23 : 9)
+                .padding(.trailing, 9)
                 .padding(.vertical, 3)
                 .foregroundStyle(hovered && enabled ? Color.white : Color.primary)
                 .background(RoundedRectangle(cornerRadius: 5).fill(hovered && enabled ? Color.accentColor : Color.clear))

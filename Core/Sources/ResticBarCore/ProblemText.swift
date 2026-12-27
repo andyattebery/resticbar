@@ -41,6 +41,21 @@ public enum ProblemText {
 
     public static let maxMessageLength = 200
 
+    /// The text of a message about a failed run for the phone. It leaves this Mac for another company's
+    /// servers and a lock screen, so restic's own words stay out of it: they can hold the repository's
+    /// address and its login name, and what is wrong with the settings can hold a path. Every text
+    /// here is fixed words and a count.
+    public static func phoneMessage(for result: LastResult) -> String {
+        switch result.outcome {
+        case .failed, .ok, .cancelled, .interrupted:
+            return "The backup failed. restic's own words are in ResticBar's menu on the Mac."
+        case .badSettings:
+            return "The settings file is wrong. What is wrong is in ResticBar's menu on the Mac."
+        case .unreadable, .locked, .wrongPassword, .noRepository, .noFullDiskAccess:
+            return message(for: result)
+        }
+    }
+
     public static func failureTitle(_ title: String) -> String { "Backup failed: \(title)" }
     public static func goodAgainTitle(_ title: String) -> String { "Backing up again: \(title)" }
 

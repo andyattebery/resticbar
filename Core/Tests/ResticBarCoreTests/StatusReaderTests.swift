@@ -149,4 +149,16 @@ final class StatusReaderTests: XCTestCase {
         XCTAssertTrue(background.asked.isEmpty)
         XCTAssertTrue(launchctl.calls.isEmpty)
     }
+
+    func testThePauseIsReadAndABrokenFileIsNoPause() throws {
+        try home.store.makeFolder()
+        XCTAssertNil(reader.read().pause)
+        let pause = PauseState(started: began, ends: began.addingTimeInterval(86400),
+                               silence: GrafanaClient.Silence(id: "made-1", endsAt: began.addingTimeInterval(93600)))
+        try home.store.write(pause, to: home.store.pauseFile)
+        XCTAssertEqual(reader.read().pause, pause)
+        XCTAssertEqual(reader.readState(into: StatusInputs(settings: .wrong(["x"]))).pause, pause)
+        try Data("not json".utf8).write(to: home.store.pauseFile)
+        XCTAssertNil(reader.read().pause)
+    }
 }

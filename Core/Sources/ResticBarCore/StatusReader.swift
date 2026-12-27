@@ -15,12 +15,18 @@ public struct StatusInputs: Equatable {
     public var jobs: [JobState]
     public var repository: RepositoryState?
     public var alerts: AlertsState
+    /// pause.json, if there is one.
+    public var pause: PauseState?
+    /// What Healthchecks last said about the server's jobs. The menu bar item keeps it in memory and puts it here.
+    public var server: ServerResults?
     /// Plain lines from the menu bar item itself. They are shown as they are and are never a problem.
     public var notes: [String]
 
     public init(settings: SettingsResult, liveRuns: [RunState] = [], finishing: [String] = [],
                 lastResults: [String: LastResult] = [:], jobs: [JobState] = [], repository: RepositoryState? = nil,
-                alerts: AlertsState = AlertsState(), notes: [String] = []) {
+                alerts: AlertsState = AlertsState(), pause: PauseState? = nil, server: ServerResults? = nil, notes: [String] = []) {
+        self.pause = pause
+        self.server = server
         self.settings = settings
         self.liveRuns = liveRuns
         self.finishing = finishing
@@ -76,6 +82,7 @@ public struct StatusReader {
         }
         next.repository = store.read(RepositoryState.self, from: store.repositoryFile)
         next.alerts = store.read(AlertsState.self, from: store.alertsFile) ?? AlertsState()
+        next.pause = Pause.read(store: store)
         return next
     }
 

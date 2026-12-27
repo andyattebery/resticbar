@@ -72,7 +72,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(settings.openAtLogin)
         XCTAssertEqual(settings.healthchecks?.checks, ["nightly-prune", "restore-test", "full-read"])
         XCTAssertEqual(settings.grafana?.silenceMarginMinutes, 120)
-        XCTAssertEqual(settings.grafana?.matchers.first?.name, "alertname")
+        XCTAssertEqual(settings.grafana?.matchers.first?.name, "__alert_rule_uid__")
         XCTAssertNotNil(settings.pushover)
     }
 
@@ -202,7 +202,7 @@ final class SettingsTests: XCTestCase {
         let found = try problems {
             $0["healthchecks"] = ["url": "ftp://example.com", "apiKeyFile": "~/secrets/none", "checks": ["a"]]
         }
-        XCTAssertEqual(found, ["\"url\" in \"healthchecks\" isn't an http or https address",
+        XCTAssertEqual(found, ["\"url\" in \"healthchecks\" isn't an https address without a query or fragment",
                                "\"apiKeyFile\" in \"healthchecks\" names a path that doesn't exist: ~/secrets/none"])
         let pushover = try problems { $0["pushover"] = ["tokenFile": "~/secrets/password"] }
         XCTAssertEqual(pushover, ["\"pushover\" has no \"userKeyFile\""])
@@ -214,5 +214,60 @@ final class SettingsTests: XCTestCase {
             changeRepository(&object) { $0["host"] = nil }
         }
         XCTAssertEqual(found.count, 2)
+    }
+
+    func testAServicesAddressHasToBeHttps() throws {
+        var services = try home.settingsWithServices()
+        try home.writeSettings(services)
+        guard case .ok = SettingsReader.read(locations: home.locations) else { return XCTFail("https has to pass") }
+
+        var grafana = services["grafana"] as! [String: Any]
+        grafana["url"] = "http://grafana.example.com"
+        services["grafana"] = grafana
+        var healthchecks = services["healthchecks"] as! [String: Any]
+        healthchecks["url"] = "http://healthchecks.example.com"
+        services["healthchecks"] = healthchecks
+        try home.writeSettings(services)
+        guard case .wrong(let problems) = SettingsReader.read(locations: home.locations) else { return XCTFail("http was taken") }
+        XCTAssertEqual(problems, ["\"url\" in \"healthchecks\" isn't an https address without a query or fragment", "\"url\" in \"grafana\" isn't an https address without a query or fragment"])
+    }
+
+    func testAPauseChoiceIsFromOneDayToAYear() throws {
+        XCTAssertEqual(try problems { $0["pauseChoicesDays"] = [1, 366] },
+                       ["\"pauseChoicesDays\" isn't a list of whole days, each from 1 to 365"])
+        XCTAssertEqual(try problems { $0["pauseChoicesDays"] = [0] },
+                       ["\"pauseChoicesDays\" isn't a list of whole days, each from 1 to 365"])
+        var object = home.settingsObject()
+        object["pauseChoicesDays"] = [2, 365]
+        try home.writeSettings(object)
+        XCTAssertEqual(try home.settings().pauseChoicesDays, [2, 365])
+    }
+
+    func testAServiceThatCouldNotWork() throws {
+        func found(_ change: (inout [String: Any]) -> Void) throws -> [String] {
+            var services = try home.settingsWithServices()
+            change(&services)
+            try home.writeSettings(services)
+            guard case .wrong(let problems) = SettingsReader.read(locations: home.locations) else { return [] }
+            return problems
+        }
+        func set(_ services: inout [String: Any], _ service: String, _ key: String, _ value: Any) {
+            var part = services[service] as! [String: Any]
+            part[key] = value
+            services[service] = part
+        }
+        // A silence without a matcher would silence nothing, or everything.
+        XCTAssertEqual(try found { set(&$0, "grafana", "matchers", [[String: Any]]()) },
+                       ["\"matchers\" in \"grafana\" is empty: a silence has to say which alerts it silences"])
+        XCTAssertEqual(try found { set(&$0, "healthchecks", "checks", ["nightly-prune", ""]) },
+                       ["\"checks\" in \"healthchecks\" isn't a list of names"])
+        // An address is a base: the app puts its own paths behind it.
+        XCTAssertEqual(try found { set(&$0, "grafana", "url", "https://grafana.example.com/?orgId=1") },
+                       ["\"url\" in \"grafana\" isn't an https address without a query or fragment"])
+        XCTAssertEqual(try found { set(&$0, "grafana", "url", "https://grafana.example.com/#alerts") },
+                       ["\"url\" in \"grafana\" isn't an https address without a query or fragment"])
+        // No check named: the menu would say "checks passed" for none.
+        XCTAssertEqual(try found { set(&$0, "healthchecks", "checks", [String]()) },
+                       ["\"checks\" in \"healthchecks\" isn't a list of names"])
     }
 }

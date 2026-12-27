@@ -6,6 +6,10 @@ final class BackupRunTests: XCTestCase {
     private var home: TestHome!
     private var power: FakePower!
     private var awake: FakeKeepAwake!
+    private var web: FakeWeb!
+    private var launchctl: FakeLaunchctl!
+    /// The time a run sees. nil is the real one.
+    private var clock: Date?
 
     private let statusLine = #"{"message_type":"status","percent_done":0.42,"seconds_remaining":180,"bytes_done":420,"total_bytes":1000,"files_done":4,"total_files":10}"#
     private let summaryLine = #"{"message_type":"summary","files_new":3,"files_changed":1,"data_added":300,"total_files_processed":40,"total_bytes_processed":4000,"total_duration":12.5,"snapshot_id":"0123abcd0123abcd"}"#
@@ -14,6 +18,9 @@ final class BackupRunTests: XCTestCase {
         home = try TestHome()
         power = FakePower()
         awake = FakeKeepAwake()
+        web = FakeWeb()
+        launchctl = FakeLaunchctl()
+        clock = nil
     }
 
     override func tearDown() {
@@ -21,8 +28,10 @@ final class BackupRunTests: XCTestCase {
     }
 
     private func makeRun(_ set: String = "home") -> BackupRun {
-        BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
-                                                           setLockPatience: 0.3, timeZone: TimeZone(identifier: "UTC")!))
+        let fixed = clock
+        return BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
+                                                                  clock: { fixed ?? Date() }, setLockPatience: 0.3,
+                                                                  timeZone: TimeZone(identifier: "UTC")!, web: web, launchctl: launchctl))
     }
 
     private func alerts() -> AlertsState? {
@@ -348,7 +357,7 @@ final class BackupRunTests: XCTestCase {
         let other = try XCTUnwrap(FileLock.tryLock(at: home.store.setLockFile(set: "home")))
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { other.unlock() }
         let run = BackupRun(setName: "home", environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
-                                                                         setLockPatience: 2))
+                                                                         setLockPatience: 2, web: web, launchctl: launchctl))
         XCTAssertEqual(run.run(), 0)
         XCTAssertEqual(last()?.outcome, .ok)
         XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
@@ -455,5 +464,252 @@ final class BackupRunTests: XCTestCase {
         XCTAssertNil(state.asked)
         XCTAssertTrue(state.sets.isEmpty)
         XCTAssertNotNil(state.askFailed)
+    }
+
+    // MARK: - the phone
+
+    private let pushover = "/1/messages.json"
+
+    private func unsent() -> [String] {
+        (alerts() ?? AlertsState()).unsent.map { $0.title }
+    }
+
+    private func titlesSent() -> [String] {
+        web.requests.filter { $0.url.path == pushover }.map { FakeWeb.fields($0)["title"] ?? "" }
+    }
+
+    func testAFailureGoesToThePhoneOnceAndTheGoodRunAfterItOnce() throws {
+        try home.writeSettings(try home.settingsWithServices())
+        try home.fake("backup.stderr", fixture: "backup-locked.stderr")
+        try home.fake("backup.exit", "11")
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        XCTAssertEqual(makeRun().run(), 11)
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home"])
+        XCTAssertEqual(FakeWeb.fields(web.requests[0])["message"], "The repository stayed locked for the whole wait. Nothing was backed up.")
+        XCTAssertEqual(unsent(), [])
+        XCTAssertTrue(home.log().contains("home phone: sent \"Backup failed: Home\""))
+
+        // The failure lasts: no message.
+        XCTAssertEqual(makeRun().run(), 11)
+        XCTAssertEqual(titlesSent().count, 1)
+
+        try goodBackup()
+        try home.fake("backup.stderr", "")
+        try home.fake("backup.exit", "0")
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backing up again: Home"])
+        XCTAssertEqual(unsent(), [])
+    }
+
+    func testAMessageThatWasRefusedIsSentAtTheNextStartOfTheOtherSet() throws {
+        var object = try home.settingsWithServices()
+        var sets = object["sets"] as! [[String: Any]]
+        var second = sets[0]
+        second["name"] = "containers"
+        second["title"] = "Containers"
+        sets.append(second)
+        object["sets"] = sets
+        try home.writeSettings(object)
+
+        try home.fake("backup.stderr", fixture: "backup-locked.stderr")
+        try home.fake("backup.exit", "11")
+        try web.answer("POST", pushover, fixture: "pushover-refused")
+        XCTAssertEqual(makeRun("home").run(), 11)
+        XCTAssertEqual(unsent(), ["Backup failed: Home"])
+        XCTAssertTrue(home.log().contains("home phone: not sent, Pushover answered 400: application token is invalid"))
+        // The same failure again asks Pushover nothing: its refusal stands.
+        XCTAssertEqual(makeRun("home").run(), 11)
+        XCTAssertEqual(titlesSent().count, 1)
+
+        // Somebody writes the token's file anew. Until then nothing would be sent again.
+        try home.key("pushover-token", "made-up-token-123\n")
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)],
+                                              ofItemAtPath: home.root.appendingPathComponent("secrets/pushover-token").path)
+        // The other set starts: before anything else it sends what waits. Its own failure follows.
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        XCTAssertEqual(makeRun("containers").run(), 11)
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backup failed: Home", "Backup failed: Containers"])
+        XCTAssertTrue(home.log().contains("containers phone: sent \"Backup failed: Home\""))
+        XCTAssertEqual(unsent(), [])
+        // What waited was sent before restic was started for the other set.
+        let log = home.log()
+        let sentAt = try XCTUnwrap(log.range(of: "containers phone: sent \"Backup failed: Home\""))
+        let startedAt = try XCTUnwrap(log.range(of: "containers restic backup starts"))
+        XCTAssertLessThan(sentAt.lowerBound, startedAt.lowerBound)
+    }
+
+    func testWithoutPushoverNothingIsAskedAndNothingWaits() throws {
+        try home.fake("backup.stderr", fixture: "backup-locked.stderr")
+        try home.fake("backup.exit", "11")
+        XCTAssertEqual(makeRun().run(), 11)
+        XCTAssertEqual(messages().count, 1)
+        XCTAssertTrue(web.requests.isEmpty)
+        XCTAssertEqual(unsent(), [])
+    }
+
+    func testWrongSettingsDoNotReachThePhone() throws {
+        var object = try home.settingsWithServices()
+        object["colour"] = "blue"
+        try home.writeSettings(object)
+        XCTAssertEqual(makeRun().run(), Outcome.exitBadSettings)
+        XCTAssertEqual(messages().map { $0.kind }, [.failure])
+        XCTAssertTrue(web.requests.isEmpty)
+        XCTAssertEqual(unsent(), [])
+    }
+
+    func testNoKeyIsInAnyFileButItsOwn() throws {
+        try home.writeSettings(try home.settingsWithServices())
+        try home.fake("backup.stderr", fixture: "backup-locked.stderr")
+        try home.fake("backup.exit", "11")
+        // Refused, with both keys in the answer, as a careless service might send them back.
+        web.answer("POST", pushover, status: 400, body: #"{"errors": ["token made-up-token-123 of made-up-user-456 is invalid"], "status": 0}"#)
+        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: Date()))
+        web.answer("POST", "/api/alertmanager/grafana/api/v2/silences", status: 401, body: #"{"message": "Invalid API key made-up-grafana-token"}"#)
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(Pause.read(store: home.store)?.trouble?.text, "Making the silence: Grafana answered 401: Invalid API key <key>")
+        XCTAssertTrue(Pause.end(store: home.store, now: Date()))
+        XCTAssertEqual(makeRun().run(), 11)
+        XCTAssertEqual(unsent(), ["Backup failed: Home"])
+
+        let keys = ["made-up-token-123", "made-up-user-456", "made-up-grafana-token", "made-up-read-key"]
+        var searched = 0
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: home.root, includingPropertiesForKeys: [.isRegularFileKey]))
+        for case let file as URL in files where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+            guard file.deletingLastPathComponent().lastPathComponent != "secrets" else { continue }
+            let text = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+            searched += 1
+            for key in keys {
+                XCTAssertFalse(text.contains(key), "\(file.lastPathComponent) holds \(key)")
+            }
+        }
+        // The search had something to read: the log, the state files and the settings among them.
+        XCTAssertGreaterThan(searched, 6)
+        XCTAssertTrue(home.log().contains("phone: not sent, Pushover answered 400: token <key> of <key> is invalid"))
+        XCTAssertTrue(home.log().contains("the silence in Grafana"))
+    }
+
+    // MARK: - the pause
+
+    private let silences = "/api/alertmanager/grafana/api/v2/silences"
+
+    func testAStartDuringAPauseBacksUpNothingAndSeesToTheSilence() throws {
+        try home.writeSettings(try home.settingsWithServices())
+        try goodBackup()
+        let now = at("2026-01-05T15:00:00Z")
+        clock = now.addingTimeInterval(3600)
+        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: now))
+        web.answer("POST", silences, status: 202, body: #"{"silenceID": "made-1"}"#)
+
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(commands(), [])
+        XCTAssertNil(last())
+        XCTAssertNil(runState())
+        XCTAssertNil(repository())
+        XCTAssertTrue(home.log().contains("home paused until 2026-01-06 15:00: no backup"))
+        XCTAssertTrue(home.log().contains("home silence made: made-1, until 2026-01-06 17:00 UTC"))
+        XCTAssertEqual(Pause.read(store: home.store)?.silence?.id, "made-1")
+        XCTAssertEqual(awake.begun, 0)
+        XCTAssertTrue(launchctl.calls.isEmpty)
+        // The set's lock was let go of: the next start isn't taken for a second helper.
+        XCTAssertFalse(FileLock.isHeld(at: home.store.setLockFile(set: "home")))
+
+        // The next paused start has nothing to ask.
+        XCTAssertEqual(web.asked, ["POST \(silences)"])
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(web.requests.count, 1)
+    }
+
+    func testAnUnsentMessageIsSentAtAPausedStart() throws {
+        try home.writeSettings(try home.settingsWithServices())
+        try home.store.makeFolder()
+        let waiting = OwnerMessage(number: 1, time: Date().addingTimeInterval(-600), set: "home", kind: .failure, title: "Backup failed: Home", text: "x")
+        try home.store.write(AlertsState(unsent: [waiting]), to: home.store.alertsFile)
+        try home.store.write(PauseState(started: Date(), ends: Date().addingTimeInterval(86400),
+                                        silence: GrafanaClient.Silence(id: "made-1", endsAt: Date().addingTimeInterval(93600))),
+                             to: home.store.pauseFile)
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home"])
+        XCTAssertEqual(unsent(), [])
+        XCTAssertEqual(commands(), [])
+    }
+
+    func testAPauseThatIsOverStartsTheOtherSetsAndBacksUp() throws {
+        var object = home.settingsObject()
+        var sets = object["sets"] as! [[String: Any]]
+        var second = sets[0]
+        second["name"] = "containers"
+        second["title"] = "Containers"
+        sets.append(second)
+        object["sets"] = sets
+        try home.writeSettings(object)
+        try goodBackup()
+        launchctl.loaded = ["io.github.andyattebery.resticbar.backup.containers"]
+        try home.store.makeFolder()
+        try home.store.write(PauseState(started: Date().addingTimeInterval(-90000), ends: Date().addingTimeInterval(-60)), to: home.store.pauseFile)
+
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(launchctl.calls, ["kickstart io.github.andyattebery.resticbar.backup.containers"])
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertTrue(home.log().contains("home the pause is over: starting the other sets"))
+        // Without Grafana in the settings nothing was asked, and nothing is left to do with the file.
+        XCTAssertTrue(web.requests.isEmpty)
+        XCTAssertNil(Pause.read(store: home.store))
+
+        // The next start finds no pause and starts nobody.
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(launchctl.calls.count, 1)
+    }
+
+    func testAStartThatLaunchdRefusesAfterAPauseIsInTheLog() throws {
+        var object = home.settingsObject()
+        var sets = object["sets"] as! [[String: Any]]
+        var second = sets[0]
+        second["name"] = "containers"
+        sets.append(second)
+        object["sets"] = sets
+        try home.writeSettings(object)
+        try goodBackup()
+        try home.store.makeFolder()
+        try home.store.write(PauseState(started: Date().addingTimeInterval(-90000), ends: Date().addingTimeInterval(-60)), to: home.store.pauseFile)
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertTrue(home.log().contains("home launchd didn't start containers"))
+        XCTAssertEqual(last()?.outcome, .ok)
+    }
+
+    func testResticsWordsAboutTheDestinationDoNotGoToThePhone() throws {
+        try home.writeSettings(try home.settingsWithServices())
+        try home.fake("backup.stderr", fixture: "backup-unreachable.stderr")
+        try home.fake("backup.exit", "1")
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        XCTAssertEqual(makeRun().run(), 1)
+        let sent = FakeWeb.fields(try XCTUnwrap(web.requests.first))
+        XCTAssertEqual(sent["title"], "Backup failed: Home")
+        XCTAssertEqual(sent["message"], "The backup failed. restic's own words are in ResticBar's menu on the Mac.")
+        // The Mac's own message has them, with the address restic printed.
+        XCTAssertTrue(messages().first?.text.contains("config") ?? false)
+        let body = String(decoding: try XCTUnwrap(web.requests.first?.body), as: UTF8.self)
+        for part in ["config", "dial", "127.0.0.1", "http"] {
+            XCTAssertFalse(body.contains(part), part)
+        }
+    }
+
+    func testAPauseThatIsEndedWhileAPausedStartIsAtWorkLetsThatStartBackUp() throws {
+        try home.writeSettings(try home.settingsWithServices())
+        try goodBackup()
+        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: Date()))
+        web.answer("POST", silences, status: 202, body: #"{"silenceID": "made-1"}"#)
+        web.onRequest = { request in
+            // "End Pause" is clicked while this start is still asking Grafana. Whoever ended the pause
+            // finds this set at work and doesn't start it: so it has to back up itself.
+            if request.method == "POST", request.url.path.hasSuffix("/silences") {
+                XCTAssertTrue(Pause.end(store: self.home.store, now: Date()))
+            }
+        }
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertTrue(home.log().contains("home the pause ended meanwhile: the backup goes on"))
     }
 }

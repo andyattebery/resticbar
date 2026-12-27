@@ -13,11 +13,18 @@ public struct RunEnvironment {
     public var setLockPatience: TimeInterval
     /// The zone for times in a message for the owner.
     public var timeZone: TimeZone
+    /// The network, for the phone's messages and the pause's silence.
+    public var web: WebTransport
+    /// launchd, which is asked to start the other sets when a pause is over.
+    public var launchctl: Launchctl
 
     public init(locations: Locations = Locations(), power: PowerSource = SystemPowerSource(),
                 keepAwake: KeepAwake = SystemKeepAwake(), clock: @escaping () -> Date = Date.init,
                 baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
-                setLockPatience: TimeInterval = 2, timeZone: TimeZone = .current) {
+                setLockPatience: TimeInterval = 2, timeZone: TimeZone = .current,
+                web: WebTransport = SystemWebTransport(), launchctl: Launchctl = SystemLaunchctl()) {
+        self.web = web
+        self.launchctl = launchctl
         self.locations = locations
         self.power = power
         self.keepAwake = keepAwake
@@ -100,6 +107,33 @@ public final class BackupRun {
             return Outcome.exitBadSettings
         }
 
+        // The phone: what is still to be sent. Before the pause, so a paused start sends it too.
+        sendToThePhone(settings: settings)
+
+        // The pause.
+        let now = environment.clock()
+        if Pause.finishIfOver(store: store, now: now) {
+            log.write(set: setName, "the pause is over: starting the other sets")
+            for other in settings.sets where other.name != setName {
+                if !environment.launchctl.kickstart(label: Locations.label(forSet: other.name)) {
+                    log.write(set: setName, "launchd didn't start \(other.name)")
+                }
+            }
+        }
+        if let pause = Pause.read(store: store) {
+            if pause.isOn(now) {
+                log.write(set: setName, "paused until \(TimeText.stamp(pause.ends, zone: environment.timeZone)): no backup")
+            }
+            tendTheSilence(settings: settings)
+            // Read again, with the time as it is now: the requests can take a while, and if the pause was
+            // ended meanwhile, whoever ended it found this set at work and left its backup to this run.
+            if let still = Pause.read(store: store), still.isOn(environment.clock()) {
+                if !pause.isOn(now) { log.write(set: setName, "a pause began meanwhile: no backup") }
+                return 0
+            }
+            if pause.isOn(now) { log.write(set: setName, "the pause ended meanwhile: the backup goes on") }
+        }
+
         // A run that died: its writer is gone, since this process holds the set's lock.
         if let leftOver = store.read(RunState.self, from: store.runFile(set: setName)) {
             log.write(set: setName, "the run that started \(ISO8601DateFormatter().string(from: leftOver.started)) was interrupted")
@@ -172,8 +206,9 @@ public final class BackupRun {
                             unreadable: unreadable, stored: summary)
         runLock.unlock()
 
-        // Whether the result is news for the owner.
-        tellTheOwner(result, title: set.title)
+        // Whether the result is news for the owner, and for the phone.
+        tellTheOwner(result, title: set.title, forThePhone: settings.pushover != nil)
+        sendToThePhone(settings: settings)
 
         // The newest backups, as the repository lists them. Asking reads no protected folder.
         if outcome != .cancelled {
@@ -249,9 +284,21 @@ public final class BackupRun {
         return BackupResult(end: end, message: exitMessage ?? lastPlainLine, unreadable: unreadable, summary: summary)
     }
 
-    private func tellTheOwner(_ result: LastResult, title: String) {
+    /// After wrong settings nothing goes to the phone: the Pushover keys are named in the settings.
+    private func tellTheOwner(_ result: LastResult, title: String, forThePhone: Bool = false) {
         AlertPolicy.record(result: result, title: title, store: store, now: environment.clock(), zone: environment.timeZone,
-                           complain: { self.log.write(set: self.setName, $0) })
+                           forThePhone: forThePhone, complain: { self.log.write(set: self.setName, $0) })
+    }
+
+    private func sendToThePhone(settings: Settings) {
+        let client = settings.pushover.map { PushoverClient(settings: $0, transport: environment.web) }
+        PhoneMessages.sendPending(client: client, store: store, now: environment.clock(),
+                                  say: { self.log.write(set: self.setName, $0) })
+    }
+
+    private func tendTheSilence(settings: Settings) {
+        Pause.tend(grafana: settings.grafana, host: settings.repository.host, store: store, transport: environment.web,
+                   now: environment.clock(), say: { self.log.write(set: self.setName, $0) })
     }
 
     private func askRepository(settings: Settings) {

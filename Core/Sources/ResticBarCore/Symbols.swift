@@ -7,6 +7,7 @@ public enum Symbols {
         case .idle: return "externaldrive"
         case .backingUp: return "arrow.triangle.2.circlepath"
         case .problem: return "externaldrive.badge.exclamationmark"
+        case .paused: return "pause.circle"
         }
     }
 }

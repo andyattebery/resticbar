@@ -181,4 +181,91 @@ final class AlertPolicyTests: XCTestCase {
         XCTAssertEqual(message?.text, "The settings file is wrong: first (and 1 more)")
         XCTAssertEqual(alerts().sets["home"]?.reported, .nothingStored)
     }
+
+    // MARK: - the phone
+
+    func testNewsWaitsForThePhoneOnlyWhenAskedTo() throws {
+        clock.addTimeInterval(60)
+        let failed = madeUpResult(outcome: .locked, ended: clock)
+        let first = try XCTUnwrap(AlertPolicy.record(result: failed, title: "Home", store: home.store, now: clock, zone: utc, forThePhone: true))
+        XCTAssertEqual(alerts().unsent, [first])
+        XCTAssertEqual(messages(), [first])
+        // The failure lasts: no news, so nothing more for the phone.
+        clock.addTimeInterval(60)
+        XCTAssertNil(AlertPolicy.record(result: madeUpResult(outcome: .locked, ended: clock), title: "Home", store: home.store,
+                                        now: clock, zone: utc, forThePhone: true))
+        XCTAssertEqual(alerts().unsent, [first])
+        // Good again, with the phone asked for: both wait, in order.
+        clock.addTimeInterval(60)
+        let second = try XCTUnwrap(AlertPolicy.record(result: madeUpResult(outcome: .ok, ended: clock), title: "Home", store: home.store,
+                                                      now: clock, zone: utc, forThePhone: true))
+        XCTAssertEqual(alerts().unsent, [first, second])
+        XCTAssertEqual(alerts().sets, [:])
+        // Another set's failure without the phone: a message for the owner, none for the phone.
+        XCTAssertNotNil(record(.locked, set: "containers", title: "Containers"))
+        XCTAssertEqual(alerts().unsent, [first, second])
+        XCTAssertEqual(messages().count, 3)
+    }
+
+    func testAnAlertsFileFromBeforeThePhoneIsRead() throws {
+        let old = #"{"sets": {"home": {"since": "2026-01-05T15:04:10Z", "reported": "nothing-stored", "result": {"set": "home", "started": "2026-01-05T15:00:02Z", "ended": "2026-01-05T15:04:10Z", "outcome": "locked", "resticExitCode": 11, "message": "", "unreadable": {"count": 0, "items": []}}}}}"#
+        try Data(old.utf8).write(to: home.store.alertsFile)
+        XCTAssertEqual(alerts().sets["home"]?.reported, .nothingStored)
+        XCTAssertEqual(alerts().unsent, [])
+    }
+
+    func testThePhonesCopyHasNoneOfResticsOwnWords() throws {
+        clock.addTimeInterval(60)
+        let words = "Fatal: unable to open config file: Head \"http://alex:***@backup.example.com:8000/config\": dial tcp 192.0.2.10:8000: connect: connection refused"
+        let failed = madeUpResult(outcome: .failed, ended: clock, message: words, exitCode: 1)
+        let message = try XCTUnwrap(AlertPolicy.record(result: failed, title: "Home", store: home.store, now: clock, zone: utc, forThePhone: true))
+        // The Mac's own notification has restic's words. What leaves the Mac doesn't.
+        XCTAssertEqual(message.text, words)
+        XCTAssertEqual(messages().first?.text, words)
+        let phone = try XCTUnwrap(alerts().unsent.first)
+        XCTAssertEqual(phone.text, "The backup failed. restic's own words are in ResticBar's menu on the Mac.")
+        XCTAssertEqual(phone.title, "Backup failed: Home")
+        XCTAssertEqual(phone.number, message.number)
+        for part in ["backup.example.com", "192.0.2.10", "alex", "http"] {
+            XCTAssertFalse(phone.text.contains(part) || phone.title.contains(part), part)
+        }
+        // Every other failure's text is fixed words and a count, the same for both.
+        clock.addTimeInterval(60)
+        let unreadable = madeUpResult(set: "containers", outcome: .unreadable, ended: clock, unreadable: 2)
+        _ = AlertPolicy.record(result: unreadable, title: "Containers", store: home.store, now: clock, zone: utc, forThePhone: true)
+        XCTAssertEqual(alerts().unsent.last?.text, "2 files couldn't be read. A backup of everything else was stored.")
+        XCTAssertEqual(ProblemText.phoneMessage(for: madeUpResult(outcome: .locked)), ProblemText.message(for: madeUpResult(outcome: .locked)))
+    }
+
+    func testAfterWrongSettingsAFailureOfAnotherKindIsNews() throws {
+        // Wrong settings can't reach the phone.
+        clock.addTimeInterval(60)
+        XCTAssertNotNil(AlertPolicy.record(result: madeUpResult(outcome: .badSettings, ended: clock, message: "x"), title: "home",
+                                           store: home.store, now: clock, zone: utc, forThePhone: false))
+        XCTAssertEqual(alerts().unsent, [])
+        let since = try XCTUnwrap(alerts().sets["home"]?.since)
+        // The settings are fixed, and the repository isn't reached: that is told, and to the phone for the first time.
+        clock.addTimeInterval(60)
+        let second = try XCTUnwrap(AlertPolicy.record(result: madeUpResult(outcome: .locked, ended: clock), title: "Home", store: home.store,
+                                                      now: clock, zone: utc, forThePhone: true))
+        XCTAssertEqual(second.kind, .failure)
+        XCTAssertEqual(alerts().unsent.map { $0.number }, [second.number])
+        XCTAssertEqual(alerts().sets["home"]?.since, since)
+        XCTAssertEqual(alerts().sets["home"]?.result.outcome, .locked)
+        // It lasts: not again.
+        clock.addTimeInterval(60)
+        XCTAssertNil(AlertPolicy.record(result: madeUpResult(outcome: .locked, ended: clock), title: "Home", store: home.store,
+                                        now: clock, zone: utc, forThePhone: true))
+        XCTAssertEqual(messages().count, 2)
+    }
+
+    func testNoTextForThePhoneHoldsAPath() {
+        // After wrong settings nothing is sent today. Should that change, the phone still gets no path.
+        let wrong = madeUpResult(outcome: .badSettings, message: "\"restic\" names a path that doesn't exist: ~/bin/restic\nsecond")
+        XCTAssertEqual(ProblemText.phoneMessage(for: wrong), "The settings file is wrong. What is wrong is in ResticBar's menu on the Mac.")
+        for outcome in [Outcome.unreadable, .locked, .wrongPassword, .noRepository, .noFullDiskAccess, .failed, .badSettings] {
+            let text = ProblemText.phoneMessage(for: madeUpResult(outcome: outcome, message: "open /data/secret-name.txt: refused", unreadable: 3))
+            XCTAssertFalse(text.contains("/data") || text.contains("secret-name"), outcome.rawValue)
+        }
+    }
 }

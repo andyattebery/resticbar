@@ -219,3 +219,85 @@ final class FakeBackgroundItems: BackgroundItems {
         return answers[file.path] ?? answer
     }
 }
+
+/// A stand-in for the network. Answers are queued by method and path; every request is recorded.
+/// A request that nothing was queued for gets "no answer".
+final class FakeWeb: WebTransport {
+    private let lock = NSLock()
+    private var queued: [String: [Result<WebAnswer, WebFailure>]] = [:]
+    private(set) var requests: [WebRequest] = []
+    /// Called on every request, before its answer is handed back: a test uses it to change something meanwhile.
+    var onRequest: ((WebRequest) -> Void)?
+
+    func answer(_ method: String, _ path: String, status: Int, body: String = "") {
+        queue(method, path, .success(WebAnswer(status: status, body: Data(body.utf8))))
+    }
+
+    /// The recording `<name>.json`, with the status in `<name>.status`.
+    func answer(_ method: String, _ path: String, fixture name: String) throws {
+        let status = try XCTUnwrap(Int(String(decoding: try fixtureData(name + ".status"), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        queue(method, path, .success(WebAnswer(status: status, body: try fixtureData(name + ".json"))))
+    }
+
+    func noAnswer(_ method: String, _ path: String) {
+        queue(method, path, .failure(WebFailure("no answer in time")))
+    }
+
+    private func queue(_ method: String, _ path: String, _ result: Result<WebAnswer, WebFailure>) {
+        lock.lock()
+        queued["\(method) \(path)", default: []].append(result)
+        lock.unlock()
+    }
+
+    func send(_ request: WebRequest) -> Result<WebAnswer, WebFailure> {
+        onRequest?(request)
+        lock.lock()
+        defer { lock.unlock() }
+        requests.append(request)
+        let key = "\(request.method) \(FakeWeb.path(request))"
+        guard var list = queued[key], !list.isEmpty else { return .failure(WebFailure("nothing queued for \(key)")) }
+        let next = list.removeFirst()
+        queued[key] = list
+        return next
+    }
+
+    /// What was asked, as "METHOD path".
+    var asked: [String] { requests.map { "\($0.method) \(FakeWeb.path($0))" } }
+
+    /// A request's path as it was sent, with a slash at its end if it has one: `URL.path` drops that.
+    static func path(_ request: WebRequest) -> String {
+        URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.path ?? request.url.path
+    }
+
+    /// A request's form fields, by name.
+    static func fields(_ request: WebRequest) -> [String: String] {
+        var fields: [String: String] = [:]
+        for pair in String(decoding: request.body ?? Data(), as: UTF8.self).split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            fields[parts[0].removingPercentEncoding ?? parts[0]] = parts.count > 1 ? (parts[1].removingPercentEncoding ?? parts[1]) : ""
+        }
+        return fields
+    }
+}
+
+extension TestHome {
+    /// A key file under the home's secrets folder, and its path as the settings name it.
+    @discardableResult
+    func key(_ name: String, _ content: String) throws -> String {
+        try Data(content.utf8).write(to: root.appendingPathComponent("secrets/\(name)"))
+        return "~/secrets/\(name)"
+    }
+
+    /// Good settings with the three services in them, each with a made-up key.
+    func settingsWithServices() throws -> [String: Any] {
+        var object = settingsObject()
+        object["healthchecks"] = ["url": "https://healthchecks.example.com", "apiKeyFile": try key("healthchecks-key", "made-up-read-key\n"),
+                                  "checks": ["nightly-prune", "restore-test", "full-read"]]
+        object["grafana"] = ["url": "https://grafana.example.com", "tokenFile": try key("grafana-token", "made-up-grafana-token\n"),
+                             "matchers": [["name": "__alert_rule_uid__", "value": "no-new-backups", "isRegex": false, "isEqual": true]],
+                             "silenceMarginMinutes": 120]
+        object["pushover"] = ["tokenFile": try key("pushover-token", "made-up-token-123\n"),
+                              "userKeyFile": try key("pushover-user", "made-up-user-456\n")]
+        return object
+    }
+}

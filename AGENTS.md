@@ -33,8 +33,10 @@ Required artifact: the output of the owner's check for private names, run over w
 - Only the background program starts restic, and only `ResticCommand` builds restic's arguments. The menu bar item starts `launchctl` and `resticbar-helper`, never restic.
 - What the menu bar item decides is in `Core/`, where it has tests. `App/` reads, draws and asks macOS.
 - No third-party packages. The build downloads nothing.
+- Only the three web clients talk to a network, through `WebTransport`. A key is read from its file at each use and is written nowhere: not to a log, a state file, an error's words or a notification. What leaves the Mac for a service holds none of restic's own words.
 - The Xcode project is generated. Change `project.yml`, never a `.xcodeproj`. Xcode builds the app: nothing puts a bundle together by hand.
 - Whatever reads restic's output has a test with recorded output. Whatever starts restic has a test with the stand-in for restic.
+- Whatever reads a service's answer has a test with a recorded answer, or one written after the service's documentation, against the stand-in for the network.
 - Nothing may rest on a permission that an older macOS carried over. A fresh grant has to be enough.
 - The tests: `swift test --package-path Core`. A new test is seen to fail once, with the code it tests broken, before it counts.
 - The build: `xcodegen generate`, then the `xcodebuild` line in `docs/ARCHITECTURE.md`, "Build and signing". Both need Xcode, not only its command line tools.

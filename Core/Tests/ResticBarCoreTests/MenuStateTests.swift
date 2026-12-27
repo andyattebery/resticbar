@@ -48,7 +48,7 @@ final class MenuStateTests: XCTestCase {
         XCTAssertTrue(menu.problems.isEmpty)
         XCTAssertTrue(menu.notes.isEmpty)
         XCTAssertEqual(menu.action, .backUpNow(enabled: true))
-        XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Back Up Now")
+        XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Back Up Now | Pause for… 1")
     }
 
     func testNoBackupYet() {
@@ -300,7 +300,7 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(menu.notes, inputs.notes)
         XCTAssertEqual(menu.icon, .idle)
         XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | "
-                       + "Notifications are switched off for ResticBar | Containers couldn't be started | Back Up Now")
+                       + "Notifications are switched off for ResticBar | Containers couldn't be started | Back Up Now | Pause for… 1")
     }
 
     func testTheLogsLineDoesNotChangeWithThePercentage() {
@@ -309,6 +309,233 @@ final class MenuStateTests: XCTestCase {
         let first = make(inputs).logLine
         inputs.liveRuns = [run("home", .running, percent: 0.9, seconds: 10)]
         XCTAssertEqual(make(inputs).logLine, first)
-        XCTAssertEqual(first, "menu: backing up | Home: today 11:00 | Containers: yesterday 12:30 | Cancel Backup")
+        XCTAssertEqual(first, "menu: backing up | Home: today 11:00 | Containers: yesterday 12:30 | Cancel Backup | Pause for… 1")
+    }
+
+    // MARK: - the pause
+
+    /// A pause that began at 10:00 and ends tomorrow at noon.
+    private func pause(silence: Bool = true, trouble: Bool = false, ended: String? = nil) -> PauseState {
+        PauseState(started: at("2026-01-07T10:00:00Z"), ends: at("2026-01-08T12:00:00Z"), ended: ended.map(at),
+                   silence: silence ? GrafanaClient.Silence(id: "made-1", endsAt: at("2026-01-08T14:00:00Z")) : nil,
+                   trouble: trouble ? PauseState.Trouble(since: at("2026-01-07T10:00:05Z"), last: at("2026-01-07T11:59:35Z"),
+                                                         text: "Making the silence: Grafana answered 403") : nil)
+    }
+
+    func testAPauseThatIsOn() {
+        var inputs = idle()
+        inputs.pause = pause()
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .paused)
+        XCTAssertEqual(menu.headline, "Paused until tomorrow 12:00")
+        XCTAssertNil(menu.action)
+        XCTAssertEqual(menu.pauseRow, .end)
+        XCTAssertEqual(menu.setLines.map { $0.text }, ["Home: today 11:00", "Containers: yesterday 12:30"])
+        XCTAssertTrue(menu.problems.isEmpty)
+        XCTAssertEqual(menu.logLine, "menu: paused | Paused until tomorrow 12:00 | Home: today 11:00 | Containers: yesterday 12:30 | End Pause")
+    }
+
+    func testABackupThatStillRunsDuringAPauseShowsAsRunningAndCanBeCancelled() {
+        var inputs = idle()
+        inputs.pause = pause()
+        inputs.liveRuns = [run("home", .running, percent: 0.42, seconds: 180)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .backingUp)
+        XCTAssertEqual(menu.headline, "Backing up Home: 42%, about 3 minutes left")
+        XCTAssertEqual(menu.action, .cancel)
+        XCTAssertEqual(menu.pauseRow, .end)
+    }
+
+    func testAFailuresLineStaysDuringAPauseAndTheIconShowsThePause() {
+        var inputs = idle()
+        inputs.pause = pause()
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .locked)])
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .paused)
+        XCTAssertEqual(menu.problems.map { $0.text }, ["Home: the repository stayed locked"])
+    }
+
+    func testWithoutAPauseTheMenuOffersTheSettingsLengths() {
+        XCTAssertEqual(make(idle()).pauseRow, .offer([1]))
+        XCTAssertEqual(make(idle()).logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Back Up Now | Pause for… 1")
+        XCTAssertEqual(MenuState.daysText(1), "1 day")
+        XCTAssertEqual(MenuState.daysText(3), "3 days")
+        // A pause that has ended, or has run out, is no pause for the menu, though its file is still there.
+        var inputs = idle()
+        inputs.pause = pause(ended: "2026-01-07T11:00:00Z")
+        XCTAssertEqual(make(inputs).icon, .idle)
+        XCTAssertEqual(make(inputs).pauseRow, .offer([1]))
+        XCTAssertEqual(make(inputs).action, .backUpNow(enabled: true))
+        inputs.pause = PauseState(started: at("2026-01-06T10:00:00Z"), ends: at("2026-01-07T12:00:00Z"))
+        XCTAssertEqual(make(inputs).icon, .idle)
+        XCTAssertNil(make(inputs).headline)
+    }
+
+    func testWithWrongSettingsNoPauseIsOfferedAndOneThatIsOnCanBeEnded() {
+        var inputs = StatusInputs(settings: .wrong(["x"]))
+        XCTAssertEqual(make(inputs).pauseRow, MenuState.PauseRow.none)
+        inputs.pause = pause(trouble: true)
+        let menu = make(inputs)
+        XCTAssertEqual(menu.pauseRow, .end)
+        XCTAssertEqual(menu.icon, .paused)
+        // The settings' line still stands alone.
+        XCTAssertEqual(menu.problems.map { $0.kind }, [.settings])
+    }
+
+    func testASilenceThatCouldNotBeSet() throws {
+        var inputs = idle()
+        inputs.pause = pause(silence: false, trouble: true)
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .paused)
+        let problem = try XCTUnwrap(menu.problems.first)
+        XCTAssertEqual(menu.problems.count, 1)
+        XCTAssertEqual(problem.kind, .silence)
+        XCTAssertEqual(problem.text, "The alert isn't silenced")
+        XCTAssertEqual(problem.detail.since, at("2026-01-07T10:00:05Z"))
+        XCTAssertEqual(problem.detail.lastTried, at("2026-01-07T11:59:35Z"))
+        XCTAssertTrue(problem.detail.text.hasPrefix("Making the silence: Grafana answered 403\n"))
+        XCTAssertTrue(menu.logLine.contains("| ! The alert isn't silenced |"))
+    }
+
+    func testASilenceThatCouldNotBeSetRight() {
+        var inputs = idle()
+        // After an early end, with the long silence still on record: the pause isn't on, so the icon shows the problem.
+        inputs.pause = pause(trouble: true, ended: "2026-01-07T11:00:00Z")
+        XCTAssertEqual(make(inputs).problems.map { $0.text }, ["The alert's silence isn't as it should be"])
+        XCTAssertEqual(make(inputs).icon, .problem)
+        // During a pause that has its silence: an older one couldn't be ended.
+        inputs.pause = pause(trouble: true)
+        XCTAssertEqual(make(inputs).problems.map { $0.text }, ["The alert's silence isn't as it should be"])
+        XCTAssertEqual(make(inputs).icon, .paused)
+        // A pause without a silence on record, and one that may have been made: not known, so not "isn't silenced".
+        var unsure = pause(silence: false, trouble: true)
+        unsure.unsure = [PauseState.Unsure(comment: "c", endsAt: at("2026-01-08T14:00:00Z"))]
+        inputs.pause = unsure
+        XCTAssertEqual(make(inputs).problems.map { $0.text }, ["The alert's silence isn't as it should be"])
+        // After an end with nothing on record, the silence for the margin couldn't be made: the alert isn't silenced.
+        inputs.pause = pause(silence: false, trouble: true, ended: "2026-01-07T11:00:00Z")
+        XCTAssertEqual(make(inputs).problems.map { $0.text }, ["The alert isn't silenced"])
+    }
+
+    // MARK: - the server's side
+
+    private func server(_ checks: [ServerCheck], missing: [String] = [], asked: String? = "2026-01-07T11:55:00Z",
+                        askFailed: String? = nil) -> ServerResults {
+        ServerResults(asked: asked.map(at), askFailed: askFailed.map(at), failedText: askFailed == nil ? nil : "Healthchecks answered 401",
+                      checks: checks, missing: missing)
+    }
+
+    private let prune = ServerCheck(name: "nightly-prune", status: .up, lastPing: at("2026-01-07T08:34:00Z"))
+    private let restore = ServerCheck(name: "restore-test", status: .up, lastPing: at("2026-01-04T09:00:00Z"))
+    private let fullRead = ServerCheck(name: "full-read", status: .up, lastPing: at("2025-12-01T03:00:00Z"))
+
+    func testEveryCheckPassed() throws {
+        var inputs = idle()
+        inputs.server = server([prune, restore, fullRead])
+        let menu = make(inputs)
+        let line = try XCTUnwrap(menu.serverLine)
+        XCTAssertEqual(line.text, "Server: checks passed, today 08:34")
+        XCTAssertEqual(line.detail.text, """
+            nightly-prune: passed, last report today 08:34
+            restore-test: passed, last report Sunday 09:00
+            full-read: passed, last report 1 Dec 2025 03:00
+            Healthchecks answered today 11:55.
+            """)
+        XCTAssertNil(line.detail.lastTried)
+        XCTAssertEqual(menu.icon, .idle)
+        XCTAssertTrue(menu.problems.isEmpty)
+        XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Server: checks passed, today 08:34 | Back Up Now | Pause for… 1")
+    }
+
+    func testACheckThatIsDownIsAProblem() throws {
+        var inputs = idle()
+        var down = restore
+        down.status = .down
+        inputs.server = server([prune, down, fullRead])
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .problem)
+        let problem = try XCTUnwrap(menu.problems.first)
+        XCTAssertEqual(menu.problems.count, 1)
+        XCTAssertEqual(problem.kind, .server)
+        XCTAssertEqual(problem.text, "Server: restore-test is down")
+        XCTAssertEqual(problem.detail.text, "Healthchecks calls this check down: its job reported a failure, or its report is overdue. Its last report was Sunday 09:00.")
+        XCTAssertEqual(menu.serverLine?.text, "Server: 2 of 3 checks passed, today 08:34")
+        XCTAssertTrue(menu.serverLine?.detail.text.contains("restore-test: down, last report Sunday 09:00") ?? false)
+    }
+
+    func testACheckTheSettingsNameAndHealthchecksDoesNotListIsAProblem() {
+        var inputs = idle()
+        inputs.server = server([prune], missing: ["restore-test"])
+        let menu = make(inputs)
+        XCTAssertEqual(menu.problems.map { $0.text }, ["Server: no check called restore-test"])
+        XCTAssertEqual(menu.serverLine?.text, "Server: 1 of 2 checks passed, today 08:34")
+        XCTAssertTrue(menu.serverLine?.detail.text.contains("\nrestore-test: Healthchecks lists no check of this name\n") ?? false)
+    }
+
+    func testLateNewAndPausedChecksAreSaidAndAreNoProblems() {
+        var inputs = idle()
+        inputs.server = server([ServerCheck(name: "nightly-prune", status: .grace, started: true, lastPing: at("2026-01-06T08:34:00Z")),
+                                ServerCheck(name: "restore-test", status: .new),
+                                ServerCheck(name: "full-read", status: .paused, lastPing: at("2025-12-01T03:00:00Z")),
+                                ServerCheck(name: "another", status: .unknown)])
+        let menu = make(inputs)
+        XCTAssertTrue(menu.problems.isEmpty)
+        XCTAssertEqual(menu.icon, .idle)
+        // None passed, so the line has no time.
+        XCTAssertEqual(menu.serverLine?.text, "Server: 0 of 4 checks passed")
+        XCTAssertEqual(menu.serverLine?.detail.text, """
+            nightly-prune: late, last report yesterday 08:34, running now
+            restore-test: no report yet
+            full-read: paused, last report 1 Dec 2025 03:00
+            another: unknown
+            Healthchecks answered today 11:55.
+            """)
+    }
+
+    func testBeforeTheFirstAnswerThereIsNoLineAndAFailedAskingIsAPlainLine() {
+        var inputs = idle()
+        XCTAssertNil(make(inputs).serverLine)
+        // The first asking failed: nothing is known, and the plain line says since when.
+        inputs.server = server([], asked: nil, askFailed: "2026-01-07T11:40:00Z")
+        XCTAssertNil(make(inputs).serverLine)
+        XCTAssertEqual(make(inputs).notes, ["Server: no answer from Healthchecks since today 11:40"])
+        XCTAssertEqual(make(inputs).icon, .idle)
+        // A later asking failed: the last answer stays, with its problems.
+        var down = restore
+        down.status = .down
+        inputs.server = server([prune, down], askFailed: "2026-01-07T11:56:00Z")
+        let menu = make(inputs)
+        XCTAssertEqual(menu.serverLine?.text, "Server: 1 of 2 checks passed, today 08:34")
+        XCTAssertEqual(menu.problems.map { $0.text }, ["Server: restore-test is down"])
+        XCTAssertEqual(menu.notes, ["Server: no answer from Healthchecks since today 11:56"])
+    }
+
+    func testWithWrongSettingsTheServersSideIsNotShown() {
+        var inputs = StatusInputs(settings: .wrong(["x"]))
+        var down = restore
+        down.status = .down
+        inputs.server = server([down], missing: ["full-read"], askFailed: "2026-01-07T11:56:00Z")
+        let menu = make(inputs)
+        XCTAssertNil(menu.serverLine)
+        XCTAssertEqual(menu.problems.map { $0.kind }, [.settings])
+        XCTAssertTrue(menu.notes.isEmpty)
+    }
+
+    // MARK: - the phone
+
+    func testAMessageThatWaitsForThePhoneIsAPlainLineOnlyWithPushoverInTheSettings() {
+        let waiting = OwnerMessage(number: 3, time: at("2026-01-07T11:00:00Z"), set: "home", kind: .failure, title: "t", text: "x")
+        var inputs = idle()
+        inputs.alerts = AlertsState(unsent: [waiting])
+        inputs.notes = ["Notifications are switched off for ResticBar"]
+        XCTAssertEqual(make(inputs).notes, ["Notifications are switched off for ResticBar"])
+
+        var settings = madeUpSettings()
+        settings.pushover = Settings.Pushover(tokenFile: "/s/t", userKeyFile: "/s/u")
+        inputs.settings = .ok(settings)
+        XCTAssertEqual(make(inputs).notes, ["Notifications are switched off for ResticBar", "A message for the phone hasn't been sent yet"])
+        XCTAssertEqual(make(inputs).icon, .idle)
+        inputs.alerts = AlertsState()
+        XCTAssertEqual(make(inputs).notes, ["Notifications are switched off for ResticBar"])
     }
 }

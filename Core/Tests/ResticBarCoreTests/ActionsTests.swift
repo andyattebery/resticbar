@@ -16,24 +16,24 @@ final class ActionsTests: XCTestCase {
     func testBackUpNowStartsEverySetInTheSettingsOrder() {
         let launchctl = FakeLaunchctl()
         launchctl.loaded = [home, containers]
-        XCTAssertEqual(Actions.backUpNow(inputs(loaded: ["home", "containers"]), launchctl: launchctl), [])
+        XCTAssertEqual(Actions.startAll(inputs(loaded: ["home", "containers"]), launchctl: launchctl), [])
         XCTAssertEqual(launchctl.calls, ["kickstart \(home)", "kickstart \(containers)"])
     }
 
     func testBackUpNowSaysWhichSetItCouldNotStart() {
         let launchctl = FakeLaunchctl()
         launchctl.loaded = [home]
-        XCTAssertEqual(Actions.backUpNow(inputs(loaded: ["home"]), launchctl: launchctl), ["Containers"])
+        XCTAssertEqual(Actions.startAll(inputs(loaded: ["home"]), launchctl: launchctl), ["Containers"])
         XCTAssertEqual(launchctl.calls, ["kickstart \(home)"])
 
         // launchd refuses a job that the menu bar item thought was loaded.
         let gone = FakeLaunchctl()
-        XCTAssertEqual(Actions.backUpNow(inputs(loaded: ["home", "containers"]), launchctl: gone), ["Home", "Containers"])
+        XCTAssertEqual(Actions.startAll(inputs(loaded: ["home", "containers"]), launchctl: gone), ["Home", "Containers"])
     }
 
     func testBackUpNowWithWrongSettingsStartsNothing() {
         let launchctl = FakeLaunchctl()
-        XCTAssertEqual(Actions.backUpNow(StatusInputs(settings: .wrong(["x"])), launchctl: launchctl), [])
+        XCTAssertEqual(Actions.startAll(StatusInputs(settings: .wrong(["x"])), launchctl: launchctl), [])
         XCTAssertTrue(launchctl.calls.isEmpty)
     }
 
@@ -70,5 +70,21 @@ final class ActionsTests: XCTestCase {
         let launchctl = FakeLaunchctl()
         Actions.cancel(inputs(loaded: ["home", "containers"]), launchctl: launchctl)
         XCTAssertTrue(launchctl.calls.isEmpty)
+    }
+
+    /// At the end of a pause a set can be at work already, started by its own schedule.
+    func testASetThatAHelperIsWorkingOnIsNotAskedFor() {
+        let launchctl = FakeLaunchctl()
+        launchctl.loaded = [home, containers]
+        var busy = inputs(loaded: ["home", "containers"], live: [("home", .running)])
+        XCTAssertEqual(Actions.startAll(busy, launchctl: launchctl), [])
+        XCTAssertEqual(launchctl.calls, ["kickstart \(containers)"])
+        XCTAssertEqual(Actions.startable(busy), ["containers"])
+
+        busy = inputs(loaded: ["home", "containers"])
+        busy.finishing = ["containers"]
+        launchctl.calls = []
+        XCTAssertEqual(Actions.startAll(busy, launchctl: launchctl), [])
+        XCTAssertEqual(launchctl.calls, ["kickstart \(home)"])
     }
 }

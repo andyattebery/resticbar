@@ -6,17 +6,17 @@ It is made for one person's own Mac: built from source and signed with the owner
 
 How the code does this is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## Status: the menu bar item is built, without the pause and the server's side
+## Status: the first version is built
 
 | Part | Built |
 |---|---|
-| It runs the backups | yes, without the pause |
+| It runs the backups | yes |
 | The command line | yes |
 | It shows the status | yes |
-| It shows errors from the Mac's side | yes, without the Pushover message |
-| It shows results from the server's side | no |
+| It shows errors from the Mac's side | yes |
+| It shows results from the server's side | yes |
 | Cancel | yes |
-| Pause | no |
+| Pause | yes |
 | It lists the backups | yes |
 
 A change that builds a part changes its row.
@@ -51,17 +51,17 @@ A change that builds a part changes its row.
 A menu bar item, with a window behind it:
 
 ```
- ◉   the icon: idle · backing up · problem · paused (not built)
+ ◉   the icon: idle · backing up · problem · paused
 ┌──────────────────────────────────────────────────┐
 │ Backing up Home: 42%, about 3 minutes left       │
 │ Home: today 15:00                                │
 │ Containers: today 12:30 · waits for its turn     │
 ├──────────────────────────────────────────────────┤
 │ ⚠ Home: 2 files couldn't be read          Show…  │
-│ Server: checks passed, Sunday 08:34  (not built) │
+│ Server: checks passed, Sunday 08:34       Show…  │
 ├──────────────────────────────────────────────────┤
 │ Cancel Backup                                    │
-│ Pause for… ▸ 1 day · 3 days · 7 days (not built) │
+│ Pause for… ▸ 1 day · 3 days · 7 days · Other: __ │
 │ Backups…                          (window: list) │
 ├──────────────────────────────────────────────────┤
 │ Quit ResticBar                                   │
@@ -78,7 +78,7 @@ A menu bar item, with a window behind it:
   - a set "isn't scheduled": launchd has no job for it. An installer loads the jobs;
   - "ResticBar's background activity is switched off in System Settings": a set's job was switched off in System Settings' Background App Activity list, where the jobs are listed under the background program's name. The line has "Open…", which opens that page. launchd has no such job until it is switched on again; macOS then loads it again by itself.
 - The menu bar item opens at login. A setting turns that off. If the owner switches it off in System Settings instead, that stands.
-- The rows for the pause and for the server's side aren't in the menu until they are built.
+- While a pause is on, the first line says until when, and "End Pause" stands in place of "Pause for…" and "Back Up Now".
 
 ## It shows errors from the Mac's side
 
@@ -90,12 +90,16 @@ A menu bar item, with a window behind it:
   - a destination that wasn't reached, or any other failure, in restic's own words. restic keeps trying to reach the destination for about 15 minutes before it gives up.
 - Missing Full Disk Access is said as that, not as thousands of unreadable files. restic isn't started for that run.
 - A settings file that is missing or wrong is said as that, with what is wrong. No set is backed up until it is fixed.
-- A failure shows in the icon, as a macOS notification, and as a [Pushover](https://pushover.net) message on the phone. The Pushover message isn't built.
+- A failure shows in the icon, as a macOS notification, and as a [Pushover](https://pushover.net) message on the phone.
   - With no Pushover keys in the settings, no message is sent.
   - The Pushover message is sent also while the menu bar item is quit. The notification then appears when the menu bar item is opened again: of the messages it missed, the newest of each set.
-  - A message that couldn't be sent is tried again at the set's next run.
-  - Wrong settings are the exception: they can't reach the phone, because the Pushover keys are named in the settings. The menu shows wrong settings at once, since the menu bar item reads the settings itself, and each set that tries to run meanwhile is reported once.
+  - A message that couldn't be sent is tried again at every start of the background program, also during a pause, by whichever set starts first. Of the messages that wait, the phone gets the newest of each set, and one that is older than 7 days is dropped. A message carries the time of the event.
+  - While a message for the phone waits, the menu says so in a plain line.
+  - The phone's message has none of restic's own words: they can hold the repository's address and its login name, and the message leaves the Mac. For a failure that only restic's words describe, the phone says that the backup failed and that the words are in the menu.
+  - A message that Pushover refuses, as with a wrong key, isn't sent again until a key file is written anew, or for a day. Pushover asks for that.
+  - Wrong settings are the exception: they can't reach the phone, because the Pushover keys are named in the settings. The menu shows wrong settings at once, since the menu bar item reads the settings itself, and each set that tries to run meanwhile is reported once. The good run after them does reach the phone, as "Backing up again".
 - A failure that lasts is reported once, not at every run, and once more when a run is good again.
+  - After a wrong settings file was fixed, a failure of another kind is reported once more.
   - One exception: a failure that was reported as "some files couldn't be read", where a backup was still stored, is reported once more if a later run stores nothing at all. Otherwise one file that can never be read would hide every later failure of that set.
 - A problem stays in the menu until the set's next good run. After Full Disk Access was granted, "Back Up Now" clears it.
 - A cancelled run isn't a failure. Neither is a run that a restart of the Mac cut off.
@@ -106,7 +110,10 @@ A menu bar item, with a window behind it:
 ## It shows results from the server's side
 
 - Jobs on the repository's side, such as a cleanup, a test restore and a full read, can each report to a check on a [Healthchecks](https://healthchecks.io) server. The settings name the checks. The app reads their results from Healthchecks with a read-only key, and shows for each whether it passed and when. It never logs in to the server.
-- A check that failed shows in the menu and counts as a problem for the icon. The app sends no notification for it: Healthchecks sends its own.
+- The menu has one line for them: "Server: checks passed", with the time of the newest report, or how many of them passed. "Show…" lists each check with its state and the time of its last report.
+- A check that Healthchecks calls down is a problem, with a line of its own: its job reported a failure, or its report is overdue past its grace time. So is a check the settings name that Healthchecks doesn't list. A check inside its grace time, one that never reported and a paused one are said behind "Show…" and aren't problems.
+- The app sends no notification for any of this: Healthchecks sends its own.
+- Healthchecks is asked when the menu bar item starts, every 15 minutes, when the menu opens, and when that part of the settings changes. When it can't be asked, the last answer stays, and a plain line says since when there is none. That is no problem for the icon.
 
 ## Cancel
 
@@ -114,14 +121,17 @@ A menu bar item, with a window behind it:
 
 ## Pause
 
-- **Pause** stops the backups for a number of days. The menu offers a few lengths, from the settings, and a field for any other.
+- **Pause** stops the backups for a number of days. The menu offers a few lengths, from the settings, and a field for any other. A pause is whole days, from 1 to 365, each 24 hours from the click.
 - A run that has started when a pause starts goes on to its end, a waiting one included. Cancel is what stops it.
 - A pause ends by itself, and can be ended early by hand. While a pause is on, "End Pause" stands in place of "Pause for…", "Back Up Now" isn't offered, and the menu says when the pause ends.
 - A pause lasts through a restart of the Mac.
 - When a pause ends, every set is backed up right away. If it ends by itself while the menu bar item isn't running, that happens at the next scheduled start of any set.
 - A pause also sets a silence in [Grafana](https://grafana.com), for the alerts the settings name. That is for an alert that fires when no new backup has arrived for a while. The silence ends a little after the pause, by a margin from the settings, so the first backups have arrived before the alert looks again.
 - Ending the pause early shortens the silence to the same margin. It doesn't remove it at once.
-- If Grafana can't be reached when a pause starts, the menu says that the alert isn't silenced, and the app keeps trying. The same goes for shortening the silence.
+- After any end of a pause the alert stays silent for the margin: also when the pause never had a silence, because Grafana wasn't reached while it was on.
+- If Grafana can't be reached when a pause starts, the menu says "The alert isn't silenced", and the app keeps trying. If a silence can't be shortened, ended or found again, it says "The alert's silence isn't as it should be", and keeps trying until that silence's own end. Both are problems with "Show…". While the pause is on, the icon still shows the pause.
+- No silence stands without the app knowing of it. Before it asks Grafana for one, it notes that; if the answer never comes, it later asks Grafana for a silence with that comment, and makes no other until it knows. That needs a token that may list silences.
+- The silence's comment names the Mac by the settings' host name, and says until when.
 - Without Grafana in the settings, a pause only stops the backups.
 
 ## It lists the backups
@@ -139,6 +149,7 @@ A menu bar item, with a window behind it:
 ## Settings
 
 - An installer writes the settings file: where restic is, the repository, the sets with their paths, schedules and what is left out, the lengths a pause offers, and the addresses and keys for Healthchecks, Grafana and Pushover.
+- The addresses of Healthchecks and Grafana are `https`. A key never follows a redirect to another address.
 - The first version has no settings window. A settings window comes next, so the file has a form the app can write as well as read.
 - Passwords and keys are in files that only the Mac's user can read. The settings file names those files. They aren't in the Mac's keychain.
 - A service that is left out of the settings switches its feature off: no Pushover messages, no results from the server's side, no silence with a pause.

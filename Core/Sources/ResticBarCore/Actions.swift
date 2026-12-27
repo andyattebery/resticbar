@@ -3,10 +3,11 @@ import Foundation
 /// What the menu's two buttons do. launchd is the only thing that starts a backup.
 public enum Actions {
     /// Starts every set whose job is loaded, in the settings' order. They queue: one backup runs at a time.
-    /// Returns the titles of the sets it couldn't start.
-    public static func backUpNow(_ inputs: StatusInputs, launchctl: Launchctl) -> [String] {
+    /// "Back Up Now" and the end of a pause both do this. A set that a helper is working on already isn't
+    /// asked for. Returns the titles of the sets it couldn't start.
+    public static func startAll(_ inputs: StatusInputs, launchctl: Launchctl) -> [String] {
         var notStarted: [String] = []
-        for set in inputs.sets {
+        for set in inputs.sets where !isBusy(set.name, inputs) {
             let loaded = inputs.jobs.first { $0.set == set.name }?.loaded ?? false
             if !loaded || !launchctl.kickstart(label: Locations.label(forSet: set.name)) {
                 notStarted.append(set.title)
@@ -28,9 +29,16 @@ public enum Actions {
         }.map { $0.title }
     }
 
-    /// The sets that `backUpNow` asks launchd to start: those whose job is loaded.
+    /// The sets that `startAll` asks launchd to start: those whose job is loaded and that no helper is working on.
     public static func startable(_ inputs: StatusInputs) -> [String] {
-        inputs.sets.map { $0.name }.filter { name in inputs.jobs.first { $0.set == name }?.loaded ?? false }
+        inputs.sets.map { $0.name }.filter { name in
+            !isBusy(name, inputs) && (inputs.jobs.first { $0.set == name }?.loaded ?? false)
+        }
+    }
+
+    /// A helper is working on the set: it has a live run, or it is alive without one.
+    private static func isBusy(_ name: String, _ inputs: StatusInputs) -> Bool {
+        inputs.liveRuns.contains { $0.set == name } || inputs.finishing.contains(name)
     }
 
     /// Stops every run that a helper is working on, the waiting ones included.

@@ -6,6 +6,7 @@ public struct MenuState: Equatable {
         case idle
         case backingUp = "backing up"
         case problem
+        case paused
     }
 
     /// The whole of a problem, for the window behind "Show…".
@@ -28,6 +29,10 @@ public struct MenuState: Equatable {
             case switchedOff
             case notScheduled
             case failure
+            /// The pause's silence in Grafana couldn't be set, shortened or ended.
+            case silence
+            /// A check of the server's own jobs is down, or isn't listed.
+            case server
         }
 
         public var id: String
@@ -46,20 +51,41 @@ public struct MenuState: Equatable {
         case backUpNow(enabled: Bool)
     }
 
+    /// The menu's row for the pause.
+    public enum PauseRow: Equatable {
+        /// "Pause for…", with these lengths in days and a field for any other.
+        case offer([Int])
+        /// "End Pause".
+        case end
+        case none
+    }
+
+    /// The one line for the server's own jobs, with the whole of it for the window behind "Show…".
+    public struct ServerLine: Equatable {
+        public var text: String
+        public var detail: Detail
+    }
+
     public var icon: Icon
-    /// The first line, while a backup runs or waits.
+    /// The first line: while a backup runs or waits, or while a pause is on.
     public var headline: String?
     public var setLines: [SetLine]
     public var problems: [Problem]
+    public var serverLine: ServerLine?
     public var notes: [String]
-    public var action: Action
+    /// nil while a pause is on and nothing runs: no backup can be started then.
+    public var action: Action?
+    public var pauseRow: PauseRow
 
     /// What the menu bar item shows before it has read anything.
-    public static let starting = MenuState(icon: .idle, headline: nil, setLines: [], problems: [], notes: [],
-                                           action: .backUpNow(enabled: false))
+    public static let starting = MenuState(icon: .idle, headline: nil, setLines: [], problems: [], serverLine: nil, notes: [],
+                                           action: .backUpNow(enabled: false), pauseRow: .none)
 
     public static let settingsText = "The settings file is wrong"
     public static let switchedOffText = "ResticBar's background activity is switched off in System Settings"
+    public static let notSilencedText = "The alert isn't silenced"
+    public static let silenceNotRightText = "The alert's silence isn't as it should be"
+    public static let phoneNote = "A message for the phone hasn't been sent yet"
 
     public static func make(_ inputs: StatusInputs, now: Date, calendar: Calendar) -> MenuState {
         let sets = inputs.sets
@@ -83,6 +109,8 @@ public struct MenuState: Equatable {
             }
         } else if let waiting = runs.first {
             headline = "\(title(waiting.set)) waits for its turn"
+        } else if let pause = inputs.pause, pause.isOn(now) {
+            headline = "Paused until \(TimeText.until(pause.ends, now: now, calendar: calendar))"
         } else if let finishing = sets.first(where: { inputs.finishing.contains($0.name) }) {
             headline = "\(finishing.title): finishing its last run"
         }
@@ -137,25 +165,109 @@ public struct MenuState: Equatable {
                     text: result.message.isEmpty ? ProblemText.message(for: result) : result.message,
                     unreadable: result.unreadable.items, more: max(0, result.unreadable.count - result.unreadable.items.count))))
             }
+            if let pause = inputs.pause, let trouble = pause.trouble {
+                // With no silence that the file knows of, the alert isn't silenced. With one, the trouble
+                // is with setting it right: too long, or not known for sure.
+                let text = pause.hasSilences ? silenceNotRightText : notSilencedText
+                problems.append(Problem(id: "silence", kind: .silence, text: text, detail: Detail(
+                    title: text, since: trouble.since, lastTried: trouble.last,
+                    text: trouble.text + "\nResticBar tries again every 30 seconds while it runs, and at every scheduled start of a backup.",
+                    unreadable: [], more: 0)))
+            }
+            for check in inputs.server?.checks ?? [] where check.status == .down {
+                let text = "Server: \(check.name) is down"
+                let last = check.lastPing.map { " Its last report was \(TimeText.time($0, now: now, calendar: calendar))." } ?? " It has never reported."
+                problems.append(Problem(id: "server-down-\(check.name)", kind: .server, text: text, detail: Detail(
+                    title: text, text: "Healthchecks calls this check down: its job reported a failure, or its report is overdue." + last,
+                    unreadable: [], more: 0)))
+            }
+            for name in inputs.server?.missing ?? [] {
+                let text = "Server: no check called \(name)"
+                problems.append(Problem(id: "server-missing-\(name)", kind: .server, text: text, detail: Detail(
+                    title: text, text: "The settings name this check, and Healthchecks lists none of that name.", unreadable: [], more: 0)))
+            }
         }
 
-        let icon: Icon = !runs.isEmpty ? .backingUp : (problems.isEmpty ? .idle : .problem)
         let settingsRight: Bool = { if case .ok = inputs.settings { return true } else { return false } }()
+        let paused = inputs.pause?.isOn(now) ?? false
+
+        var serverLine: ServerLine?
+        if settingsRight, let server = inputs.server, server.asked != nil {
+            let passed = server.checks.filter { $0.status == .up }
+            let named = server.checks.count + server.missing.count
+            var text = passed.count == named ? "Server: checks passed" : "Server: \(passed.count) of \(named) checks passed"
+            if let newest = passed.compactMap({ $0.lastPing }).max() {
+                text += ", " + TimeText.time(newest, now: now, calendar: calendar)
+            }
+            var lines = server.checks.map { check -> String in
+                var line = "\(check.name): \(serverWord(check.status))"
+                if let last = check.lastPing { line += ", last report " + TimeText.time(last, now: now, calendar: calendar) }
+                if check.started { line += ", running now" }
+                return line
+            }
+            lines += server.missing.map { "\($0): Healthchecks lists no check of this name" }
+            if let asked = server.asked { lines.append("Healthchecks answered \(TimeText.time(asked, now: now, calendar: calendar)).") }
+            serverLine = ServerLine(text: text, detail: Detail(title: text, text: lines.joined(separator: "\n"), unreadable: [], more: 0))
+        }
+
+        var notes = inputs.notes
+        if case .ok(let settings) = inputs.settings, settings.pushover != nil, !inputs.alerts.unsent.isEmpty {
+            notes.append(phoneNote)
+        }
+        if settingsRight, let since = inputs.server?.askFailed {
+            notes.append("Server: no answer from Healthchecks since \(TimeText.time(since, now: now, calendar: calendar))")
+        }
+
+        let icon: Icon = !runs.isEmpty ? .backingUp : paused ? .paused : (problems.isEmpty ? .idle : .problem)
         // While a helper is finishing, launchd would start no new run of its set, and a click would do nothing.
-        let action: Action = !runs.isEmpty ? .cancel
+        let action: Action? = !runs.isEmpty ? .cancel
+            : paused ? nil
             : .backUpNow(enabled: settingsRight && inputs.finishing.isEmpty && inputs.jobs.contains { $0.loaded })
-        return MenuState(icon: icon, headline: headline, setLines: setLines, problems: problems, notes: inputs.notes, action: action)
+        var pauseRow = PauseRow.none
+        if paused {
+            pauseRow = .end
+        } else if case .ok(let settings) = inputs.settings {
+            pauseRow = .offer(settings.pauseChoicesDays)
+        }
+        return MenuState(icon: icon, headline: headline, setLines: setLines, problems: problems, serverLine: serverLine,
+                         notes: notes, action: action, pauseRow: pauseRow)
     }
 
-    /// The menu's words on one line, for the log. The first line with its percentage isn't in it,
-    /// so a running backup doesn't change it every second.
-    public var logLine: String {
-        let actionText: String
-        switch action {
-        case .cancel: actionText = "Cancel Backup"
-        case .backUpNow(let enabled): actionText = enabled ? "Back Up Now" : "Back Up Now (can't be clicked)"
+    /// A check's state in the menu's words.
+    static func serverWord(_ status: ServerCheck.Status) -> String {
+        switch status {
+        case .up: return "passed"
+        case .down: return "down"
+        case .grace: return "late"
+        case .paused: return "paused"
+        case .new: return "no report yet"
+        case .unknown: return "unknown"
         }
-        let parts = [icon.rawValue] + setLines.map { $0.text } + problems.map { "! " + $0.text } + notes + [actionText]
+    }
+
+    /// A length of a pause, as the menu offers it.
+    public static func daysText(_ days: Int) -> String {
+        days == 1 ? "1 day" : "\(days) days"
+    }
+
+    /// The menu's words on one line, for the log. Of the first line only a pause's is in it: a running
+    /// backup's percentage would change it every second.
+    public var logLine: String {
+        var parts = [icon.rawValue]
+        if let headline, headline.hasPrefix("Paused until ") { parts.append(headline) }
+        parts += setLines.map { $0.text } + problems.map { "! " + $0.text }
+        if let serverLine { parts.append(serverLine.text) }
+        parts += notes
+        switch action {
+        case .cancel: parts.append("Cancel Backup")
+        case .backUpNow(let enabled): parts.append(enabled ? "Back Up Now" : "Back Up Now (can't be clicked)")
+        case nil: break
+        }
+        switch pauseRow {
+        case .offer(let days): parts.append("Pause for… " + days.map(String.init).joined(separator: ", "))
+        case .end: parts.append("End Pause")
+        case .none: break
+        }
         return "menu: " + parts.joined(separator: " | ")
     }
 }

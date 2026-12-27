@@ -18,6 +18,19 @@ public enum TimeText {
         }
     }
 
+    /// A time ahead: "today 15:00", "tomorrow 15:00", "Thursday 15:00" for two to six days ahead, else "8 Jan 2026 15:00".
+    public static func until(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: date)
+        let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? Int.max
+        switch days {
+        case 0: return "today \(clock)"
+        case 1: return "tomorrow \(clock)"
+        case 2...6: return "\(weekdays[((parts.weekday ?? 1) - 1) % 7]) \(clock)"
+        default: return "\(parts.day ?? 0) \(months[((parts.month ?? 1) - 1) % 12]) \(parts.year ?? 0) \(clock)"
+        }
+    }
+
     /// restic's seconds remaining, as "about 3 minutes left".
     public static func timeLeft(seconds: Int) -> String {
         if seconds < 60 { return "less than a minute left" }

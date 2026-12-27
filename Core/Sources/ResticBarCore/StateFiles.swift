@@ -86,6 +86,11 @@ public struct StateStore {
     public var alertsFile: URL { folder.appendingPathComponent("alerts.json") }
     public var notificationsFile: URL { folder.appendingPathComponent("notifications.json") }
     public var postedFile: URL { folder.appendingPathComponent("posted.json") }
+    public var pauseFile: URL { folder.appendingPathComponent("pause.json") }
+    /// Held by the one process that is talking to Grafana about the pause's silences.
+    public var silenceLockFile: URL { folder.appendingPathComponent("silence.lock") }
+    /// Held by the one helper that is sending to the phone.
+    public var phoneLockFile: URL { folder.appendingPathComponent("phone.lock") }
     public func setLockFile(set: String) -> URL { folder.appendingPathComponent("run-\(set).lock") }
     public var runLockFile: URL { folder.appendingPathComponent("run.lock") }
     public var sharedLockFile: URL { folder.appendingPathComponent(".lock") }

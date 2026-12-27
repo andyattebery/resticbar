@@ -62,4 +62,20 @@ final class TimeTextTests: XCTestCase {
             XCTAssertEqual(TimeText.percent(share), percent, "\(share)")
         }
     }
+
+    func testATimeAheadByHowFarItsDayIs() {
+        // A Wednesday noon.
+        let now = at("2026-01-07T12:00:00Z")
+        let rows: [(String, String)] = [("2026-01-07T15:00:00Z", "today 15:00"), ("2026-01-08T12:00:00Z", "tomorrow 12:00"),
+                                        ("2026-01-08T00:00:00Z", "tomorrow 00:00"), ("2026-01-09T09:05:00Z", "Friday 09:05"),
+                                        ("2026-01-13T23:59:00Z", "Tuesday 23:59"), ("2026-01-14T12:00:00Z", "14 Jan 2026 12:00"),
+                                        ("2027-01-07T12:00:00Z", "7 Jan 2027 12:00")]
+        for (time, text) in rows {
+            XCTAssertEqual(TimeText.until(at(time), now: now, calendar: utcCalendar), text, time)
+        }
+        // The day is the calendar's own: 20:00 UTC on the 7th is the 8th in Tokyo, where "now" is the 7th, 21:00.
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        XCTAssertEqual(TimeText.until(at("2026-01-07T20:00:00Z"), now: now, calendar: tokyo), "tomorrow 05:00")
+    }
 }

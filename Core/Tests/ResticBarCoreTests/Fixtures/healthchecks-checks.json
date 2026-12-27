@@ -1,0 +1,20 @@
+{"checks": [
+  {"name": "nightly-prune", "slug": "nightly-prune", "tags": "", "desc": "", "grace": 3600, "n_pings": 40, "status": "up", "started": false,
+   "last_ping": "2026-01-04T08:34:10+00:00", "next_ping": "2026-01-05T08:34:10+00:00", "manual_resume": false, "methods": "",
+   "unique_key": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", "timeout": 86400},
+  {"name": "restore-test", "slug": "restore-test", "tags": "", "desc": "", "grace": 3600, "n_pings": 6, "status": "down", "started": false,
+   "last_ping": "2026-01-03T09:00:00+00:00", "next_ping": null, "manual_resume": false, "methods": "",
+   "unique_key": "b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", "schedule": "0 9 * * 6", "tz": "UTC"},
+  {"name": "full-read", "slug": "full-read", "tags": "", "desc": "", "grace": 7200, "n_pings": 2, "status": "grace", "started": true,
+   "last_ping": "2025-12-01T03:00:00+00:00", "next_ping": "2026-01-01T03:00:00+00:00", "manual_resume": false, "methods": "",
+   "unique_key": "c1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", "schedule": "0 3 1 * *", "tz": "UTC"},
+  {"name": "nightly-prune", "slug": "nightly-prune-2", "tags": "", "desc": "", "grace": 3600, "n_pings": 3, "status": "paused", "started": false,
+   "last_ping": "2026-01-04T10:00:00+00:00", "next_ping": null, "manual_resume": false, "methods": "",
+   "unique_key": "d1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", "timeout": 86400},
+  {"name": "never-ran", "slug": "never-ran", "tags": "", "desc": "", "grace": 3600, "n_pings": 0, "status": "new", "started": false,
+   "last_ping": null, "next_ping": null, "manual_resume": false, "methods": "",
+   "unique_key": "e1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", "timeout": 86400},
+  {"name": "something-else", "slug": "something-else", "tags": "", "desc": "", "grace": 3600, "n_pings": 9, "status": "up", "started": false,
+   "last_ping": "2026-01-05T12:00:00+00:00", "next_ping": "2026-01-06T12:00:00+00:00", "manual_resume": false, "methods": "",
+   "unique_key": "f1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", "timeout": 86400}
+]}

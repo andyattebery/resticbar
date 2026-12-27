@@ -1,6 +1,7 @@
 import Foundation
 
 /// alerts.json: for each set with a failure on, since when, the worst that was reported, and the failed run's record.
+/// And the messages for the phone that are still to be sent.
 public struct AlertsState: Codable, Equatable {
     public enum Reported: String, Codable {
         /// A backup was stored, without the files that couldn't be read.
@@ -21,9 +22,23 @@ public struct AlertsState: Codable, Equatable {
     }
 
     public var sets: [String: Failure]
+    /// The messages for the phone that are still to be sent, oldest first.
+    public var unsent: [OwnerMessage]
+    /// When Pushover last refused a message. Nothing is sent until a key file is newer than this, or a day has passed.
+    public var refused: Date?
 
-    public init(sets: [String: Failure] = [:]) {
+    public init(sets: [String: Failure] = [:], unsent: [OwnerMessage] = [], refused: Date? = nil) {
         self.sets = sets
+        self.unsent = unsent
+        self.refused = refused
+    }
+
+    /// A file from before the phone's messages has no `unsent`: that reads as none.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sets = try container.decode([String: Failure].self, forKey: .sets)
+        unsent = try container.decodeIfPresent([OwnerMessage].self, forKey: .unsent) ?? []
+        refused = try container.decodeIfPresent(Date.self, forKey: .refused)
     }
 }
 
@@ -35,10 +50,11 @@ public enum AlertPolicy {
     public static let lockPatience: TimeInterval = 30
 
     /// Records a finished run and returns the message it made, if it was news.
-    /// `title` is the set's title for the owner. `complain` gets a line for the log when a file couldn't be written.
+    /// `title` is the set's title for the owner. With `forThePhone` the message also waits to be sent to the phone.
+    /// `complain` gets a line for the log when a file couldn't be written.
     @discardableResult
     public static func record(result: LastResult, title: String, store: StateStore, now: Date, zone: TimeZone = .current,
-                              lockPatience: TimeInterval = AlertPolicy.lockPatience,
+                              forThePhone: Bool = false, lockPatience: TimeInterval = AlertPolicy.lockPatience,
                               complain: (String) -> Void = { _ in }) -> OwnerMessage? {
         let lock = FileLock.lock(at: store.sharedLockFile, patience: lockPatience)
         if lock == nil { complain("the lock on the state folder couldn't be had; going on without it") }
@@ -51,6 +67,12 @@ public enum AlertPolicy {
             let level: AlertsState.Reported = result.outcome == .unreadable ? .unreadable : .nothingStored
             let failure = (OwnerMessage.Kind.failure, ProblemText.failureTitle(title), ProblemText.message(for: result))
             if var entry = on {
+                // After wrong settings, a failure of another kind is news: the owner was told to fix a
+                // file, has fixed it, and the phone never had the first one.
+                if entry.result.outcome == .badSettings, result.outcome != .badSettings {
+                    entry.reported = level
+                    news = failure
+                }
                 entry.result = result
                 if level == .nothingStored, entry.reported == .unreadable {
                     entry.reported = .nothingStored
@@ -70,9 +92,17 @@ public enum AlertPolicy {
         }
 
         do {
+            var message: OwnerMessage?
+            if let news {
+                message = try OwnerMessages(store: store).append(time: now, set: result.set, kind: news.kind, title: news.title, text: news.text)
+                if forThePhone, var message {
+                    // The phone's copy has none of restic's own words.
+                    if news.kind == .failure { message.text = ProblemText.phoneMessage(for: result) }
+                    alerts.unsent.append(message)
+                }
+            }
             try store.write(alerts, to: store.alertsFile)
-            guard let news else { return nil }
-            return try OwnerMessages(store: store).append(time: now, set: result.set, kind: news.kind, title: news.title, text: news.text)
+            return message
         } catch {
             complain("what the owner is told couldn't be written: \(error.localizedDescription)")
             return nil

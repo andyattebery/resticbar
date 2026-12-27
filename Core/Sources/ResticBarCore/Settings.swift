@@ -135,10 +135,10 @@ private struct Checker {
         var pauseChoices = [1, 3, 7]
         if top["pauseChoicesDays"] != nil {
             let values = (top["pauseChoicesDays"] as? [Any])?.map { asInt($0) }
-            if let values, !values.isEmpty, values.allSatisfy({ ($0 ?? 0) >= 1 }) {
+            if let values, !values.isEmpty, values.allSatisfy({ (1...Pause.maxDays).contains($0 ?? 0) }) {
                 pauseChoices = values.compactMap { $0 }
             } else {
-                problems.append("\"pauseChoicesDays\" isn't a list of whole days, each 1 or more")
+                problems.append("\"pauseChoicesDays\" isn't a list of whole days, each from 1 to \(Pause.maxDays)")
             }
         }
         var openAtLogin = true
@@ -220,8 +220,8 @@ private struct Checker {
         let keyFile = path(dict, "apiKeyFile", in: place)
         var checks: [String]?
         if let list = array(dict, "checks", in: place) {
-            checks = list.compactMap { $0 as? String }
-            if checks?.count != list.count { problems.append("\"checks\" in \(place) isn't a list of names") }
+            checks = list.compactMap { $0 as? String }.filter { !$0.isEmpty }
+            if checks?.count != list.count || list.isEmpty { problems.append("\"checks\" in \(place) isn't a list of names") }
         }
         guard let url, let keyFile, let checks else { return nil }
         return Settings.Healthchecks(url: url, apiKeyFile: keyFile, checks: checks)
@@ -253,6 +253,9 @@ private struct Checker {
                     matchers.append(Settings.Matcher(name: name, value: value, isRegex: isRegex, isEqual: isEqual))
                 }
             }
+        }
+        if matchersRead, matchers.isEmpty, !problems.contains(where: { $0.contains("matcher in \(place)") }) {
+            problems.append("\"matchers\" in \(place) is empty: a silence has to say which alerts it silences")
         }
         guard let url, let tokenFile, let margin, matchersRead else { return nil }
         return Settings.Grafana(url: url, tokenFile: tokenFile, matchers: matchers, silenceMarginMinutes: margin)
@@ -360,10 +363,11 @@ private struct Checker {
         return expanded
     }
 
+    /// A service's address. Only https: a key would cross the network unencrypted otherwise.
     private mutating func address(_ dict: [String: Any], _ key: String, in place: String) -> URL? {
         guard let text = string(dict, key, in: place) else { return nil }
-        guard let url = URL(string: text), let scheme = url.scheme, ["http", "https"].contains(scheme), url.host != nil else {
-            problems.append("\"\(key)\" in \(place) isn't an http or https address")
+        guard let url = URL(string: text), url.scheme == "https", url.host != nil, url.query == nil, url.fragment == nil else {
+            problems.append("\"\(key)\" in \(place) isn't an https address without a query or fragment")
             return nil
         }
         return url
