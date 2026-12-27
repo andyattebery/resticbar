@@ -95,7 +95,15 @@ public struct JobFiles {
             // This is what makes macOS count the job as the app's.
             "AssociatedBundleIdentifiers": Locations.bundleIdentifier,
             "ProgramArguments": [helperPath, "run", set.name],
-            "StartCalendarInterval": set.schedule.map { entry -> [String: Int] in
+            // Time for restic to stop cleanly before launchd kills the job.
+            "ExitTimeOut": 60,
+            "StandardOutPath": log,
+            "StandardErrorPath": log,
+        ]
+        // A set with an empty schedule has no start time: launchd never starts its job by itself, and
+        // `launchctl kickstart` still does.
+        if !set.schedule.isEmpty {
+            job["StartCalendarInterval"] = set.schedule.map { entry -> [String: Int] in
                 var interval: [String: Int] = [:]
                 interval["Minute"] = entry.minute
                 interval["Hour"] = entry.hour
@@ -103,12 +111,8 @@ public struct JobFiles {
                 interval["Weekday"] = entry.weekday
                 interval["Month"] = entry.month
                 return interval
-            },
-            // Time for restic to stop cleanly before launchd kills the job.
-            "ExitTimeOut": 60,
-            "StandardOutPath": log,
-            "StandardErrorPath": log,
-        ]
+            }
+        }
         if let type = JobFiles.processType {
             job["ProcessType"] = type
         }

@@ -10,6 +10,8 @@ final class BackupRunTests: XCTestCase {
     private var launchctl: FakeLaunchctl!
     /// The time a run sees. nil is the real one.
     private var clock: Date?
+    /// The data protection class a run gets for every file. nil is the real reader.
+    private var fileClass: ((String) -> Int?)?
 
     private let statusLine = #"{"message_type":"status","percent_done":0.42,"seconds_remaining":180,"bytes_done":420,"total_bytes":1000,"files_done":4,"total_files":10}"#
     private let summaryLine = #"{"message_type":"summary","files_new":3,"files_changed":1,"data_added":300,"total_files_processed":40,"total_bytes_processed":4000,"total_duration":12.5,"snapshot_id":"0123abcd0123abcd"}"#
@@ -21,6 +23,7 @@ final class BackupRunTests: XCTestCase {
         web = FakeWeb()
         launchctl = FakeLaunchctl()
         clock = nil
+        fileClass = nil
     }
 
     override func tearDown() {
@@ -31,7 +34,8 @@ final class BackupRunTests: XCTestCase {
         let fixed = clock
         return BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
                                                                   clock: { fixed ?? Date() }, setLockPatience: 0.3,
-                                                                  timeZone: TimeZone(identifier: "UTC")!, web: web, launchctl: launchctl))
+                                                                  timeZone: TimeZone(identifier: "UTC")!, web: web, launchctl: launchctl,
+                                                                  protectionClass: fileClass ?? FileProtection.protectionClass(ofFileAt:)))
     }
 
     private func alerts() -> AlertsState? {
@@ -711,5 +715,193 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun().run(), 0)
         XCTAssertEqual(last()?.outcome, .ok)
         XCTAssertTrue(home.log().contains("home the pause ended meanwhile: the backup goes on"))
+    }
+
+    // MARK: - Apple's own files that macOS keeps closed
+
+    private let warningLine = #"{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}"#
+
+    /// A path in a folder of the test's home that is named as Apple's are.
+    private func applesOwn(_ name: String) -> String {
+        home.root.path + "/Library/Group Containers/group.com.apple.example/Caches/" + name
+    }
+
+    /// restic's line for a file it was refused when it opened it, as in the recording.
+    private func refused(_ path: String, _ why: String = "operation not permitted") -> String {
+        #"{"message_type":"error","error":{"message":"open \#(path): \#(why)"},"during":"archival","item":"\#(path)"}"#
+    }
+
+    /// The stand-in for restic stores a backup, prints these lines, and ends with exit code 3.
+    private func resticCouldNotRead(_ lines: [String]) throws {
+        try home.fake("backup.stdout", summaryLine + "\n")
+        try home.fake("backup.stderr", (lines + [warningLine]).joined(separator: "\n") + "\n")
+        try home.fake("backup.exit", "3")
+    }
+
+    func testApplesOwnFilesAloneAreAGoodRun() throws {
+        fileClass = { _ in 6 }
+        try resticCouldNotRead([refused(applesOwn("a.bin")), refused(applesOwn("b.bin"))])
+        XCTAssertEqual(makeRun().run(), 0)
+        let result = try XCTUnwrap(last())
+        XCTAssertEqual(result.outcome, .ok)
+        XCTAssertEqual(result.resticExitCode, 3)
+        XCTAssertEqual(result.message, "")
+        XCTAssertEqual(result.unreadable, LastResult.Unreadable(count: 0, items: []))
+        XCTAssertEqual(result.applesOwn.count, 2)
+        XCTAssertEqual(result.applesOwn.items.map { $0.item }, [applesOwn("a.bin"), applesOwn("b.bin")])
+        XCTAssertEqual(result.applesOwn.items.map { $0.protectionClass }, [6, 6])
+        XCTAssertEqual(result.lastOk, result.ended)
+        XCTAssertNotNil(result.stored?.snapshotId)
+        // No failure, and nothing for the owner.
+        XCTAssertEqual(alerts()?.sets.isEmpty ?? true, true)
+        XCTAssertEqual(messages().count, 0)
+        XCTAssertTrue(home.log().contains("home couldn't be read, Apple's own (protection class 6): \(applesOwn("a.bin"))"))
+        XCTAssertTrue(home.log().contains("home ended: ok, 2 of Apple's own files couldn't be read"))
+        XCTAssertFalse(home.log().contains("ended: ok, Warning"))
+        XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
+    }
+
+    func testApplesOwnAndAnotherUnreadableFileAreAFailureForTheOther() throws {
+        fileClass = { _ in 6 }
+        let letter = home.dataFolder.path + "/letter.txt"
+        try resticCouldNotRead([refused(applesOwn("a.bin")), refused(letter, "permission denied")])
+        XCTAssertEqual(makeRun().run(), 3)
+        let result = try XCTUnwrap(last())
+        XCTAssertEqual(result.outcome, .unreadable)
+        XCTAssertEqual(result.unreadable.items.map { $0.item }, [letter])
+        XCTAssertEqual(result.unreadable.count, 1)
+        XCTAssertEqual(result.applesOwn.items.map { $0.item }, [applesOwn("a.bin")])
+        XCTAssertNil(result.lastOk)
+        XCTAssertEqual(messages().map { $0.kind }, [.failure])
+        XCTAssertEqual(messages().first?.text,
+                       "1 file couldn't be read, and 1 of Apple's own files, which don't count. A backup of everything else was stored.")
+        XCTAssertEqual(alerts()?.sets["home"]?.reported, .unreadable)
+        // The log's last line is restic's own for a failure: the count of Apple's own is said for a good run alone.
+        XCTAssertTrue(home.log().contains("home ended: unreadable, Warning: at least one source file could not be read"))
+        XCTAssertFalse(home.log().contains("ended: unreadable, 1 of Apple's own"))
+    }
+
+    /// A run that restic ends another way keeps in its record what restic had met until then.
+    func testARunThatEndsAnotherWayKeepsApplesOwnFilesInItsRecord() throws {
+        fileClass = { _ in 6 }
+        for (code, outcome) in [(Int32(130), Outcome.cancelled), (1, .failed)] {
+            try home.fake("backup.stdout", "")
+            try home.fake("backup.stderr", refused(applesOwn("a.bin")) + "\n"
+                          + #"{"message_type":"exit_error","code":\#(code),"message":"restic gave up"}"# + "\n")
+            try home.fake("backup.exit", "\(code)")
+            _ = makeRun().run()
+            XCTAssertEqual(last()?.outcome, outcome)
+            XCTAssertEqual(last()?.applesOwn.items.map { $0.item }, [applesOwn("a.bin")], outcome.rawValue)
+            XCTAssertEqual(last()?.unreadable.count, 0, outcome.rawValue)
+        }
+    }
+
+    /// The same lines count when macOS gives the ordinary class, or none: then the file is refused for another reason.
+    func testWithoutAClassThatClosesAFileTheSameFilesCount() throws {
+        for given in [3, nil] as [Int?] {
+            fileClass = { _ in given }
+            try resticCouldNotRead([refused(applesOwn("a.bin")), refused(applesOwn("b.bin"))])
+            XCTAssertEqual(makeRun().run(), 3)
+            XCTAssertEqual(last()?.outcome, .unreadable)
+            XCTAssertEqual(last()?.unreadable.count, 2)
+            XCTAssertEqual(last()?.applesOwn.count, 0)
+            XCTAssertEqual(last()?.unreadable.items.map { $0.protectionClass }, [given, given])
+        }
+    }
+
+    func testAfterAFailureARunWithApplesOwnFilesAloneIsGoodAgain() throws {
+        try home.writeSettings(try home.settingsWithServices())
+        fileClass = { _ in 1 }
+        try home.fake("backup.stderr", fixture: "backup-locked.stderr")
+        try home.fake("backup.exit", "11")
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        XCTAssertEqual(makeRun().run(), 11)
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home"])
+
+        try resticCouldNotRead([refused(applesOwn("a.bin"))])
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(messages().map { $0.kind }, [.failure, .goodAgain])
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backing up again: Home"])
+        XCTAssertNil(alerts()?.sets["home"])
+
+        // It lasts: such files are no news at all, on the Mac or on the phone.
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(messages().count, 2)
+        XCTAssertEqual(titlesSent().count, 2)
+        XCTAssertEqual(unsent(), [])
+    }
+
+    /// A folder of Apple's with a plain name counts as Apple's own once the settings list it.
+    func testAFolderOfTheSettingsListCountsAsApplesOwn() throws {
+        fileClass = { _ in 1 }
+        let index = home.root.path + "/Library/Metadata/CoreSpotlight/store.db"
+        try resticCouldNotRead([refused(index)])
+        XCTAssertEqual(makeRun().run(), 3)
+        XCTAssertEqual(last()?.outcome, .unreadable)
+
+        var object = home.settingsObject()
+        object["applesOwnFolders"] = ["~/Library/Metadata/CoreSpotlight"]
+        try home.writeSettings(object)
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertEqual(last()?.applesOwn.items.map { $0.item }, [index])
+    }
+
+    func testOnlyTheFirst500OfApplesOwnFilesAreKeptAndAllAreCounted() throws {
+        fileClass = { _ in 6 }
+        try resticCouldNotRead((0..<502).map { refused(applesOwn("file-\($0).bin")) })
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertEqual(last()?.applesOwn.count, 502)
+        XCTAssertEqual(last()?.applesOwn.items.count, 500)
+    }
+
+    /// With the real reader: a file that this test makes in class 6 in its own temporary home folder, and removes with it.
+    func testARealFileThatMacOSKeepsClosedIsNoFailure() throws {
+        let file = URL(fileURLWithPath: applesOwn("model.bin"))
+        try makeProtectedFile(at: file, protectionClass: 6)
+        try resticCouldNotRead([refused(file.path)])
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertEqual(last()?.applesOwn.items.map { $0.protectionClass }, [6])
+        // The same line for an ordinary file is a failure: only the class tells the two apart.
+        let plain = URL(fileURLWithPath: applesOwn("plain.bin"))
+        try Data("x".utf8).write(to: plain)
+        try resticCouldNotRead([refused(plain.path)])
+        XCTAssertEqual(makeRun().run(), 3)
+        XCTAssertEqual(last()?.outcome, .unreadable)
+    }
+
+    /// A pause runs out while a paused start is still asking Grafana, with the menu bar item not running: that
+    /// start is who notices. It starts the other sets and backs up, and no later start backs this set up again.
+    func testAPauseThatRunsOutDuringAPausedStartIsNoticedByThatStart() throws {
+        var object = try home.settingsWithServices()
+        var sets = object["sets"] as! [[String: Any]]
+        var second = sets[0]
+        second["name"] = "containers"
+        second["title"] = "Containers"
+        sets.append(second)
+        object["sets"] = sets
+        try home.writeSettings(object)
+        try goodBackup()
+        launchctl.loaded = ["io.github.andyattebery.resticbar.backup.containers", "io.github.andyattebery.resticbar.backup.home"]
+        try home.store.makeFolder()
+        try home.store.write(PauseState(started: Date().addingTimeInterval(-86400), ends: Date().addingTimeInterval(1.5)), to: home.store.pauseFile)
+        web.answer("POST", "/api/alertmanager/grafana/api/v2/silences", status: 202, body: #"{"silenceID": "made-1"}"#)
+        web.onRequest = { request in
+            if request.method == "POST", request.url.path.hasSuffix("/silences") { Thread.sleep(forTimeInterval: 2.5) }
+        }
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertTrue(home.log().contains("home the pause ended meanwhile: the backup goes on"))
+        XCTAssertTrue(home.log().contains("home the pause is over: starting the other sets"))
+        // It tended once more after it noticed: the pause's silence stands and ends by itself, so its file is gone.
+        XCTAssertNil(Pause.read(store: home.store))
+        XCTAssertEqual(launchctl.calls, ["kickstart io.github.andyattebery.resticbar.backup.containers"])
+        // The other set's start finds the pause noticed, and starts nobody.
+        web.onRequest = nil
+        XCTAssertEqual(makeRun("containers").run(), 0)
+        XCTAssertEqual(launchctl.calls, ["kickstart io.github.andyattebery.resticbar.backup.containers"])
     }
 }

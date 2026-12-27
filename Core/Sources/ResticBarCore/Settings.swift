@@ -60,6 +60,9 @@ public struct Settings: Equatable {
     public var healthchecks: Healthchecks?
     public var grafana: Grafana?
     public var pushover: Pushover?
+    /// Folders below the home folder's Library whose files count as Apple's own, besides those that are told by
+    /// their name. Full paths, without a slash at the end.
+    public var applesOwnFolders: [String] = []
 
     public func set(named name: String) -> BackupSet? {
         sets.first { $0.name == name }
@@ -108,7 +111,7 @@ private struct Checker {
 
     mutating func settings(_ top: [String: Any]) -> Settings? {
         unknownKeys(top, known: ["version", "restic", "repository", "sets", "pauseChoicesDays", "openAtLogin",
-                                 "healthchecks", "grafana", "pushover"], in: "the settings")
+                                 "applesOwnFolders", "healthchecks", "grafana", "pushover"], in: "the settings")
         if let version = int(top, "version", in: "the settings"), version != 1 {
             problems.append("\"version\" is \(version), and this app reads version 1")
         }
@@ -145,13 +148,42 @@ private struct Checker {
         if top["openAtLogin"] != nil {
             if let value = bool(top, "openAtLogin", in: "the settings") { openAtLogin = value }
         }
+        var applesOwnFolders: [String] = []
+        if let value = top["applesOwnFolders"] {
+            if let list = value as? [Any], list.allSatisfy({ $0 is String }) {
+                for case let text as String in list {
+                    if let folder = applesOwnFolder(text) {
+                        applesOwnFolders.append(folder)
+                    } else {
+                        problems.append("\"applesOwnFolders\" has an entry that isn't a folder below ~/Library: \(text)")
+                    }
+                }
+            } else {
+                problems.append("\"applesOwnFolders\" isn't a list of folders")
+            }
+        }
         let healthchecks = optionalObject(top, "healthchecks").flatMap { self.healthchecks($0) }
         let grafana = optionalObject(top, "grafana").flatMap { self.grafana($0) }
         let pushover = optionalObject(top, "pushover").flatMap { self.pushover($0) }
 
         guard let restic, let repository else { return nil }
         return Settings(restic: restic, repository: repository, sets: sets, pauseChoicesDays: pauseChoices,
-                        openAtLogin: openAtLogin, healthchecks: healthchecks, grafana: grafana, pushover: pushover)
+                        openAtLogin: openAtLogin, healthchecks: healthchecks, grafana: grafana, pushover: pushover,
+                        applesOwnFolders: applesOwnFolders)
+    }
+
+    /// A folder below the home folder's Library, as a full path without a slash at its end. nil for anything else:
+    /// Library itself, a path outside it, a pattern, or a path with a part that isn't a name. It needn't exist.
+    private func applesOwnFolder(_ text: String) -> String? {
+        var folder = locations.expand(text)
+        if folder.hasSuffix("/") { folder.removeLast() }
+        let library = locations.home.path + "/Library/"
+        guard folder.hasPrefix(library) else { return nil }
+        let below = folder.dropFirst(library.count)
+        let parts = below.split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
+              !below.contains(where: { "*?[".contains($0) }) else { return nil }
+        return folder
     }
 
     private mutating func repository(_ dict: [String: Any]) -> Settings.Repository? {
@@ -179,8 +211,8 @@ private struct Checker {
         let excludeFiles = self.paths(dict, "excludeFiles", in: place)
         let skip = bool(dict, "skipCloudOnlyFiles", in: place)
         var schedule: [Settings.ScheduleEntry] = []
+        // The list can be empty: nothing starts such a set by itself.
         if let list = array(dict, "schedule", in: place) {
-            if list.isEmpty { problems.append("\(place) has no schedule entry") }
             for entry in list {
                 guard let entryDict = entry as? [String: Any] else {
                     problems.append("a schedule entry of \(place) isn't an object")

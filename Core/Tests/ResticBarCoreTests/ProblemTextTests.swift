@@ -51,4 +51,35 @@ final class ProblemTextTests: XCTestCase {
         XCTAssertEqual(ProblemText.goodAgainText(since: since, zone: TimeZone(identifier: "Asia/Tokyo")!),
                        "The last backup ended well. It had failed since 2026-01-06 06:00.")
     }
+
+    func testTheWordsForApplesOwnFiles() {
+        XCTAssertEqual(ProblemText.applesOwnLine(count: 1), "1 of Apple's own files wasn't backed up")
+        XCTAssertEqual(ProblemText.applesOwnLine(count: 2), "2 of Apple's own files weren't backed up")
+        XCTAssertEqual(ProblemText.applesOwnDetail(ended: "today 3:00 PM"),
+                       "macOS keeps these files closed: to every program but the one that made them, or to everybody at times, "
+                       + "as while the screen is locked. restic couldn't read them in this backup's last run, which ended today 3:00 PM. "
+                       + "They don't count as a failure.")
+    }
+
+    /// A failure's message says so when Apple's own files were left out besides, for the Mac and for the phone.
+    func testAFailuresMessageNamesApplesOwnFilesBesides() {
+        var result = madeUpResult(outcome: .unreadable, exitCode: 3, unreadable: 1)
+        result.applesOwn = LastResult.Unreadable(count: 2, items: [])
+        XCTAssertEqual(ProblemText.line(for: result), "1 file couldn't be read")
+        XCTAssertEqual(ProblemText.message(for: result),
+                       "1 file couldn't be read, and 2 of Apple's own files, which don't count. A backup of everything else was stored.")
+        XCTAssertEqual(ProblemText.phoneMessage(for: result), ProblemText.message(for: result))
+        result.applesOwn.count = 1
+        result.unreadable.count = 3
+        XCTAssertEqual(ProblemText.message(for: result),
+                       "3 files couldn't be read, and 1 of Apple's own files, which don't count. A backup of everything else was stored.")
+    }
+
+    func testWhyAnItemCouldNotBeRead() {
+        let words = "open /private/tmp/x: operation not permitted"
+        XCTAssertEqual(ProblemText.reason(for: LastResult.UnreadableItem(item: "/private/tmp/x", message: words, protectionClass: 6)),
+                       words + " · protection class 6: only the program that made it can open it")
+        XCTAssertEqual(ProblemText.reason(for: LastResult.UnreadableItem(item: "/private/tmp/x", message: words, protectionClass: 3)), words)
+        XCTAssertEqual(ProblemText.reason(for: LastResult.UnreadableItem(item: "/private/tmp/x", message: words)), words)
+    }
 }

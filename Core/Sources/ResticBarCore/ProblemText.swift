@@ -20,7 +20,9 @@ public enum ProblemText {
     public static func message(for result: LastResult) -> String {
         switch result.outcome {
         case .unreadable:
-            return line(for: result) + ". A backup of everything else was stored."
+            // Apple's own files that macOS kept closed in the same run are no failure, and were left out too.
+            let besides = result.applesOwn.count > 0 ? ", and \(result.applesOwn.count) of Apple's own files, which don't count" : ""
+            return line(for: result) + besides + ". A backup of everything else was stored."
         case .locked: return "The repository stayed locked for the whole wait. Nothing was backed up."
         case .wrongPassword: return "The repository's password is wrong. Nothing was backed up."
         case .noRepository: return "There is no repository at the address. Nothing was backed up."
@@ -40,6 +42,22 @@ public enum ProblemText {
     }
 
     public static let maxMessageLength = 200
+
+    /// What the menu says about Apple's own files that macOS kept closed, after "<title>: ".
+    public static func applesOwnLine(count: Int) -> String {
+        count == 1 ? "1 of Apple's own files wasn't backed up" : "\(count) of Apple's own files weren't backed up"
+    }
+
+    /// What the window behind that line says, above the files. `ended` is when the run ended, in the menu's words.
+    public static func applesOwnDetail(ended: String) -> String {
+        "macOS keeps these files closed: to every program but the one that made them, or to everybody at times, as while the screen is locked. "
+            + "restic couldn't read them in this backup's last run, which ended \(ended). They don't count as a failure."
+    }
+
+    /// Why an item couldn't be read: restic's words, and the item's class when it is one that closes a file.
+    public static func reason(for item: LastResult.UnreadableItem) -> String {
+        item.message + (ProtectedFiles.words(forClass: item.protectionClass).map { " · " + $0 } ?? "")
+    }
 
     /// The text of a message about a failed run for the phone. It leaves this Mac for another company's
     /// servers and a lock screen, so restic's own words stay out of it: they can hold the repository's

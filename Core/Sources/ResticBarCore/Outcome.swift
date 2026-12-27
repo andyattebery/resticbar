@@ -24,6 +24,13 @@ public enum Outcome: String, Codable, Equatable {
         }
     }
 
+    /// restic's exit code as an outcome, with what it couldn't read. Exit code 3 is a good run when every item that
+    /// couldn't be read is one of Apple's own that macOS keeps closed.
+    public init(resticExitCode code: Int32, unreadable: Int, applesOwn: Int) {
+        self.init(resticExitCode: code)
+        if self == .unreadable, unreadable == 0, applesOwn > 0 { self = .ok }
+    }
+
     public var isFailure: Bool {
         switch self {
         case .ok, .cancelled, .interrupted: return false

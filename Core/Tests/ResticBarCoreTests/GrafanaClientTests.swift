@@ -172,4 +172,49 @@ final class GrafanaClientTests: XCTestCase {
         XCTAssertNoThrow(try client().endSilence(id: "").get())
         XCTAssertTrue(web.requests.isEmpty)
     }
+
+    /// Only Grafana's own 200 ends a silence. One from something in front of it, as a sign-in page, is followed
+    /// by a read like any other answer.
+    func testA200ThatIsNotGrafanasIsReadAfterwards() throws {
+        web.answer("DELETE", "\(api)/silence/long-1", status: 200, body: "<html><title>Sign in</title></html>")
+        web.answer("GET", "\(api)/silence/long-1", status: 200, body: "<html><title>Sign in</title></html>")
+        guard case .failure = try client().endSilence(id: "long-1") else { return XCTFail("a page ended a silence") }
+        XCTAssertEqual(web.asked, ["DELETE \(api)/silence/long-1", "GET \(api)/silence/long-1"])
+        web.answer("DELETE", "\(api)/silence/long-1", status: 200, body: "")
+        web.answer("GET", "\(api)/silence/long-1", status: 200, body: #"{"status": {"state": "expired"}}"#)
+        XCTAssertNoThrow(try client().endSilence(id: "long-1").get())
+    }
+
+    /// The edges of what counts as an answer, one after the other.
+    func testTheEdgesOfWhatCountsAsAnAnswer() throws {
+        // A list counts only with 200.
+        web.answer("GET", "\(api)/silences", status: 203, body: "[]")
+        guard case .failure = try client().findSilences(comment: recordedComment) else { return XCTFail("a 203 was a list") }
+        // A making counts with any 2xx that names the silence, and not without the name.
+        web.answer("POST", "\(api)/silences", status: 201, body: #"{"silenceID": "made-1"}"#)
+        XCTAssertEqual(try client().makeSilence(from: Date(), to: Date().addingTimeInterval(60), comment: "c").get().id, "made-1")
+        web.answer("POST", "\(api)/silences", status: 202, body: #"{"silenceID": ""}"#)
+        guard case .failure(let noName) = try client().makeSilence(from: Date(), to: Date(), comment: "c") else { return XCTFail("no name") }
+        XCTAssertEqual(noName.status, 202)
+        web.answer("POST", "\(api)/silences", status: 300, body: #"{"silenceID": "made-2"}"#)
+        guard case .failure = try client().makeSilence(from: Date(), to: Date(), comment: "c") else { return XCTFail("a 300 made one") }
+        // An ending counts with 200 alone. After a 204 the silence is read: expired is good, active isn't.
+        web.answer("DELETE", "\(api)/silence/a-1", status: 204)
+        web.answer("GET", "\(api)/silence/a-1", status: 200, body: #"{"status": {"state": "expired"}}"#)
+        XCTAssertNoThrow(try client().endSilence(id: "a-1").get())
+        web.answer("DELETE", "\(api)/silence/a-1", status: 204)
+        web.answer("GET", "\(api)/silence/a-1", status: 200, body: #"{"status": {"state": "active"}}"#)
+        guard case .failure = try client().endSilence(id: "a-1") else { return XCTFail("an active silence counted as ended") }
+        // "Expired" counts only with 200, and "not found" only with 404.
+        web.answer("DELETE", "\(api)/silence/a-1", status: 500)
+        web.answer("GET", "\(api)/silence/a-1", status: 500, body: #"{"status": {"state": "expired"}}"#)
+        guard case .failure = try client().endSilence(id: "a-1") else { return XCTFail("a 500 counted as expired") }
+        web.answer("DELETE", "\(api)/silence/a-1", status: 500)
+        web.answer("GET", "\(api)/silence/a-1", status: 200, body: #"{"messageId": "alerting.notifications.silences.notFound"}"#)
+        guard case .failure = try client().endSilence(id: "a-1") else { return XCTFail("a 200 counted as not found") }
+        // Without an answer to the ending, the silence isn't read: Grafana isn't there to be asked.
+        web.noAnswer("DELETE", "\(api)/silence/a-1")
+        guard case .failure = try client().endSilence(id: "a-1") else { return XCTFail("no answer counted as ended") }
+        XCTAssertEqual(web.asked.last, "DELETE \(api)/silence/a-1")
+    }
 }

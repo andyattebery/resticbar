@@ -21,6 +21,8 @@ public struct LastResult: Codable, Equatable {
     public struct UnreadableItem: Codable, Equatable {
         public var item: String
         public var message: String
+        /// The item's data protection class, when macOS gave one.
+        public var protectionClass: Int?
     }
 
     public struct Unreadable: Codable, Equatable {
@@ -40,10 +42,29 @@ public struct LastResult: Codable, Equatable {
     public var resticExitCode: Int32?
     public var message: String
     public var unreadable: Unreadable
+    /// The items of Apple's own that macOS kept closed. They aren't in `unreadable`, and don't make a run a failure.
+    public var applesOwn: Unreadable = Unreadable(count: 0, items: [])
     /// Absent when restic stored nothing.
     public var stored: ResticSummary?
     /// When the set last had a run that ended `ok`.
     public var lastOk: Date?
+}
+
+extension LastResult {
+    /// A file from before `applesOwn` has none of it: that reads as none.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        set = try container.decode(String.self, forKey: .set)
+        started = try container.decode(Date.self, forKey: .started)
+        ended = try container.decode(Date.self, forKey: .ended)
+        outcome = try container.decode(Outcome.self, forKey: .outcome)
+        resticExitCode = try container.decodeIfPresent(Int32.self, forKey: .resticExitCode)
+        message = try container.decode(String.self, forKey: .message)
+        unreadable = try container.decode(Unreadable.self, forKey: .unreadable)
+        applesOwn = try container.decodeIfPresent(Unreadable.self, forKey: .applesOwn) ?? Unreadable(count: 0, items: [])
+        stored = try container.decodeIfPresent(ResticSummary.self, forKey: .stored)
+        lastOk = try container.decodeIfPresent(Date.self, forKey: .lastOk)
+    }
 }
 
 /// The newest backup of each set as the repository lists it: repository.json.

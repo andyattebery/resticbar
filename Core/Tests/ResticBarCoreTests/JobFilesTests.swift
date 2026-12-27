@@ -55,6 +55,25 @@ final class JobFilesTests: XCTestCase {
         XCTAssertEqual(hourly["StartCalendarInterval"] as? [[String: Int]], [["Minute": 0]])
     }
 
+    /// A set with an empty schedule has a job without a start time: launchd never starts it by itself.
+    func testAnEmptyScheduleLeavesTheStartTimeOut() throws {
+        var object = home.settingsObject()
+        var sets = object["sets"] as! [[String: Any]]
+        sets[0]["schedule"] = [[String: Int]]()
+        object["sets"] = sets
+        try home.writeSettings(object)
+        let settings = try home.settings()
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: jobs.plist(for: settings.sets[0]), format: nil) as? [String: Any])
+        XCTAssertNil(plist["StartCalendarInterval"])
+        XCTAssertNil(plist["RunAtLoad"])
+        XCTAssertEqual(plist["Label"] as? String, label)
+        XCTAssertEqual(plist["ProgramArguments"] as? [String], ["/Applications/ResticBar.app/Contents/MacOS/resticbar-helper", "run", "home"])
+        XCTAssertEqual(plist.count, JobFiles.processType == nil ? 6 : 7)
+        // It is written and loaded like any other, so "Back Up Now" can start it.
+        XCTAssertEqual(jobs.write(settings: settings).count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: jobFile().path))
+    }
+
     func testWriteMakesTheFoldersAndOneFileForEachSet() throws {
         let settings = try twoSets()
         XCTAssertFalse(FileManager.default.fileExists(atPath: home.locations.logFolder.path))

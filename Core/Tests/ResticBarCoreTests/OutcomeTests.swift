@@ -39,4 +39,19 @@ final class OutcomeTests: XCTestCase {
         XCTAssertEqual(Outcome.noFullDiskAccess.rawValue, "no-full-disk-access")
         XCTAssertEqual(Outcome.badSettings.rawValue, "bad-settings")
     }
+
+    /// Exit code 3 is a good run when every item that couldn't be read is one of Apple's own that macOS keeps closed.
+    func testExitCode3WithWhatCouldNotBeRead() {
+        XCTAssertEqual(Outcome(resticExitCode: 3, unreadable: 0, applesOwn: 2), .ok)
+        XCTAssertEqual(Outcome(resticExitCode: 3, unreadable: 1, applesOwn: 2), .unreadable)
+        XCTAssertEqual(Outcome(resticExitCode: 3, unreadable: 2, applesOwn: 0), .unreadable)
+        // restic said 3 and named nothing: that stays a failure.
+        XCTAssertEqual(Outcome(resticExitCode: 3, unreadable: 0, applesOwn: 0), .unreadable)
+        let others: [(Int32, Outcome)] = [(0, .ok), (1, .failed), (10, .noRepository), (11, .locked), (12, .wrongPassword), (130, .cancelled)]
+        for (code, outcome) in others {
+            XCTAssertEqual(Outcome(resticExitCode: code, unreadable: 0, applesOwn: 2), outcome, "\(code)")
+            XCTAssertEqual(Outcome(resticExitCode: code, unreadable: 1, applesOwn: 0), outcome, "\(code)")
+        }
+        XCTAssertEqual(Outcome.ok.helperExitCode(resticExitCode: 3), 0)
+    }
 }

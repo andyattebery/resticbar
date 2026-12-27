@@ -42,6 +42,18 @@ final class PauseTests: XCTestCase {
         web.answer("POST", "\(api)/silences", status: 202, body: "{\"silenceID\": \"\(id)\"}")
     }
 
+    /// Grafana ends the silence at this path, in its own words, as recorded.
+    private func grafanaEnds(_ path: String) {
+        web.answer("DELETE", path, status: 200, body: #"{"message":"silence deleted"}"#)
+    }
+
+    private func tend(at now: Date, marginMinutes: Int) throws {
+        var grafana = try XCTUnwrap(try home.settings().grafana)
+        grafana.silenceMarginMinutes = marginMinutes
+        Pause.tend(grafana: grafana, host: "example-mac", store: home.store, transport: web, now: now, lockPatience: 0.3,
+                   say: { self.said.append($0) })
+    }
+
     /// Grafana lists these silences, each as identifier, comment and end.
     private func grafanaLists(_ silences: [(String, String, String)]) {
         let entries = silences.map { "{\"id\": \"\($0.0)\", \"comment\": \"\($0.1)\", \"endsAt\": \"\($0.2)\", \"status\": {\"state\": \"active\"}}" }
@@ -201,7 +213,7 @@ final class PauseTests: XCTestCase {
         try write(PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), old: [silence("older-0", at("2026-01-07T17:00:00Z"))],
                              trouble: PauseState.Trouble(since: start, last: start, text: "Making the silence: Grafana wasn't reached")))
         grafanaMakes("made-1")
-        web.answer("DELETE", "\(api)/silence/older-0", status: 200)
+        grafanaEnds("\(api)/silence/older-0")
         var seenBetween: PauseState?
         web.onRequest = { request in
             // The round's next request comes after the silence was recorded and before the round's last write.
@@ -227,8 +239,18 @@ final class PauseTests: XCTestCase {
         grafanaLists([("lost-1", pausedUntilThe8th, "2026-01-08T17:00:00.000Z")])
         try tend(at: start.addingTimeInterval(35))
         XCTAssertEqual(web.asked, ["POST \(api)/silences", "GET \(api)/silences"])
-        XCTAssertEqual(state(), PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: silence("lost-1", at("2026-01-08T17:00:00Z"))))
+        // The note stays for two minutes after it was written: Grafana may still complete a second request of
+        // that comment. The trouble goes at once, since the right silence stands.
+        let note = PauseState.Unsure(comment: pausedUntilThe8th, endsAt: at("2026-01-08T17:00:00Z"), noted: start.addingTimeInterval(5))
+        XCTAssertEqual(state(), PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: silence("lost-1", at("2026-01-08T17:00:00Z")),
+                                           unsure: [note]))
         XCTAssertEqual(said.last, "silence taken over: lost-1")
+        // Then it is asked for once more, and goes.
+        grafanaLists([("lost-1", pausedUntilThe8th, "2026-01-08T17:00:00.000Z")])
+        try tend(at: start.addingTimeInterval(5 + Pause.settleAfter))
+        XCTAssertEqual(web.asked.count, 3)
+        XCTAssertEqual(state(), PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: silence("lost-1", at("2026-01-08T17:00:00Z"))))
+        XCTAssertEqual(said.filter { $0.hasPrefix("silence taken over") }.count, 1)
     }
 
     func testNoAnswerAndNothingMadeIsMadeAtTheNextRound() throws {
@@ -236,13 +258,15 @@ final class PauseTests: XCTestCase {
         web.noAnswer("POST", "\(api)/silences")
         try tend(at: start.addingTimeInterval(5))
         // So soon after the request, "Grafana has none" isn't believed yet: the request may still be completed.
-        // Nothing is made, the note stays, and that is no trouble of its own.
+        // Nothing is made, the note stays, and the trouble of the making that failed stays with it: the alert
+        // isn't silenced, as far as anybody knows.
         grafanaLists([])
         try tend(at: start.addingTimeInterval(35))
         XCTAssertEqual(web.asked, ["POST \(api)/silences", "GET \(api)/silences"])
         XCTAssertEqual(state()?.unsure.count, 1)
         XCTAssertNil(state()?.silence)
-        XCTAssertNil(state()?.trouble)
+        XCTAssertEqual(state()?.trouble?.text, "Making the silence: Grafana wasn't reached: no answer in time")
+        XCTAssertEqual(state()?.trouble?.since, start.addingTimeInterval(5))
         // Two minutes on it is believed: the note goes, and the silence is made.
         grafanaLists([])
         grafanaMakes("made-2")
@@ -283,7 +307,7 @@ final class PauseTests: XCTestCase {
         // Grafana is back: the lost one is found, the new pause gets its own silence, and then the lost one is ended.
         grafanaLists([("lost-1", week, "2026-01-12T17:00:00.000Z")])
         grafanaMakes("made-2")
-        web.answer("DELETE", "\(api)/silence/lost-1", status: 200)
+        grafanaEnds("\(api)/silence/lost-1")
         try tend(at: again.addingTimeInterval(30))
         XCTAssertEqual(web.asked, ["GET \(api)/silences", "POST \(api)/silences", "DELETE \(api)/silence/lost-1"])
         XCTAssertEqual(state(), PauseState(started: again, ends: again.addingTimeInterval(86400),
@@ -297,7 +321,7 @@ final class PauseTests: XCTestCase {
         let click = at("2026-01-06T09:00:00Z")
         try write(PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), ended: click, silence: long))
         grafanaMakes("short-2")
-        web.answer("DELETE", "\(api)/silence/long-1", status: 200)
+        grafanaEnds("\(api)/silence/long-1")
         try tend(at: click.addingTimeInterval(2))
         // The short one first, then the long one is ended.
         XCTAssertEqual(web.asked, ["POST \(api)/silences", "DELETE \(api)/silence/long-1"])
@@ -337,7 +361,7 @@ final class PauseTests: XCTestCase {
         XCTAssertFalse(said.contains { $0.hasPrefix("silence taken over") })
         // A good round ends it, clears the trouble, and the file goes.
         web.onRequest = nil
-        web.answer("DELETE", "\(api)/silence/long-1", status: 200)
+        grafanaEnds("\(api)/silence/long-1")
         try tend(at: click.addingTimeInterval(122))
         XCTAssertFalse(fileIsThere)
     }
@@ -350,7 +374,7 @@ final class PauseTests: XCTestCase {
         try tend(at: at("2026-01-06T11:00:01Z"))
         XCTAssertEqual(state()?.old, [long])
         XCTAssertNil(state()?.silence)
-        web.answer("DELETE", "\(api)/silence/long-1", status: 200)
+        grafanaEnds("\(api)/silence/long-1")
         try tend(at: at("2026-01-06T11:00:31Z"))
         XCTAssertEqual(web.asked, ["DELETE \(api)/silence/long-1", "DELETE \(api)/silence/long-1"])
         XCTAssertFalse(fileIsThere)
@@ -396,7 +420,7 @@ final class PauseTests: XCTestCase {
         let second = at("2026-01-08T09:05:00Z"), click = at("2026-01-08T09:06:00Z")
         try write(PauseState(started: second, ends: second.addingTimeInterval(86400), ended: click, old: [inherited]))
         grafanaMakes("short-2")
-        web.answer("DELETE", "\(api)/silence/week-1", status: 200)
+        grafanaEnds("\(api)/silence/week-1")
         try tend(at: at("2026-01-08T09:07:00Z"))
         XCTAssertEqual(web.asked, ["POST \(api)/silences", "DELETE \(api)/silence/week-1"])
         XCTAssertEqual(try body(web.requests[0])["endsAt"] as? String, "2026-01-08T11:06:00Z")
@@ -463,7 +487,7 @@ final class PauseTests: XCTestCase {
         XCTAssertEqual(state()?.ended, click)
         web.onRequest = nil
         grafanaMakes("short-2")
-        web.answer("DELETE", "\(api)/silence/made-1", status: 200)
+        grafanaEnds("\(api)/silence/made-1")
         try tend(at: start.addingTimeInterval(35))
         XCTAssertEqual(web.asked.suffix(2), ["POST \(api)/silences", "DELETE \(api)/silence/made-1"])
         XCTAssertFalse(fileIsThere)
@@ -488,8 +512,8 @@ final class PauseTests: XCTestCase {
         // The next round: the new pause's silence first, then the two old ones are ended.
         web.onRequest = nil
         grafanaMakes("new-3")
-        web.answer("DELETE", "\(api)/silence/long-1", status: 200)
-        web.answer("DELETE", "\(api)/silence/short-2", status: 200)
+        grafanaEnds("\(api)/silence/long-1")
+        grafanaEnds("\(api)/silence/short-2")
         try tend(at: again.addingTimeInterval(30))
         XCTAssertEqual(web.asked.suffix(3), ["POST \(api)/silences", "DELETE \(api)/silence/long-1", "DELETE \(api)/silence/short-2"])
         XCTAssertEqual(state(), PauseState(started: again, ends: again.addingTimeInterval(86400),
@@ -500,8 +524,8 @@ final class PauseTests: XCTestCase {
     func testANewPauseThatBeginsWhileOldSilencesAreEndedStopsTheEnding() throws {
         let first = silence("old-1", at("2026-01-08T17:00:00Z")), second = silence("old-2", at("2026-01-09T17:00:00Z"))
         try write(PauseState(started: start, ends: at("2026-01-06T15:00:00Z"), ended: at("2026-01-06T15:00:00Z"), old: [first, second]))
-        web.answer("DELETE", "\(api)/silence/old-1", status: 200)
-        web.answer("DELETE", "\(api)/silence/old-2", status: 200)
+        grafanaEnds("\(api)/silence/old-1")
+        grafanaEnds("\(api)/silence/old-2")
         let again = at("2026-01-06T17:10:00Z")
         web.onRequest = { request in
             if request.url.path.hasSuffix("old-1") { XCTAssertTrue(Pause.start(days: 1, store: self.home.store, now: again)) }
@@ -528,11 +552,20 @@ final class PauseTests: XCTestCase {
         let second = at("2026-01-06T15:00:10Z")
         try write(PauseState(started: second, ends: at("2026-01-08T15:00:10Z"), old: [known],
                              unsure: [PauseState.Unsure(comment: comment, endsAt: at("2026-01-08T17:00:10Z"), noted: second)]))
-        grafanaLists([("first-1", comment, "2026-01-08T17:00:50.000Z"), ("lost-2", comment, "2026-01-08T17:00:10.000Z")])
-        web.answer("DELETE", "\(api)/silence/first-1", status: 200)
+        let list = [("first-1", comment, "2026-01-08T17:00:50.000Z"), ("lost-2", comment, "2026-01-08T17:00:10.000Z")]
+        grafanaLists(list)
         try tend(at: second.addingTimeInterval(40))
-        // The lost one is this pause's own and is taken over. Nothing is made, and the first pause's is ended.
-        XCTAssertEqual(web.asked, ["GET \(api)/silences", "DELETE \(api)/silence/first-1"])
+        // The lost one is this pause's own and is taken over. The note is under two minutes old and stays, and
+        // while it stays nothing is made or ended.
+        XCTAssertEqual(web.asked, ["GET \(api)/silences"])
+        XCTAssertEqual(state()?.silence, silence("lost-2", at("2026-01-08T17:00:10Z")))
+        XCTAssertEqual(state()?.old, [known])
+        XCTAssertEqual(state()?.unsure.count, 1)
+        // Two minutes after the note: it goes, nothing is made, and the first pause's silence is ended.
+        grafanaLists(list)
+        grafanaEnds("\(api)/silence/first-1")
+        try tend(at: second.addingTimeInterval(Pause.settleAfter))
+        XCTAssertEqual(web.asked, ["GET \(api)/silences", "GET \(api)/silences", "DELETE \(api)/silence/first-1"])
         XCTAssertEqual(state(), PauseState(started: second, ends: at("2026-01-08T15:00:10Z"), silence: silence("lost-2", at("2026-01-08T17:00:10Z"))))
         XCTAssertEqual(said, ["silence taken over: lost-2", "silence ended: first-1"])
     }
@@ -545,9 +578,16 @@ final class PauseTests: XCTestCase {
         try write(PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), ended: click, silence: long,
                              unsure: [PauseState.Unsure(comment: short, endsAt: at("2026-01-06T11:00:00Z"), noted: click)]))
         grafanaLists([("lost-1", short, "2026-01-06T11:00:00.000Z")])
-        web.answer("DELETE", "\(api)/silence/long-1", status: 200)
         try tend(at: click.addingTimeInterval(40))
-        XCTAssertEqual(web.asked, ["GET \(api)/silences", "DELETE \(api)/silence/long-1"])
+        // Taken over as the one that stands. The long one waits for the note, which is under two minutes old.
+        XCTAssertEqual(web.asked, ["GET \(api)/silences"])
+        XCTAssertEqual(state()?.silence, silence("lost-1", at("2026-01-06T11:00:00Z")))
+        XCTAssertEqual(state()?.old, [long])
+        XCTAssertNil(state()?.trouble)
+        grafanaLists([("lost-1", short, "2026-01-06T11:00:00.000Z")])
+        grafanaEnds("\(api)/silence/long-1")
+        try tend(at: click.addingTimeInterval(Pause.settleAfter))
+        XCTAssertEqual(web.asked, ["GET \(api)/silences", "GET \(api)/silences", "DELETE \(api)/silence/long-1"])
         XCTAssertFalse(fileIsThere)
         XCTAssertEqual(said, ["silence taken over: lost-1", "silence ended: long-1"])
     }
@@ -572,7 +612,7 @@ final class PauseTests: XCTestCase {
         // The next round makes the short one for the new pause's margin, and only then ends the long one.
         web.onRequest = nil
         grafanaMakes("short-2")
-        web.answer("DELETE", "\(api)/silence/long-1", status: 200)
+        grafanaEnds("\(api)/silence/long-1")
         try tend(at: again.addingTimeInterval(32))
         XCTAssertEqual(web.asked.suffix(2), ["POST \(api)/silences", "DELETE \(api)/silence/long-1"])
         XCTAssertFalse(fileIsThere)
@@ -611,7 +651,7 @@ final class PauseTests: XCTestCase {
         XCTAssertTrue(fileIsThere)
         // Found at last: too late for a short one, so it is ended.
         grafanaLists([("lost-1", pausedUntilThe8th, "2026-01-08T17:00:00.000Z")])
-        web.answer("DELETE", "\(api)/silence/lost-1", status: 200)
+        grafanaEnds("\(api)/silence/lost-1")
         try tend(at: at("2026-01-07T12:00:30Z"))
         XCTAssertEqual(web.asked.suffix(2), ["GET \(api)/silences", "DELETE \(api)/silence/lost-1"])
         XCTAssertFalse(fileIsThere)
@@ -643,5 +683,253 @@ final class PauseTests: XCTestCase {
             .write(to: home.store.pauseFile)
         XCTAssertEqual(state(), PauseState(started: start, ends: at("2026-01-08T15:00:00Z")))
         XCTAssertEqual(state()?.isOn(start.addingTimeInterval(60)), true)
+    }
+
+    // MARK: - sequences where Grafana, the settings, the clock or the disk go wrong at a particular moment
+
+    /// Grafana lists, and answers every making with a 500. The trouble stays on file while the app waits to
+    /// believe that nothing was made: with its first "since", and said once.
+    func testAMakingThatKeepsFailingKeepsItsTroubleWhileItWaits() throws {
+        XCTAssertTrue(Pause.start(days: 3, store: home.store, now: start))
+        var since: [Date?] = []
+        for round in 0...8 {
+            grafanaLists([])
+            web.answer("POST", "\(api)/silences", status: 500)
+            try tend(at: start.addingTimeInterval(5 + 30 * Double(round)))
+            since.append(state()?.trouble?.since)
+        }
+        XCTAssertEqual(since, Array(repeating: start.addingTimeInterval(5), count: 9))
+        XCTAssertEqual(state()?.trouble?.text, "Making the silence: Grafana answered 500")
+        XCTAssertEqual(state()?.trouble?.last, start.addingTimeInterval(245))
+        XCTAssertEqual(said, ["the silence in Grafana: Making the silence: Grafana answered 500"])
+        // The making itself is tried again once "Grafana has none" is believed: every two minutes.
+        XCTAssertEqual(web.asked.filter { $0.hasPrefix("POST") }.count, 3)
+        XCTAssertNil(state()?.silence)
+    }
+
+    /// The margin is raised in the settings while a pause is on: the silence that stands ends too early now.
+    func testARaisedMarginGivesThePauseALongerSilence() throws {
+        let short = silence("made-1", at("2026-01-08T17:00:00Z"))
+        try write(PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: short))
+        grafanaMakes("made-2")
+        grafanaEnds("\(api)/silence/made-1")
+        try tend(at: start.addingTimeInterval(60), marginMinutes: 360)
+        XCTAssertEqual(web.asked, ["POST \(api)/silences", "DELETE \(api)/silence/made-1"])
+        XCTAssertEqual(try body(try XCTUnwrap(web.requests.first))["endsAt"] as? String, "2026-01-08T21:00:00Z")
+        XCTAssertEqual(state(), PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: silence("made-2", at("2026-01-08T21:00:00Z"))))
+        // With the margin as it was, the silence is the right one and nothing is asked.
+        try write(PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: short))
+        try tend(at: start.addingTimeInterval(90))
+        XCTAssertEqual(web.asked.count, 2)
+    }
+
+    /// "The right silence" is right to the second: Grafana keeps whole seconds, and no more is allowed for.
+    func testTheRightSilenceIsRightToTheSecond() throws {
+        let wanted = at("2026-01-08T17:00:00Z")
+        for (off, made) in [(-1.0, false), (1.0, false), (-2.0, true), (2.0, true)] {
+            web = FakeWeb()
+            try write(PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: silence("made-1", wanted.addingTimeInterval(off))))
+            grafanaMakes("made-2")
+            grafanaEnds("\(api)/silence/made-1")
+            try tend(at: start.addingTimeInterval(60))
+            XCTAssertEqual(web.asked.contains("POST \(api)/silences"), made, "\(off)")
+        }
+    }
+
+    /// "End Pause", "Pause for…" and "End Pause" within a minute, and the last making's answer is lost: another
+    /// silence with the same comment stands already. The note must not go with the first look, or the silence
+    /// that Grafana completes a moment later stands without a record.
+    func testANoteStaysForTwoMinutesAlsoWhenAnotherSilenceHasItsComment() throws {
+        let comment = "The pause in ResticBar on example-mac ended. Silenced until 2026-01-06 11:00 UTC"
+        let click = at("2026-01-06T09:00:20Z")
+        let long = silence("long-b", at("2026-01-07T11:00:10Z"))
+        let note = PauseState.Unsure(comment: comment, endsAt: at("2026-01-06T11:00:20Z"), noted: click.addingTimeInterval(1))
+        try write(PauseState(started: at("2026-01-06T09:00:10Z"), ends: at("2026-01-07T09:00:10Z"), ended: click, silence: long, unsure: [note]))
+        // The pause before this one left its short silence, rightly without a file.
+        grafanaLists([("short-a", comment, "2026-01-06T11:00:05.000Z")])
+        try tend(at: click.addingTimeInterval(31))
+        XCTAssertEqual(web.asked, ["GET \(api)/silences"])
+        XCTAssertEqual(state()?.unsure, [note])
+        XCTAssertEqual(state()?.old, [silence("short-a", at("2026-01-06T11:00:05Z"))])
+        XCTAssertEqual(state()?.silence, long)
+        XCTAssertTrue(fileIsThere)
+        // Grafana has completed the lost request meanwhile. Two minutes after the note it is found and taken over.
+        grafanaLists([("short-a", comment, "2026-01-06T11:00:05.000Z"), ("lost-b", comment, "2026-01-06T11:00:20.000Z")])
+        grafanaEnds("\(api)/silence/long-b")
+        grafanaEnds("\(api)/silence/short-a")
+        try tend(at: click.addingTimeInterval(1 + Pause.settleAfter))
+        XCTAssertEqual(Set(web.asked.suffix(2)), ["DELETE \(api)/silence/short-a", "DELETE \(api)/silence/long-b"])
+        XCTAssertEqual(web.asked.filter { $0.hasPrefix("POST") }.count, 0)
+        XCTAssertTrue(said.contains("silence taken over: lost-b"))
+        // The right one stands, with its record gone only now that nothing is left to do.
+        XCTAssertFalse(fileIsThere)
+    }
+
+    /// A note whose time is ahead of the clock, as after the clock was set back, is believed at once.
+    func testANoteFromAheadOfTheClockIsBelievedAtOnce() throws {
+        XCTAssertTrue(Pause.start(days: 3, store: home.store, now: start))
+        web.noAnswer("POST", "\(api)/silences")
+        try tend(at: start.addingTimeInterval(5))
+        grafanaLists([])
+        grafanaMakes("made-2")
+        try tend(at: start.addingTimeInterval(-3600))
+        XCTAssertEqual(web.asked, ["POST \(api)/silences", "GET \(api)/silences", "POST \(api)/silences"])
+        XCTAssertEqual(state()?.silence?.id, "made-2")
+        XCTAssertEqual(state()?.unsure, [])
+    }
+
+    /// The write that takes a found silence over fails: that is the round's failure, nothing says "taken over",
+    /// and nothing is made in that round.
+    func testATakeOverThatCannotBeWrittenIsTheRoundsFailure() throws {
+        let note = PauseState.Unsure(comment: pausedUntilThe8th, endsAt: at("2026-01-08T17:00:00Z"), noted: start)
+        try write(PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), unsure: [note]))
+        grafanaLists([("lost-1", pausedUntilThe8th, "2026-01-08T17:00:00.000Z")])
+        grafanaMakes("made-2")
+        let folder = home.locations.stateFolder.path
+        FileLock.tryLock(at: home.store.sharedLockFile)?.unlock()
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        web.onRequest = { request in
+            if request.method == "GET" { try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder) }
+        }
+        // The folder can be written again as soon as the round says anything.
+        Pause.tend(grafana: try XCTUnwrap(try home.settings().grafana), host: "example-mac", store: home.store, transport: web,
+                   now: start.addingTimeInterval(Pause.settleAfter + 10), lockPatience: 0.3, say: { line in
+            self.said.append(line)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+        })
+        XCTAssertEqual(web.asked, ["GET \(api)/silences"])
+        XCTAssertFalse(said.contains { $0.hasPrefix("silence taken over") })
+        XCTAssertEqual(said, ["the silence in Grafana: The pause's file couldn't be written, so what Grafana answered about a silence that may stand wasn't kept"])
+        XCTAssertEqual(state()?.unsure, [note])
+        XCTAssertNil(state()?.silence)
+        // The next round, with a folder that can be written, takes it over.
+        web.onRequest = nil
+        grafanaLists([("lost-1", pausedUntilThe8th, "2026-01-08T17:00:00.000Z")])
+        try tend(at: start.addingTimeInterval(Pause.settleAfter + 40))
+        XCTAssertEqual(state(), PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: silence("lost-1", at("2026-01-08T17:00:00Z"))))
+        XCTAssertEqual(web.asked.filter { $0.hasPrefix("POST") }.count, 0)
+    }
+
+    /// A 200 to the ending that isn't Grafana's, as from a sign-in page in front of it, ends nothing.
+    func testA200ThatIsNotGrafanasEndsNoSilence() throws {
+        let long = silence("long-1", at("2026-01-08T17:00:00Z"))
+        try write(PauseState(started: start, ends: at("2026-01-06T15:00:00Z"), ended: at("2026-01-06T15:00:00Z"), old: [long]))
+        web.answer("DELETE", "\(api)/silence/long-1", status: 200, body: "<html><title>Sign in</title></html>")
+        web.answer("GET", "\(api)/silence/long-1", status: 200, body: "<html><title>Sign in</title></html>")
+        try tend(at: at("2026-01-06T17:00:30Z"))
+        XCTAssertFalse(said.contains("silence ended: long-1"))
+        XCTAssertEqual(state()?.old, [long])
+        XCTAssertNotNil(state()?.trouble)
+        XCTAssertTrue(fileIsThere)
+    }
+
+    // MARK: - the rule's edges, one test for each
+
+    /// Without the note there is no request.
+    func testANoteThatCannotBeWrittenMeansNoRequest() throws {
+        XCTAssertTrue(Pause.start(days: 3, store: home.store, now: start))
+        let folder = home.locations.stateFolder.path
+        FileLock.tryLock(at: home.store.sharedLockFile)?.unlock()
+        FileLock.tryLock(at: home.store.silenceLockFile)?.unlock()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        grafanaMakes("made-1")
+        try tend(at: start.addingTimeInterval(5))
+        XCTAssertTrue(web.requests.isEmpty)
+        XCTAssertEqual(said, ["the silence in Grafana: The pause's file couldn't be written, so no silence was made"])
+    }
+
+    /// A silence that was made and can't be kept on file is ended again: it must not stand without a record.
+    func testAMadeSilenceThatCannotBeKeptIsEndedAgain() throws {
+        XCTAssertTrue(Pause.start(days: 3, store: home.store, now: start))
+        let folder = home.locations.stateFolder.path
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        web.onRequest = { request in
+            if request.method == "POST" { try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder) }
+        }
+        grafanaMakes("made-1")
+        grafanaEnds("\(api)/silence/made-1")
+        try tend(at: start.addingTimeInterval(5))
+        XCTAssertEqual(web.asked, ["POST \(api)/silences", "DELETE \(api)/silence/made-1"])
+        XCTAssertTrue(said.contains("silence ended: made-1"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+        XCTAssertNil(state()?.silence)
+        // The note was written before the request, and stays.
+        XCTAssertEqual(state()?.unsure.count, 1)
+    }
+
+    /// Any 4xx is a refusal, which removes the note: nothing was made. Any other answer leaves it.
+    func testWhichAnswersToAMakingRemoveTheNote() throws {
+        let rows: [(Int, String, Bool)] = [(400, "{}", true), (401, "{}", true), (403, "{}", true), (404, "{}", true), (408, "{}", true),
+                                           (429, "{}", true), (302, "", false), (500, "{}", false), (502, "<html>", false),
+                                           (202, "{}", false), (200, #"{"silenceID": ""}"#, false)]
+        for (status, answer, removed) in rows {
+            home.store.remove(home.store.pauseFile)
+            XCTAssertTrue(Pause.start(days: 3, store: home.store, now: start))
+            web.answer("POST", "\(api)/silences", status: status, body: answer)
+            try tend(at: start.addingTimeInterval(5))
+            XCTAssertEqual(state()?.unsure.isEmpty, removed, "\(status)")
+            XCTAssertNil(state()?.silence, "\(status)")
+            XCTAssertNotNil(state()?.trouble, "\(status)")
+        }
+    }
+
+    /// A list that has the silence the file knows as the standing one takes nothing over.
+    func testTheStandingSilenceInTheListIsNotTakenOver() throws {
+        let standing = silence("made-1", at("2026-01-08T17:00:00Z"))
+        let note = PauseState.Unsure(comment: pausedUntilThe8th, endsAt: at("2026-01-08T17:00:00Z"), noted: start)
+        try write(PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: standing, unsure: [note]))
+        grafanaLists([("made-1", pausedUntilThe8th, "2026-01-08T17:00:00.000Z")])
+        try tend(at: start.addingTimeInterval(Pause.settleAfter))
+        XCTAssertEqual(web.asked, ["GET \(api)/silences"])
+        XCTAssertEqual(state(), PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), silence: standing))
+        XCTAssertEqual(said, [])
+    }
+
+    /// While a note can't be settled, or isn't old enough to be, nothing is ended, also when the right silence stands.
+    func testNothingIsEndedWhileANoteIsNotSettled() throws {
+        let click = at("2026-01-06T09:00:00Z")
+        let right = silence("short-1", click.addingTimeInterval(margin))
+        let long = silence("long-1", at("2026-01-08T17:00:00Z"))
+        let comment = "The pause in ResticBar on example-mac ended. Silenced until 2026-01-06 11:00 UTC"
+        let note = PauseState.Unsure(comment: comment, endsAt: click.addingTimeInterval(margin), noted: click)
+        let file = PauseState(started: start, ends: at("2026-01-08T15:00:00Z"), ended: click, silence: right, old: [long], unsure: [note])
+        // The list can't be had.
+        try write(file)
+        web.answer("GET", "\(api)/silences", status: 502, body: "<html>")
+        grafanaEnds("\(api)/silence/long-1")
+        try tend(at: click.addingTimeInterval(Pause.settleAfter + 5))
+        XCTAssertEqual(web.asked, ["GET \(api)/silences"])
+        XCTAssertEqual(state()?.old, [long])
+        // The list has nothing new, and the note is under two minutes old.
+        try write(file)
+        grafanaLists([("short-1", comment, "2026-01-06T11:00:00.000Z")])
+        try tend(at: click.addingTimeInterval(40))
+        XCTAssertEqual(web.asked, ["GET \(api)/silences", "GET \(api)/silences"])
+        XCTAssertEqual(state()?.old, [long])
+        XCTAssertEqual(state()?.unsure, [note])
+    }
+
+    /// The round ends at the first old silence that can't be ended.
+    func testTheRoundEndsAtTheFirstOldSilenceThatCannotBeEnded() throws {
+        let first = silence("old-1", at("2026-01-08T17:00:00Z"))
+        let second = silence("old-2", at("2026-01-08T17:00:00Z"))
+        try write(PauseState(started: start, ends: at("2026-01-06T15:00:00Z"), ended: at("2026-01-06T15:00:00Z"), old: [first, second]))
+        web.answer("DELETE", "\(api)/silence/old-1", status: 500)
+        web.answer("GET", "\(api)/silence/old-1", status: 200, body: #"{"status": {"state": "active"}}"#)
+        grafanaEnds("\(api)/silence/old-2")
+        try tend(at: at("2026-01-06T17:00:30Z"))
+        XCTAssertEqual(web.asked, ["DELETE \(api)/silence/old-1", "GET \(api)/silence/old-1"])
+        XCTAssertEqual(state()?.old, [first, second])
+    }
+
+    func testEndingIsFalseForAPauseThatAlreadyRanOut() {
+        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: start))
+        XCTAssertFalse(Pause.end(store: home.store, now: start.addingTimeInterval(86400 + 5)))
+        XCTAssertNil(state()?.ended)
+        // "Pause for…" over a pause that ran out and that nobody noticed replaces it: the sets aren't started for it.
+        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: start.addingTimeInterval(86400 + 5)))
+        XCTAssertFalse(Pause.finishIfOver(store: home.store, now: start.addingTimeInterval(86400 + 10)))
+        XCTAssertEqual(state()?.started, start.addingTimeInterval(86400 + 5))
     }
 }

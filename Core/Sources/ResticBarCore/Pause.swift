@@ -86,10 +86,11 @@ public struct PauseState: Codable, Equatable {
         (ended ?? ends).addingTimeInterval(margin)
     }
 
-    /// Whether the silence on record is the one that should stand. Grafana keeps whole seconds.
+    /// Whether the silence on record is the one that should stand: it ends when that one should, neither later
+    /// nor earlier. Earlier it is after the settings' margin was raised. Grafana keeps whole seconds.
     func silenceIsRight(margin: TimeInterval) -> Bool {
         guard let silence else { return false }
-        return silence.endsAt <= wantedEnd(margin: margin).addingTimeInterval(1)
+        return abs(silence.endsAt.timeIntervalSince(wantedEnd(margin: margin))) <= 1
     }
 
     /// Whether the file has this silence on record, as the one that stands or as one to end.
@@ -97,9 +98,16 @@ public struct PauseState: Codable, Equatable {
         silence?.id == id || old.contains { $0.id == id }
     }
 
-    /// Whether Grafana has, or may have, a silence that the file knows of.
-    public var hasSilences: Bool {
-        silence != nil || !old.isEmpty || !unsure.isEmpty
+    /// How long a note counts as a request that is still on its way: longer than a request can take.
+    public static let onItsWay: TimeInterval = 30
+
+    /// Whether Grafana has, or may have, a silence that the file knows of. A note that is seconds old is a request
+    /// on its way, and says nothing yet. One without its time, or with a time ahead of the clock, does.
+    public func mayHaveASilence(_ now: Date) -> Bool {
+        silence != nil || !old.isEmpty || unsure.contains { note in
+            guard let noted = note.noted else { return true }
+            return !(0..<PauseState.onItsWay).contains(now.timeIntervalSince(noted))
+        }
     }
 }
 
@@ -243,14 +251,15 @@ public enum Pause {
             case .success(let found):
                 let known = read(store: store)
                 let unknown = found.filter { !(known?.knows($0.id) ?? false) }
-                // Not there, so soon after the request: it may still be made. The note stays for now.
-                if unknown.isEmpty, let noted = entry.noted, now.timeIntervalSince(noted) < settleAfter {
-                    unsettled = true
-                    continue
-                }
+                // So soon after the request, Grafana may still complete it: the note stays for now, whatever the
+                // list has, since another silence can have its comment. A note without its time, or with a time
+                // ahead of the clock, is believed at once.
+                let young = entry.noted.map { (0..<settleAfter).contains(now.timeIntervalSince($0)) } ?? false
+                if young { unsettled = true }
+                if unknown.isEmpty, young { continue }
                 var taken: [String] = []
-                change(store: store, lockPatience: lockPatience) { current in
-                    current.unsure.removeAll { $0 == entry }
+                let written = change(store: store, lockPatience: lockPatience) { current in
+                    if !young { current.unsure.removeAll { $0 == entry } }
                     for silence in unknown where !current.knows(silence.id) {
                         // It is the one that should stand, if it ends when that one should and no such one stands.
                         let wanted = current.wantedEnd(margin: margin)
@@ -264,7 +273,12 @@ public enum Pause {
                     }
                     return true
                 }
-                taken.forEach { say("silence taken over: \($0)") }
+                if written {
+                    taken.forEach { say("silence taken over: \($0)") }
+                } else {
+                    // Nothing was taken over: the note is still on file, and nothing is made beside it.
+                    failure = failure ?? "The pause's file couldn't be written, so what Grafana answered about a silence that may stand wasn't kept"
+                }
             }
         }
 
@@ -366,9 +380,11 @@ public enum Pause {
             current.unsure.removeAll { $0.endsAt <= now }
             if let failure {
                 current.trouble = PauseState.Trouble(since: current.trouble?.since ?? now, last: now, text: failure)
-            } else {
+            } else if !unsettled || current.silenceIsRight(margin: margin) {
                 current.trouble = nil
             }
+            // Else a note waits to be settled and the right silence doesn't stand: the alert may not be silenced,
+            // so the trouble on file stays as it is, with the words of the last request that failed.
             guard current.ended != nil, current.old.isEmpty, current.unsure.isEmpty else { return true }
             // A pause that has ended needs its file until the right silence stands, or its time has passed.
             let wanted = current.wantedEnd(margin: margin)

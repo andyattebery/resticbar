@@ -12,16 +12,16 @@ struct DetailsWindow: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(detail.title).font(.headline)
                         if let since = detail.since {
-                            Text("Since \(TimeText.time(since, now: Date(), calendar: .current))").foregroundStyle(.secondary)
+                            Text("Since \(TimeText.time(since, now: Date(), calendar: .current, locale: .autoupdatingCurrent))").foregroundStyle(.secondary)
                         }
                         if let lastTried = detail.lastTried {
-                            Text("Last tried \(TimeText.time(lastTried, now: Date(), calendar: .current))").foregroundStyle(.secondary)
+                            Text("Last tried \(TimeText.time(lastTried, now: Date(), calendar: .current, locale: .autoupdatingCurrent))").foregroundStyle(.secondary)
                         }
                         Text(detail.text)
                         ForEach(Array(detail.unreadable.enumerated()), id: \.offset) { _, item in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.item).font(.system(.body, design: .monospaced))
-                                Text(item.message).foregroundStyle(.secondary)
+                                Text(ProblemText.reason(for: item)).foregroundStyle(.secondary)
                             }
                         }
                         if detail.more > 0 {

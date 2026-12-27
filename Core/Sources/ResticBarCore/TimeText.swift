@@ -1,14 +1,26 @@
 import Foundation
 
-/// Times, durations and sizes in the menu's words. English, 24 hours. The clock and the calendar are passed in.
+/// Times, durations and sizes in the menu's words. English, with the clock as the locale has it. The time now, the
+/// calendar and the locale are passed in.
 public enum TimeText {
     private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-    /// "today 15:00", "yesterday 15:00", "Sunday 08:34" for two to six days before, else "5 Jan 2026 15:00".
-    public static func time(_ date: Date, now: Date, calendar: Calendar) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: date)
-        let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    /// A time's clock as the locale has it: "3:00 PM", or "15:00" where the locale's hours run to 23.
+    public static func clock(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.locale = locale
+        // The locale's own form for hour and minute: "j" is the hour as the locale counts it.
+        formatter.setLocalizedDateFormatFromTemplate("jm")
+        return formatter.string(from: date)
+    }
+
+    /// "today 3:00 PM", "yesterday 3:00 PM", "Sunday 8:34 AM" for two to six days before, else "5 Jan 2026 3:00 PM".
+    public static func time(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .weekday], from: date)
+        let clock = TimeText.clock(date, calendar: calendar, locale: locale)
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? Int.max
         switch days {
         case 0: return "today \(clock)"
@@ -18,10 +30,10 @@ public enum TimeText {
         }
     }
 
-    /// A time ahead: "today 15:00", "tomorrow 15:00", "Thursday 15:00" for two to six days ahead, else "8 Jan 2026 15:00".
-    public static func until(_ date: Date, now: Date, calendar: Calendar) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: date)
-        let clock = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    /// A time ahead: "today 3:00 PM", "tomorrow 3:00 PM", "Thursday 3:00 PM" for two to six days ahead, else "8 Jan 2026 3:00 PM".
+    public static func until(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .weekday], from: date)
+        let clock = TimeText.clock(date, calendar: calendar, locale: locale)
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? Int.max
         switch days {
         case 0: return "today \(clock)"
@@ -61,7 +73,7 @@ public enum TimeText {
         return Int(min(100, max(0, share * 100 + 0.000001)))
     }
 
-    /// "2026-01-05 15:04", in the zone given.
+    /// "2026-01-05 15:04", in the zone given. For logs, lists and messages: it doesn't follow the locale.
     public static func stamp(_ date: Date, zone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone

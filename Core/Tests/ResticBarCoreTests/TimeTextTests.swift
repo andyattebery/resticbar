@@ -4,19 +4,28 @@ import XCTest
 final class TimeTextTests: XCTestCase {
     /// A Wednesday noon.
     private let now = at("2026-01-07T12:00:00Z")
+    /// Hours to 12 with AM and PM, and hours to 23.
+    private let twelve = Locale(identifier: "en_US")
+    private let twentyFour = Locale(identifier: "en_GB")
+
+    /// macOS puts a narrow no-break space before "AM" and "PM", and an older one an ordinary space. A test reads either.
+    private func plain(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
+    }
 
     func testATimeByHowLongAgoItsDayWas() {
-        let rows: [(String, String)] = [
-            ("2026-01-07T09:05:00Z", "today 09:05"),
-            ("2026-01-07T00:00:00Z", "today 00:00"),
-            ("2026-01-06T23:59:00Z", "yesterday 23:59"),
-            ("2026-01-05T15:00:00Z", "Monday 15:00"),
-            ("2026-01-01T08:34:00Z", "Thursday 08:34"),
-            ("2025-12-31T08:34:00Z", "31 Dec 2025 08:34"),
-            ("2025-06-05T15:00:00Z", "5 Jun 2025 15:00"),
+        let rows: [(String, String, String)] = [
+            ("2026-01-07T09:05:00Z", "today 9:05 AM", "today 09:05"),
+            ("2026-01-07T00:00:00Z", "today 12:00 AM", "today 00:00"),
+            ("2026-01-06T23:59:00Z", "yesterday 11:59 PM", "yesterday 23:59"),
+            ("2026-01-05T15:00:00Z", "Monday 3:00 PM", "Monday 15:00"),
+            ("2026-01-01T08:34:00Z", "Thursday 8:34 AM", "Thursday 08:34"),
+            ("2025-12-31T08:34:00Z", "31 Dec 2025 8:34 AM", "31 Dec 2025 08:34"),
+            ("2025-06-05T15:00:00Z", "5 Jun 2025 3:00 PM", "5 Jun 2025 15:00"),
         ]
-        for (time, text) in rows {
-            XCTAssertEqual(TimeText.time(at(time), now: now, calendar: utcCalendar), text)
+        for (time, to12, to23) in rows {
+            XCTAssertEqual(plain(TimeText.time(at(time), now: now, calendar: utcCalendar, locale: twelve)), to12, time)
+            XCTAssertEqual(plain(TimeText.time(at(time), now: now, calendar: utcCalendar, locale: twentyFour)), to23, time)
         }
     }
 
@@ -24,8 +33,24 @@ final class TimeTextTests: XCTestCase {
         var tokyo = Calendar(identifier: .gregorian)
         tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
         // 16:00 UTC of the day before is 01:00 of today in Tokyo, where it is 21:00 now.
-        XCTAssertEqual(TimeText.time(at("2026-01-06T16:00:00Z"), now: now, calendar: tokyo), "today 01:00")
-        XCTAssertEqual(TimeText.time(at("2026-01-06T16:00:00Z"), now: now, calendar: utcCalendar), "yesterday 16:00")
+        XCTAssertEqual(plain(TimeText.time(at("2026-01-06T16:00:00Z"), now: now, calendar: tokyo, locale: twelve)), "today 1:00 AM")
+        XCTAssertEqual(plain(TimeText.time(at("2026-01-06T16:00:00Z"), now: now, calendar: utcCalendar, locale: twelve)), "yesterday 4:00 PM")
+        XCTAssertEqual(TimeText.time(at("2026-01-06T16:00:00Z"), now: now, calendar: tokyo, locale: twentyFour), "today 01:00")
+        XCTAssertEqual(TimeText.time(at("2026-01-06T16:00:00Z"), now: now, calendar: utcCalendar, locale: twentyFour), "yesterday 16:00")
+    }
+
+    func testTheClockFollowsTheLocalesHours() {
+        let three = at("2026-01-07T15:00:00Z")
+        XCTAssertEqual(plain(TimeText.clock(three, calendar: utcCalendar, locale: twelve)), "3:00 PM")
+        XCTAssertEqual(TimeText.clock(three, calendar: utcCalendar, locale: twentyFour), "15:00")
+        // What "24-Hour Time" in System Settings does to a locale whose own hours go to 12.
+        var parts = Locale.Components(identifier: "en_US")
+        parts.hourCycle = .zeroToTwentyThree
+        XCTAssertEqual(TimeText.clock(three, calendar: utcCalendar, locale: Locale(components: parts)), "15:00")
+        // The clock is the calendar's zone's.
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        XCTAssertEqual(plain(TimeText.clock(three, calendar: tokyo, locale: twelve)), "12:00 AM")
     }
 
     func testTheTimeLeft() {
@@ -66,16 +91,21 @@ final class TimeTextTests: XCTestCase {
     func testATimeAheadByHowFarItsDayIs() {
         // A Wednesday noon.
         let now = at("2026-01-07T12:00:00Z")
-        let rows: [(String, String)] = [("2026-01-07T15:00:00Z", "today 15:00"), ("2026-01-08T12:00:00Z", "tomorrow 12:00"),
-                                        ("2026-01-08T00:00:00Z", "tomorrow 00:00"), ("2026-01-09T09:05:00Z", "Friday 09:05"),
-                                        ("2026-01-13T23:59:00Z", "Tuesday 23:59"), ("2026-01-14T12:00:00Z", "14 Jan 2026 12:00"),
-                                        ("2027-01-07T12:00:00Z", "7 Jan 2027 12:00")]
-        for (time, text) in rows {
-            XCTAssertEqual(TimeText.until(at(time), now: now, calendar: utcCalendar), text, time)
+        let rows: [(String, String, String)] = [
+            ("2026-01-07T15:00:00Z", "today 3:00 PM", "today 15:00"), ("2026-01-08T12:00:00Z", "tomorrow 12:00 PM", "tomorrow 12:00"),
+            ("2026-01-08T00:00:00Z", "tomorrow 12:00 AM", "tomorrow 00:00"), ("2026-01-09T09:05:00Z", "Friday 9:05 AM", "Friday 09:05"),
+            ("2026-01-13T23:59:00Z", "Tuesday 11:59 PM", "Tuesday 23:59"),
+            ("2026-01-14T12:00:00Z", "14 Jan 2026 12:00 PM", "14 Jan 2026 12:00"),
+            ("2027-01-07T12:00:00Z", "7 Jan 2027 12:00 PM", "7 Jan 2027 12:00"),
+        ]
+        for (time, to12, to23) in rows {
+            XCTAssertEqual(plain(TimeText.until(at(time), now: now, calendar: utcCalendar, locale: twelve)), to12, time)
+            XCTAssertEqual(plain(TimeText.until(at(time), now: now, calendar: utcCalendar, locale: twentyFour)), to23, time)
         }
         // The day is the calendar's own: 20:00 UTC on the 7th is the 8th in Tokyo, where "now" is the 7th, 21:00.
         var tokyo = Calendar(identifier: .gregorian)
         tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
-        XCTAssertEqual(TimeText.until(at("2026-01-07T20:00:00Z"), now: now, calendar: tokyo), "tomorrow 05:00")
+        XCTAssertEqual(plain(TimeText.until(at("2026-01-07T20:00:00Z"), now: now, calendar: tokyo, locale: twelve)), "tomorrow 5:00 AM")
+        XCTAssertEqual(TimeText.until(at("2026-01-07T20:00:00Z"), now: now, calendar: tokyo, locale: twentyFour), "tomorrow 05:00")
     }
 }

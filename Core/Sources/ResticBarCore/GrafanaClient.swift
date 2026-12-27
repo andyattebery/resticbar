@@ -93,7 +93,8 @@ public struct GrafanaClient {
         case .failure(let failure): return .failure(failure)
         case .success(let answer): deleted = answer
         }
-        if deleted.status == 200 { return .success(()) }
+        // Grafana's own 200 has a JSON object. A 200 from something in front of it, as a sign-in page, ends nothing.
+        if deleted.status == 200, (try? JSONSerialization.jsonObject(with: deleted.body)) is [String: Any] { return .success(()) }
         // Not ended by this request. It may be gone or expired all the same.
         if case .success(let read) = request("GET", "/silence/\(id)") {
             let object = try? JSONSerialization.jsonObject(with: read.body) as? [String: Any]

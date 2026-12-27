@@ -17,12 +17,16 @@ public struct RunEnvironment {
     public var web: WebTransport
     /// launchd, which is asked to start the other sets when a pause is over.
     public var launchctl: Launchctl
+    /// A file's data protection class, read without opening it.
+    public var protectionClass: (String) -> Int?
 
     public init(locations: Locations = Locations(), power: PowerSource = SystemPowerSource(),
                 keepAwake: KeepAwake = SystemKeepAwake(), clock: @escaping () -> Date = Date.init,
                 baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
                 setLockPatience: TimeInterval = 2, timeZone: TimeZone = .current,
-                web: WebTransport = SystemWebTransport(), launchctl: Launchctl = SystemLaunchctl()) {
+                web: WebTransport = SystemWebTransport(), launchctl: Launchctl = SystemLaunchctl(),
+                protectionClass: @escaping (String) -> Int? = FileProtection.protectionClass(ofFileAt:)) {
+        self.protectionClass = protectionClass
         self.web = web
         self.launchctl = launchctl
         self.locations = locations
@@ -112,14 +116,7 @@ public final class BackupRun {
 
         // The pause.
         let now = environment.clock()
-        if Pause.finishIfOver(store: store, now: now) {
-            log.write(set: setName, "the pause is over: starting the other sets")
-            for other in settings.sets where other.name != setName {
-                if !environment.launchctl.kickstart(label: Locations.label(forSet: other.name)) {
-                    log.write(set: setName, "launchd didn't start \(other.name)")
-                }
-            }
-        }
+        _ = noticeAPauseThatIsOver(settings: settings, now: now)
         if let pause = Pause.read(store: store) {
             if pause.isOn(now) {
                 log.write(set: setName, "paused until \(TimeText.stamp(pause.ends, zone: environment.timeZone)): no backup")
@@ -131,7 +128,15 @@ public final class BackupRun {
                 if !pause.isOn(now) { log.write(set: setName, "a pause began meanwhile: no backup") }
                 return 0
             }
-            if pause.isOn(now) { log.write(set: setName, "the pause ended meanwhile: the backup goes on") }
+            if pause.isOn(now) {
+                log.write(set: setName, "the pause ended meanwhile: the backup goes on")
+                // It may have run out by itself during the requests. Then this run is who notices, or the next
+                // start of another set would, and would start this set a second time. And it tends once more:
+                // a pause that never had its silence gets one for the margin.
+                if noticeAPauseThatIsOver(settings: settings, now: environment.clock()) {
+                    tendTheSilence(settings: settings)
+                }
+            }
         }
 
         // A run that died: its writer is gone, since this process holds the set's lock.
@@ -158,6 +163,7 @@ public final class BackupRun {
         var exitCode: Int32?
         var message = ""
         var unreadable = LastResult.Unreadable(count: 0, items: [])
+        var applesOwn = LastResult.Unreadable(count: 0, items: [])
         var summary: ResticSummary?
 
         if FullDiskAccess.isRefused(folder: environment.locations.protectedFolder) {
@@ -176,12 +182,14 @@ public final class BackupRun {
             } else {
                 let result = backUp(settings: settings, set: set, state: running)
                 unreadable = result.unreadable
+                applesOwn = result.applesOwn
                 summary = result.summary
                 switch result.end {
                 case .exit(let code):
                     exitCode = code
-                    outcome = Outcome(resticExitCode: code)
-                    message = result.message
+                    outcome = Outcome(resticExitCode: code, unreadable: unreadable.count, applesOwn: applesOwn.count)
+                    // A run that restic ended with a warning, and that is a good one all the same, has no message.
+                    message = code != 0 && outcome == .ok ? "" : result.message
                 case .signal(let signal):
                     outcome = .failed
                     message = "restic was ended by signal \(signal)"
@@ -200,10 +208,11 @@ public final class BackupRun {
         }
 
         // The result.
-        let firstLine = message.split(separator: "\n").first.map(String.init) ?? ""
+        var firstLine = message.split(separator: "\n").first.map(String.init) ?? ""
+        if outcome == .ok, applesOwn.count > 0 { firstLine = "\(applesOwn.count) of Apple's own files couldn't be read" }
         log.write(set: setName, "ended: \(outcome.rawValue)" + (firstLine.isEmpty ? "" : ", \(firstLine)"))
         let result = finish(started: started, outcome: outcome, resticExitCode: exitCode, message: message,
-                            unreadable: unreadable, stored: summary)
+                            unreadable: unreadable, applesOwn: applesOwn, stored: summary)
         runLock.unlock()
 
         // Whether the result is news for the owner, and for the phone.
@@ -218,6 +227,19 @@ public final class BackupRun {
     }
 
     // MARK: - the steps
+
+    /// Marks a pause that has run out as ended, and asks launchd to start every other set. Only the one caller
+    /// that notices does that, and gets true.
+    private func noticeAPauseThatIsOver(settings: Settings, now: Date) -> Bool {
+        guard Pause.finishIfOver(store: store, now: now) else { return false }
+        log.write(set: setName, "the pause is over: starting the other sets")
+        for other in settings.sets where other.name != setName {
+            if !environment.launchctl.kickstart(label: Locations.label(forSet: other.name)) {
+                log.write(set: setName, "launchd didn't start \(other.name)")
+            }
+        }
+        return true
+    }
 
     private func removeStaleLocks(settings: Settings) {
         let unlock = ChildProcess(command: .unlock(settings: settings), environment: environment.baseEnvironment)
@@ -234,6 +256,7 @@ public final class BackupRun {
         var end: ChildProcess.End
         var message: String
         var unreadable: LastResult.Unreadable
+        var applesOwn: LastResult.Unreadable
         var summary: ResticSummary?
     }
 
@@ -241,6 +264,8 @@ public final class BackupRun {
         var state = running
         var lastWrite = Date.distantPast
         var unreadable = LastResult.Unreadable(count: 0, items: [])
+        var applesOwn = LastResult.Unreadable(count: 0, items: [])
+        let home = environment.locations.home.path
         var summary: ResticSummary?
         var exitMessage: String?
         var lastPlainLine = ""
@@ -257,10 +282,23 @@ public final class BackupRun {
             case .summary(let read):
                 summary = read
             case .unreadable(let item, let text):
-                unreadable.count += 1
-                if unreadable.items.count < LastResult.maxUnreadableItems {
-                    unreadable.items.append(LastResult.UnreadableItem(item: item, message: text))
-                    self.log.write(set: self.setName, "couldn't be read: \(item): \(text)")
+                // macOS gives a file's class also when the file can't be opened.
+                let fileClass = self.environment.protectionClass(item)
+                let entry = LastResult.UnreadableItem(item: item, message: text, protectionClass: fileClass)
+                if let fileClass, ProtectedFiles.isApplesOwnAndClosed(item: item, message: text, protectionClass: fileClass, home: home,
+                                                                      folders: settings.applesOwnFolders) {
+                    // One of Apple's own that macOS keeps closed: named, and no failure.
+                    applesOwn.count += 1
+                    if applesOwn.items.count < LastResult.maxUnreadableItems {
+                        applesOwn.items.append(entry)
+                        self.log.write(set: self.setName, "couldn't be read, Apple's own (protection class \(fileClass)): \(item)")
+                    }
+                } else {
+                    unreadable.count += 1
+                    if unreadable.items.count < LastResult.maxUnreadableItems {
+                        unreadable.items.append(entry)
+                        self.log.write(set: self.setName, "couldn't be read: \(item): \(text)")
+                    }
                 }
             case .exitError(_, let text):
                 exitMessage = text
@@ -281,7 +319,8 @@ public final class BackupRun {
         setChild(backup)
         let end = backup.run(onStdout: handle, onStderr: handle)
         setChild(nil)
-        return BackupResult(end: end, message: exitMessage ?? lastPlainLine, unreadable: unreadable, summary: summary)
+        return BackupResult(end: end, message: exitMessage ?? lastPlainLine, unreadable: unreadable, applesOwn: applesOwn,
+                            summary: summary)
     }
 
     /// After wrong settings nothing goes to the phone: the Pushover keys are named in the settings.
@@ -335,12 +374,13 @@ public final class BackupRun {
     /// Writes last-<set>.json, deletes run-<set>.json, and returns what it wrote.
     private func finish(started: Date, outcome: Outcome, resticExitCode: Int32?, message: String,
                         unreadable: LastResult.Unreadable = LastResult.Unreadable(count: 0, items: []),
+                        applesOwn: LastResult.Unreadable = LastResult.Unreadable(count: 0, items: []),
                         stored: ResticSummary? = nil) -> LastResult {
         let ended = environment.clock()
         let before = store.read(LastResult.self, from: store.lastFile(set: setName))
         let result = LastResult(set: setName, started: started, ended: ended, outcome: outcome,
                                 resticExitCode: resticExitCode, message: message, unreadable: unreadable,
-                                stored: stored, lastOk: outcome == .ok ? ended : before?.lastOk)
+                                applesOwn: applesOwn, stored: stored, lastOk: outcome == .ok ? ended : before?.lastOk)
         do {
             try store.write(result, to: store.lastFile(set: setName))
         } catch {

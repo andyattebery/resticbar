@@ -18,7 +18,7 @@ struct MenuView: View {
             ForEach(menu.setLines) { line in
                 Text(line.text).modifier(Line())
             }
-            if !menu.problems.isEmpty || menu.serverLine != nil || !menu.notes.isEmpty {
+            if !menu.problems.isEmpty || menu.serverLine != nil || !menu.applesOwnLines.isEmpty || !menu.notes.isEmpty {
                 Divider().padding(.vertical, 4)
             }
             ForEach(menu.problems) { problem in
@@ -38,6 +38,14 @@ struct MenuView: View {
                     Text(server.text)
                     Spacer(minLength: 8)
                     Button("Show…") { show(server.detail) }.buttonStyle(.link)
+                }
+                .modifier(Line())
+            }
+            ForEach(menu.applesOwnLines) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(line.text).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Show…") { show(line.detail) }.buttonStyle(.link)
                 }
                 .modifier(Line())
             }

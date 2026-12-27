@@ -1,3 +1,4 @@
+import CProtectedFile
 import Foundation
 import XCTest
 @testable import ResticBarCore
@@ -109,6 +110,28 @@ func madeUpResult(set: String = "home", outcome: Outcome, ended: Date = Date(tim
     let items = (0..<unreadable).map { LastResult.UnreadableItem(item: "/data/file-\($0).txt", message: "permission denied") }
     return LastResult(set: set, started: ended.addingTimeInterval(-60), ended: ended, outcome: outcome, resticExitCode: exitCode,
                       message: message, unreadable: LastResult.Unreadable(count: unreadable, items: items), stored: nil, lastOk: lastOk)
+}
+
+/// Makes a small file of a data protection class: 6 is closed to every program but the one that made it, and 1
+/// and 2 are closed at times, as while the screen is locked. Only ever in a temporary folder that the test removes,
+/// and never under the home folder: a backup of that folder would fail on the file. Skips the test where macOS
+/// can't make one.
+func makeProtectedFile(at file: URL, protectionClass: Int) throws {
+    let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+    // The path as it is written, and then the folder as it really is: a path that isn't there yet resolves no link.
+    guard !file.standardizedFileURL.path.hasPrefix(home + "/") else {
+        throw TestFailure(what: "a protected file is never made under the home folder")
+    }
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    guard !(file.deletingLastPathComponent().resolvingSymlinksInPath().path + "/").hasPrefix(home + "/") else {
+        throw TestFailure(what: "a protected file is never made under the home folder")
+    }
+    let descriptor = resticbar_make_protected_file(file.path, Int32(protectionClass))
+    guard descriptor >= 0 else {
+        throw XCTSkip("this Mac can't make a file of protection class \(protectionClass): \(String(cString: strerror(errno)))")
+    }
+    _ = "made-up\n".withCString { write(descriptor, $0, 8) }
+    close(descriptor)
 }
 
 /// A time from its ISO 8601 text, for tests that read better with a date than with a number.

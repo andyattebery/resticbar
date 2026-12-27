@@ -151,12 +151,22 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(found, ["two sets are called \"home\""])
     }
 
-    func testASetWithoutAPathOrWithoutAScheduleEntry() throws {
+    func testASetWithoutAPath() throws {
         XCTAssertEqual(try problems { object in changeSet(&object) { $0["paths"] = [String]() } },
                        ["the set \"home\" has no path"])
-        XCTAssertEqual(try problems { object in changeSet(&object) { $0["schedule"] = [[String: Int]]() } },
-                       ["the set \"home\" has no schedule entry"])
         XCTAssertEqual(try problems { $0["sets"] = [[String: Any]]() }, ["\"sets\" is empty"])
+    }
+
+    /// A set's schedule can be empty: nothing starts such a set by itself. The key has to be there all the same.
+    func testASetsScheduleCanBeEmptyAndItsKeyCanNotBeLeftOut() throws {
+        var object = home.settingsObject()
+        changeSet(&object) { $0["schedule"] = [[String: Int]]() }
+        try home.writeSettings(object)
+        XCTAssertEqual(try home.settings().sets[0].schedule, [])
+        XCTAssertEqual(try problems { object in changeSet(&object) { $0["schedule"] = nil } },
+                       ["the set \"home\" has no \"schedule\""])
+        XCTAssertEqual(try problems { object in changeSet(&object) { $0["schedule"] = "never" } },
+                       ["\"schedule\" in the set \"home\" isn't a list"])
     }
 
     func testAScheduleNumberOutOfRange() throws {
@@ -269,5 +279,33 @@ final class SettingsTests: XCTestCase {
         // No check named: the menu would say "checks passed" for none.
         XCTAssertEqual(try found { set(&$0, "healthchecks", "checks", [String]()) },
                        ["\"checks\" in \"healthchecks\" isn't a list of names"])
+    }
+
+    // MARK: - the folders that count as Apple's own
+
+    func testTheFoldersThatCountAsApplesOwn() throws {
+        var object = home.settingsObject()
+        // Left out: none.
+        XCTAssertEqual(try home.settings().applesOwnFolders, [])
+        // "~" is resolved, a slash at the end goes, and a folder needn't exist: macOS makes and removes such folders.
+        object["applesOwnFolders"] = ["~/Library/Metadata/CoreSpotlight", "~/Library/No Such Folder/"]
+        try home.writeSettings(object)
+        XCTAssertEqual(try home.settings().applesOwnFolders,
+                       [home.root.path + "/Library/Metadata/CoreSpotlight", home.root.path + "/Library/No Such Folder"])
+        object["applesOwnFolders"] = [String]()
+        try home.writeSettings(object)
+        XCTAssertEqual(try home.settings().applesOwnFolders, [])
+    }
+
+    func testAFolderThatCannotCountAsApplesOwnIsAMistake() throws {
+        let wrong = ["~/Library", "~/Library/", "~/Documents/x", "/private/tmp/x", "~/Library/a*", "~/Library/a?", "~/Library/[a]",
+                     "~/Library/a/../../x", "~/Library/./a", "~/Library//a"]
+        for entry in wrong {
+            XCTAssertEqual(try problems { $0["applesOwnFolders"] = [entry] },
+                           ["\"applesOwnFolders\" has an entry that isn't a folder below ~/Library: \(entry)"], entry)
+        }
+        XCTAssertEqual(try problems { $0["applesOwnFolders"] = ["~/Library/a", "~/b", "~/Library/c*"] }.count, 2)
+        XCTAssertEqual(try problems { $0["applesOwnFolders"] = "~/Library/a" }, ["\"applesOwnFolders\" isn't a list of folders"])
+        XCTAssertEqual(try problems { $0["applesOwnFolders"] = ["~/Library/a", 3] }, ["\"applesOwnFolders\" isn't a list of folders"])
     }
 }

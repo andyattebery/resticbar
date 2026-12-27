@@ -9,9 +9,11 @@ let package = Package(
     ],
     targets: [
         .target(name: "ResticBarCore"),
+        // One C function, for the tests alone: Swift can't call open_dprotected_np.
+        .target(name: "CProtectedFile"),
         .testTarget(
             name: "ResticBarCoreTests",
-            dependencies: ["ResticBarCore"],
+            dependencies: ["ResticBarCore", "CProtectedFile"],
             resources: [.copy("Fixtures"), .copy("fake-restic")]
         ),
     ]

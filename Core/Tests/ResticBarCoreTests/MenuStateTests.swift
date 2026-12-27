@@ -33,8 +33,9 @@ final class MenuStateTests: XCTestCase {
                                                  unreadable: unreadable))
     }
 
-    private func make(_ inputs: StatusInputs) -> MenuState {
-        MenuState.make(inputs, now: now, calendar: utcCalendar)
+    /// With a 24-hour locale unless a test names another, so that a text here doesn't depend on the machine that runs it.
+    private func make(_ inputs: StatusInputs, locale: Locale? = nil) -> MenuState {
+        MenuState.make(inputs, now: now, calendar: utcCalendar, locale: locale ?? Locale(identifier: "en_GB"))
     }
 
     // MARK: - idle
@@ -492,6 +493,38 @@ final class MenuStateTests: XCTestCase {
             """)
     }
 
+    /// Every time in the menu has the clock of the locale it is given: the one that follows System Settings.
+    func testTheMenusTimesFollowTheLocale() {
+        func plain(_ text: String?) -> String? {
+            text?.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{00A0}", with: " ")
+        }
+        let twelve = Locale(identifier: "en_US")
+        var inputs = idle()
+        inputs.pause = pause()
+        var down = restore
+        down.status = .down
+        inputs.server = server([prune, down], askFailed: "2026-01-07T11:56:00Z")
+        let menu = make(inputs, locale: twelve)
+        XCTAssertEqual(plain(menu.headline), "Paused until tomorrow 12:00 PM")
+        XCTAssertEqual(menu.setLines.map { plain($0.text) }, ["Home: today 11:00 AM", "Containers: yesterday 12:30 PM"])
+        XCTAssertEqual(plain(menu.serverLine?.text), "Server: 1 of 2 checks passed, today 8:34 AM")
+        XCTAssertEqual(menu.notes.map { plain($0) }, ["Server: no answer from Healthchecks since today 11:56 AM"])
+        XCTAssertTrue(plain(menu.serverLine?.detail.text)?.contains("last report today 8:34 AM") ?? false)
+        XCTAssertTrue(plain(menu.serverLine?.detail.text)?.contains("Healthchecks answered today 11:55 AM.") ?? false)
+        XCTAssertTrue(plain(menu.problems.first?.detail.text)?.contains("Its last report was Sunday 9:00 AM.") ?? false)
+        // This Mac's own record of a good backup, and when a run with Apple's own files ended.
+        var own = idle()
+        own.repository = RepositoryState(asked: at("2026-01-07T10:00:00Z"), askFailed: at("2026-01-07T11:05:00Z"), sets: ["home": home])
+        var good = madeUpResult(set: "home", outcome: .ok, ended: at("2026-01-07T11:30:00Z"), lastOk: at("2026-01-07T11:30:00Z"))
+        good.applesOwn = LastResult.Unreadable(count: 1, items: [])
+        own.lastResults = ["home": good]
+        XCTAssertEqual(plain(make(own, locale: twelve).setLines.first?.text), "Home: today 11:30 AM (this Mac's record)")
+        XCTAssertTrue(plain(make(own, locale: twelve).applesOwnLines.first?.detail.text)?.contains("which ended today 11:30 AM.") ?? false)
+        // The same inputs with hours to 23.
+        XCTAssertEqual(make(inputs).headline, "Paused until tomorrow 12:00")
+        XCTAssertEqual(make(inputs).serverLine?.text, "Server: 1 of 2 checks passed, today 08:34")
+    }
+
     func testBeforeTheFirstAnswerThereIsNoLineAndAFailedAskingIsAPlainLine() {
         var inputs = idle()
         XCTAssertNil(make(inputs).serverLine)
@@ -537,5 +570,111 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(make(inputs).icon, .idle)
         inputs.alerts = AlertsState()
         XCTAssertEqual(make(inputs).notes, ["Notifications are switched off for ResticBar"])
+    }
+
+    // MARK: - Apple's own files that macOS keeps closed
+
+    /// A good run of a set in which macOS kept this many of Apple's own files closed.
+    private func resultWithApplesOwn(_ set: String, _ count: Int, outcome: Outcome = .ok, kept: Int? = nil) -> LastResult {
+        var result = madeUpResult(set: set, outcome: outcome, ended: at("2026-01-07T11:00:00Z"), exitCode: 3)
+        let base = "/private/tmp/example/Library/Group Containers/group.com.apple.example/Caches/"
+        let items = (0..<(kept ?? count)).map {
+            LastResult.UnreadableItem(item: base + "file-\($0).bin", message: "open \(base)file-\($0).bin: operation not permitted", protectionClass: 6)
+        }
+        result.applesOwn = LastResult.Unreadable(count: count, items: items)
+        return result
+    }
+
+    func testApplesOwnFilesAreAPlainLineOfTheirOwnAndNoProblem() {
+        var inputs = idle()
+        inputs.lastResults = ["home": resultWithApplesOwn("home", 2), "containers": resultWithApplesOwn("containers", 1)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.applesOwnLines.map { $0.text },
+                       ["Home: 2 of Apple's own files weren't backed up", "Containers: 1 of Apple's own files wasn't backed up"])
+        XCTAssertEqual(menu.applesOwnLines.map { $0.id }, ["apples-own-home", "apples-own-containers"])
+        XCTAssertEqual(menu.icon, .idle)
+        XCTAssertTrue(menu.problems.isEmpty)
+        XCTAssertTrue(menu.notes.isEmpty)
+        XCTAssertEqual(menu.action, .backUpNow(enabled: true))
+        // A run without such files has no line.
+        inputs.lastResults = ["home": madeUpResult(set: "home", outcome: .ok)]
+        XCTAssertTrue(make(inputs).applesOwnLines.isEmpty)
+        XCTAssertTrue(make(idle()).applesOwnLines.isEmpty)
+    }
+
+    func testTheLineForApplesOwnFilesHasTheWholeOfItBehindIt() {
+        var inputs = idle()
+        inputs.lastResults = ["home": resultWithApplesOwn("home", 700, kept: 2)]
+        let detail = make(inputs).applesOwnLines[0].detail
+        XCTAssertEqual(detail.title, "Home: 700 of Apple's own files weren't backed up")
+        XCTAssertNil(detail.since)
+        XCTAssertNil(detail.lastTried)
+        XCTAssertEqual(detail.text, ProblemText.applesOwnDetail(ended: "today 11:00"))
+        XCTAssertEqual(detail.unreadable.map { $0.protectionClass }, [6, 6])
+        XCTAssertEqual(detail.more, 698)
+    }
+
+    func testTheLineForApplesOwnFilesStandsAfterTheServersInTheLog() {
+        var inputs = idle()
+        inputs.lastResults = ["home": resultWithApplesOwn("home", 2)]
+        inputs.server = server([prune, restore])
+        inputs.notes = ["Notifications are switched off for ResticBar"]
+        XCTAssertEqual(make(inputs).logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Server: checks passed, today 08:34 "
+                       + "| Home: 2 of Apple's own files weren't backed up | Notifications are switched off for ResticBar | Back Up Now | Pause for… 1")
+    }
+
+    /// A failure's line counts its own files alone, and the line for Apple's own stands beside it.
+    func testAFailureAndApplesOwnFilesInTheSameRunAreTwoLines() {
+        var inputs = idle()
+        var failed = failure("home", .unreadable, unreadable: 1)
+        failed.result.applesOwn = resultWithApplesOwn("home", 2).applesOwn
+        inputs.alerts = AlertsState(sets: ["home": failed])
+        inputs.lastResults = ["home": failed.result]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.problems.map { $0.text }, ["Home: 1 file couldn't be read"])
+        XCTAssertEqual(menu.problems[0].detail.unreadable.count, 1)
+        XCTAssertEqual(menu.applesOwnLines.map { $0.text }, ["Home: 2 of Apple's own files weren't backed up"])
+        XCTAssertEqual(menu.icon, .problem)
+    }
+
+    func testWithWrongSettingsApplesOwnFilesAreNotShown() {
+        var inputs = idle()
+        inputs.lastResults = ["home": resultWithApplesOwn("home", 2)]
+        inputs.settings = .wrong(["no settings file"])
+        XCTAssertTrue(make(inputs).applesOwnLines.isEmpty)
+    }
+
+    /// A note that is seconds old is a request on its way, not a silence that may stand: while a refused making
+    /// is tried again, the line stays "isn't silenced".
+    func testANoteThatIsSecondsOldIsARequestOnItsWay() {
+        var inputs = idle()
+        let trouble = PauseState.Trouble(since: at("2026-01-07T11:00:00Z"), last: at("2026-01-07T11:59:30Z"),
+                                         text: "Making the silence: Grafana answered 403")
+        func line(noted: Date?) -> String? {
+            inputs.pause = PauseState(started: at("2026-01-07T11:00:00Z"), ends: at("2026-01-08T11:00:00Z"),
+                                      unsure: [PauseState.Unsure(comment: "c", endsAt: at("2026-01-08T13:00:00Z"), noted: noted)],
+                                      trouble: trouble)
+            return make(inputs).problems.first { $0.kind == .silence }?.text
+        }
+        XCTAssertEqual(line(noted: now.addingTimeInterval(-5)), MenuState.notSilencedText)
+        XCTAssertEqual(line(noted: now.addingTimeInterval(-29)), MenuState.notSilencedText)
+        // Older than a request can take: its answer was lost, and the silence may stand.
+        XCTAssertEqual(line(noted: now.addingTimeInterval(-30)), MenuState.silenceNotRightText)
+        XCTAssertEqual(line(noted: nil), MenuState.silenceNotRightText)
+        XCTAssertEqual(line(noted: now.addingTimeInterval(60)), MenuState.silenceNotRightText)
+        // A silence on record counts whatever the note's age.
+        inputs.pause?.unsure[0].noted = now.addingTimeInterval(-5)
+        inputs.pause?.old = [GrafanaClient.Silence(id: "old-1", endsAt: at("2026-01-08T13:00:00Z"))]
+        XCTAssertEqual(make(inputs).problems.first { $0.kind == .silence }?.text, MenuState.silenceNotRightText)
+    }
+
+    /// What the window behind the silence's line says about trying again: also true for a set without a schedule,
+    /// and after a request whose answer never came.
+    func testTheSilencesDetailSaysHowItIsTriedAgain() {
+        var inputs = idle()
+        inputs.pause = pause(silence: false, trouble: true)
+        let detail = make(inputs).problems.first { $0.kind == .silence }?.detail
+        XCTAssertTrue(detail?.text.hasSuffix("\nResticBar tries again every 30 seconds while it runs, and whenever a backup is started. "
+            + "After a request that got no answer, it first asks for two minutes whether the silence was made after all.") ?? false)
     }
 }

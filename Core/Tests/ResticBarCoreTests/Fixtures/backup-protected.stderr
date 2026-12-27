@@ -1,0 +1,2 @@
+{"message_type":"error","error":{"message":"open /private/tmp/resticbar-fixtures-protected/mac/Library/Group Containers/group.com.apple.example/Caches/model.bin: operation not permitted"},"during":"archival","item":"/private/tmp/resticbar-fixtures-protected/mac/Library/Group Containers/group.com.apple.example/Caches/model.bin"}
+{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}

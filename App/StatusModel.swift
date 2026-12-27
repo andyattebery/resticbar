@@ -105,7 +105,7 @@ final class StatusModel: ObservableObject {
             var shown = read
             shown.server = self.server
             shown.notes = [self.notifier.allowed == false ? Notifier.notAllowedNote : nil, loginNote, self.actionNote].compactMap { $0 }
-            let menu = MenuState.make(shown, now: Date(), calendar: .current)
+            let menu = MenuState.make(shown, now: Date(), calendar: .current, locale: .autoupdatingCurrent)
             if menu != self.menu {
                 self.menu = menu
             }

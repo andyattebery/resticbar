@@ -76,4 +76,27 @@ final class StateFilesTests: XCTestCase {
         writing.wait()
         XCTAssertEqual(whole, 400)
     }
+
+    func testApplesOwnFilesAndAnItemsClassAreWrittenAndReadBack() throws {
+        let closed = LastResult.UnreadableItem(item: "/private/tmp/a", message: "open /private/tmp/a: operation not permitted", protectionClass: 6)
+        let result = LastResult(set: "home", started: time, ended: time.addingTimeInterval(60), outcome: .ok, resticExitCode: 3, message: "",
+                                unreadable: LastResult.Unreadable(count: 0, items: []),
+                                applesOwn: LastResult.Unreadable(count: 1, items: [closed]), stored: nil, lastOk: time)
+        try home.store.write(result, to: home.store.lastFile(set: "home"))
+        XCTAssertEqual(home.store.read(LastResult.self, from: home.store.lastFile(set: "home")), result)
+        let text = try String(contentsOf: home.store.lastFile(set: "home"), encoding: .utf8)
+        XCTAssertTrue(text.contains("\"applesOwn\""))
+        XCTAssertTrue(text.contains("\"protectionClass\" : 6"))
+    }
+
+    /// A record from before these fields is read as it was: with none of Apple's own, and no class.
+    func testARecordWithoutApplesOwnFilesReadsAsNone() throws {
+        let old = #"{"set": "home", "started": "2026-01-05T15:00:02Z", "ended": "2026-01-05T15:04:10Z", "outcome": "unreadable", "#
+            + #""resticExitCode": 3, "message": "", "unreadable": {"count": 1, "items": [{"item": "/private/tmp/x", "message": "denied"}]}}"#
+        try Data(old.utf8).write(to: home.store.lastFile(set: "home"))
+        let result = try XCTUnwrap(home.store.read(LastResult.self, from: home.store.lastFile(set: "home")))
+        XCTAssertEqual(result.applesOwn, LastResult.Unreadable(count: 0, items: []))
+        XCTAssertEqual(result.unreadable.count, 1)
+        XCTAssertNil(result.unreadable.items[0].protectionClass)
+    }
 }

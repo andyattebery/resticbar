@@ -115,4 +115,19 @@ final class ResticOutputTests: XCTestCase {
         XCTAssertEqual(ResticOutput.parse(line: #"{"message_type":"error","error":{"message":"denied"},"during":"archival","item":"/x"}"#),
                        .unreadable(item: "/x", message: "denied"))
     }
+
+    /// A file that macOS keeps closed to every program but the one that made it.
+    func testAFileThatMacOSKeepsClosed() throws {
+        let read = try lines("backup-protected")
+        XCTAssertEqual(try fixtureExitCode("backup-protected"), 3)
+        let items: [(String, String)] = read.compactMap {
+            if case .unreadable(let item, let message) = $0 { return (item, message) } else { return nil }
+        }
+        let file = "/private/tmp/resticbar-fixtures-protected/mac/Library/Group Containers/group.com.apple.example/Caches/model.bin"
+        XCTAssertEqual(items.map { $0.0 }, [file])
+        XCTAssertEqual(items.map { $0.1 }, ["open \(file): operation not permitted"])
+        // restic stores a backup of everything else all the same.
+        XCTAssertEqual(summary(read)?.snapshotId?.count, 64)
+        XCTAssertEqual(exitErrors(read).first?.0, 3)
+    }
 }
