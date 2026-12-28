@@ -108,6 +108,5 @@ sys.exit(bad)
 EOF
 echo "backup-ok: $(/usr/bin/grep -c '"message_type":"status"' "$W/out/backup-ok.stdout") status lines in $(/usr/bin/grep '"message_type":"summary"' "$W/out/backup-ok.stdout" | sed 's/.*"total_duration":\([0-9.]*\).*/\1/') seconds"
 mkdir -p "$OUT"
-rm -f "$OUT"/*.stdout "$OUT"/*.stderr "$OUT"/*.exit
 cp "$W"/out/* "$OUT"/
 echo "RECORD: done, $(ls "$OUT" | wc -l | tr -d ' ') files"

@@ -130,4 +130,20 @@ final class ResticOutputTests: XCTestCase {
         XCTAssertEqual(summary(read)?.snapshotId?.count, 64)
         XCTAssertEqual(exitErrors(read).first?.0, 3)
     }
+
+    /// Files that macOS closes to everybody while the screen is locked: one of class 1 and one of class 2.
+    func testFilesThatMacOSClosesWithTheScreen() throws {
+        let read = try lines("backup-locked-screen")
+        XCTAssertEqual(try fixtureExitCode("backup-locked-screen"), 3)
+        let items: [(String, String)] = read.compactMap {
+            if case .unreadable(let item, let message) = $0 { return (item, message) } else { return nil }
+        }
+        let folder = "/private/tmp/resticbar-fixtures-locked/mac/Library/Group Containers/group.com.apple.example/Caches"
+        XCTAssertEqual(items.map { $0.0 }, ["\(folder)/class1.bin", "\(folder)/class2.bin"])
+        // The same words as for a file of class 6.
+        XCTAssertEqual(items.map { $0.1 }, items.map { "open \($0.0): operation not permitted" })
+        // restic stores a backup of everything else all the same.
+        XCTAssertEqual(summary(read)?.snapshotId?.count, 64)
+        XCTAssertEqual(exitErrors(read).first?.0, 3)
+    }
 }

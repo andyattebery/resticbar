@@ -314,7 +314,7 @@ public final class BackupRun {
         }
 
         log.write(set: setName, "restic backup starts")
-        let backup = ChildProcess(command: .backup(settings: settings, set: set),
+        let backup = ChildProcess(command: .backup(settings: settings, set: set, stateFolder: store.folder.path),
                                   environment: ResticCommand.environment(base: environment.baseEnvironment))
         setChild(backup)
         let end = backup.run(onStdout: handle, onStderr: handle)

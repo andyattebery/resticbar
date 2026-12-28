@@ -68,9 +68,11 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 - **After the app was replaced while its jobs were loaded, launchd refused the first start of each job.** Its log said `OS_REASON_CODESIGNING | Launch Constraint Violation … (Constraint not matched)`; `launchctl kickstart` still exited 0, the helper never ran, and the next start worked. With the jobs unloaded before the app was replaced and loaded after, the first start worked. Seen once each way; why macOS does it isn't known.
 - When the helper is killed with SIGKILL, launchd ends its restic with it. restic's lock stays in the repository.
 - Loading a job file starts nothing.
+- `launchctl kickstart` starts a job that has no `StartCalendarInterval`: "Back Up Now" started two such jobs, and each backed up.
 
 **restic**
 - With `--json` into a pipe and `RESTIC_PROGRESS_FPS=1`, restic prints one status line a second.
+- `--exclude` and `--iexclude` with a folder's full path leave that folder and what is in it out of the backup, and nothing else. A `[` in the path has to be escaped: unescaped, the pattern missed the folder. A line `!<a folder above it>` in an exclude file put the folder back in spite of `--exclude`, and not in spite of `--iexclude`.
 - `restic unlock` removes the lock of a restic that was killed, and leaves the lock of one that is alive.
 - While another restic holds an exclusive lock, a backup with `--retry-lock` waits, and goes on when the lock is released. If the lock stays, it ends with exit code 11 when the wait is over.
 - A destination that isn't reached: restic tries again for about 15 minutes, then ends with exit code 1.
@@ -88,9 +90,10 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 
 **Files that macOS keeps closed**
 - `getattrlist()` with `ATTR_CMN_DATA_PROTECT_FLAGS` gives a file's data protection class without opening it, also to a program without Full Disk Access. Ordinary files say 3.
-- `open_dprotected_np` makes a file of class 1, 2 or 6; of class 1 only while the screen is unlocked, where it was refused with "Operation not permitted" on a locked one. One of class 6 is refused to every other program, with "Operation not permitted". Those of class 1 and 2 were read by another program while the screen was unlocked. A file of class 1 couldn't be opened any more 10 seconds after the screen locked, and restic then ended with exit code 3.
+- `open_dprotected_np` makes a file of class 1, 2 or 6; of class 1 only while the screen is unlocked, where it was refused with "Operation not permitted" on a locked one. One of class 6 is refused to every other program, with "Operation not permitted". Those of class 1 and 2 were read by another program while the screen was unlocked. Files of class 1 and of class 2 couldn't be opened any more once the screen was locked.
 - `fcntl` with `F_SETPROTECTIONCLASS` and 6 is refused on a new, empty file. So a class 6 file is made with `open_dprotected_np`, which Swift can't call: its last argument is a variable one.
 - restic 0.20.0 prints one `error` line for a class 6 file, `open <file>: operation not permitted`, ends with exit code 3, and stores a backup of everything else, with its summary.
+- For a file of class 1 and one of class 2 on a locked screen it prints the same words, one `error` line each, and ends the same way.
 
 **The build**
 - Xcode builds and signs the app with the self-signed certificate, from a project that XcodeGen generated.
@@ -116,6 +119,8 @@ scripts/
   record-fixtures.sh        makes a folder of made-up files and records restic's output over it
   record-grafana-fixtures.sh  starts a throwaway Grafana in Docker and records its answers about silences
   record-protected-fixture.sh  makes a file that macOS keeps closed, in a made-up folder, and records restic's output over it
+  record-locked-screen-fixture.sh  makes two files that macOS closes with the screen, waits for the screen to be locked,
+                            and records restic's output over them
 docs/
 ```
 
@@ -274,7 +279,7 @@ Each job file has:
 - `Label`: `io.github.andyattebery.resticbar.backup.<set>`.
 - `AssociatedBundleIdentifiers`: `io.github.andyattebery.resticbar`. This is what makes macOS count the job as the app's.
 - `ProgramArguments`: the helper's own full path, `run`, the set's name.
-- `StartCalendarInterval`: the set's `schedule`. The key is left out when the schedule is empty: launchd then never starts the job by itself. `launchctl kickstart` runs a service "regardless of its configured launch conditions", by its manual, so "Back Up Now" and a pause's end start the set.
+- `StartCalendarInterval`: the set's `schedule`. The key is left out when the schedule is empty: launchd then never starts the job by itself. `launchctl kickstart` runs a service "regardless of its configured launch conditions", by its manual, and "Back Up Now" did start such jobs. A pause's end starts the sets the same way.
 - `ExitTimeOut`: 60, so restic has time to stop cleanly before launchd kills the job.
 - `StandardOutPath` and `StandardErrorPath`: the full path of `launchd-<set>.log` in the log folder. launchd takes no `~`.
 - No `ProcessType`. Without the key restic works at full speed; `Background` makes it about five times slower ("What has been shown to work").
@@ -316,13 +321,15 @@ Only the helper starts restic, and only `ResticCommand` builds its arguments.
 
 ```
 restic backup --json --repository-file <file> --password-file <file> --host <host>
-       [--retry-lock <minutes>m] [--exclude-file <file>]… [--exclude-cloud-files] <path>…
+       [--retry-lock <minutes>m] [--exclude-file <file>]… --iexclude <the state folder> [--exclude-cloud-files] <path>…
 restic unlock --repository-file <file> --password-file <file>
 restic snapshots --json [--latest 1] --repository-file <file> --password-file <file> --host <host>
 restic --repository-file <file> --password-file <file> <the owner's own arguments…>
 ```
 
 The backup runs with `RESTIC_PROGRESS_FPS=1` in its environment, which gives one status line a second.
+
+**The state folder is left out of every backup,** whatever the settings' lists say: the helper rewrites `run-<set>.json` there twice a second during the run, and a file that vanishes while restic reads its folder makes the run end with exit code 3. It is given with `--iexclude`, not `--exclude`: restic puts the patterns of `--exclude` and of the exclude files into one list, where a later line that starts with `!` takes an earlier exclude back, and keeps those of `--iexclude` apart. `--iexclude` ignores the letters' case, as the Mac's own file system does. The pattern is the folder's full path with `\`, `*`, `?` and `[` each escaped by a `\`, code point by code point (`ResticCommand.literalPattern`), so it names that folder with what is in it and nothing else. restic tests a pattern against the path as it walks it and resolves no link, so the pattern matches when a set's path reaches the folder by the same route as the app's own home folder, which is the case for `~`. Nothing says so when it matches nothing.
 
 **Its output,** read by `ResticOutput`.
 - On stdout, one JSON object in each line: `status` lines while it runs (`percent_done`, `seconds_remaining`, `bytes_done`, `total_bytes`, `files_done`, `total_files`, `error_count`) and one `summary` at the end (`snapshot_id`, `files_new`, `files_changed`, `data_added`, `total_files_processed`, `total_bytes_processed`, `total_duration`). restic leaves a field out when it holds 0, so a missing number counts as 0.
@@ -349,7 +356,7 @@ The backup runs with `RESTIC_PROGRESS_FPS=1` in its environment, which gives one
 
 Outcomes that don't come from restic: `no-full-disk-access` and `bad-settings` are failures. `interrupted` isn't.
 
-**Apple's own files that macOS keeps closed.** macOS closes some files to every program but the one that made them (data protection class 6), and others to everybody at times (class 1 and 2). restic can't read them, whatever its access, and ends with exit code 3. For class 1 and 2, Apple's guide says that on a Mac they close once the last user has logged out, and describes a locked screen only for the iPhone and iPad. On macOS 27.2 a file made in class 1 could no longer be opened 10 seconds after the screen locked, and restic 0.20.0 ended with exit code 3 on a backup that had to read it. Class 2 wasn't tried. So "while the screen is locked" is what was seen, not what is documented. Class 6 isn't in Apple's guide: Siri's compiled speech models are of it, and Siri makes them again at every login ([an account of them](https://lapcatsoftware.com/articles/2025/2/4.html)). `ProtectedFiles` says that an item restic couldn't read is one of these when all four hold:
+**Apple's own files that macOS keeps closed.** macOS closes some files to every program but the one that made them (data protection class 6), and others to everybody at times (class 1 and 2). restic can't read them, whatever its access, and ends with exit code 3. For class 1 and 2, Apple's guide says that on a Mac they close once the last user has logged out, and describes a locked screen only for the iPhone and iPad. On macOS 27.2 a file made in class 1 and one made in class 2 could no longer be opened once the screen was locked, and restic 0.20.0 ended with exit code 3 on a backup that had to read them, with the same words as for class 6. So "while the screen is locked" is what was seen, not what is documented. Class 6 isn't in Apple's guide: Siri's compiled speech models are of it, and Siri makes them again at every login ([an account of them](https://lapcatsoftware.com/articles/2025/2/4.html)). `ProtectedFiles` says that an item restic couldn't read is one of these when all four hold:
 
 | | |
 |---|---|
@@ -463,7 +470,7 @@ SwiftUI's `MenuBarExtra` in its window style, so the status can change while it 
 | A problem's detail | behind "Show…", in a window: the whole of what is wrong, since when, the last try, and the unreadable items with their reasons. An item of class 1, 2 or 6 says so: `protection class 6: only the program that made it can open it`, `protection class 1: closed at times, as while the screen is locked` |
 | The server's line | none without `healthchecks` in the settings, with wrong settings, or before the first answer. All named checks `up`: `Server: checks passed, <time>`. Else `Server: <n> of <m> checks passed`, and `, <time>` if one passed. The time is the newest report among the `up` ones. It has "Show…": one line for each check, `<name>: <word>`, then `, last report <time>` if it has one, then `, running now` if it has started; one line for each missing name; and when Healthchecks answered. The words: `passed`, `down`, `late` (inside its grace time), `paused`, `no report yet`, `unknown` |
 | Apple's own files | for each set of the settings whose last finished run has items in `applesOwn`, whatever its outcome: `<Title>: 2 of Apple's own files weren't backed up`, or `1 of Apple's own files wasn't backed up`. Never a problem for the icon. It has "Show…": what these files are, when that run ended, and each item with restic's words and its class. None with wrong settings |
-| The plain lines | never a problem for the icon: `Notifications are switched off for ResticBar`; `ResticBar couldn't be set to open at login: <the error>`; `<Title> couldn't be started`; `<Title> didn't start. Click "Back Up Now" again.`; `The pause couldn't be started`; `A message for the phone hasn't been sent yet`, if the settings have `pushover` and `alerts.json` has something `unsent`; `Server: no answer from Healthchecks since <time>`, while the last asking failed. The last answer stays in the menu meanwhile |
+| The plain lines | never a problem for the icon: `<Title> has no schedule: nothing starts it by itself`, first, for each set of the settings whose `schedule` is empty (no clock starts its job. The line goes by the schedule alone: it is there during a pause too, and beside the problem `<Title> isn't scheduled`, which is for a set that launchd has no job for); `Notifications are switched off for ResticBar`; `ResticBar couldn't be set to open at login: <the error>`; `<Title> couldn't be started`; `<Title> didn't start. Click "Back Up Now" again.`; `The pause couldn't be started`; `A message for the phone hasn't been sent yet`, if the settings have `pushover` and `alerts.json` has something `unsent`; `Server: no answer from Healthchecks since <time>`, while the last asking failed. The last answer stays in the menu meanwhile |
 | The action | a live run: `Cancel Backup`, also with wrong settings. Else, with a pause on: none. Else `Back Up Now`, which can be clicked when the settings are right, at least one job is loaded, and no helper is finishing |
 | The pause's row | a pause on: `End Pause`, also with wrong settings. Else, with right settings: `Pause for…`, which opens the settings' lengths as `1 day` or `<n> days`, and a field for any other whole number of days from 1 to 365. With wrong settings and no pause: none |
 
@@ -607,9 +614,9 @@ All three are in the core and go through `WebTransport`, so a test passes a stan
 ## Tests
 
 - **`swift test --package-path Core`** runs everything that needs no permission and no network, with XCTest:
-  - `ResticOutput` against recorded output in `Fixtures/`, one recording for each outcome in the table above;
+  - `ResticOutput` against recorded output in `Fixtures/`, one recording for each outcome in the table above, one for a file of class 6 and one for files of class 1 and 2 on a locked screen;
   - `ResticCommand`, `Settings`, `Outcome`, `Snapshots`, the state files, the lock, the log and the job files as plain input and output, the job files against a stand-in for launchd;
-  - `ProtectedFiles` row by row, with the recorded line among the rows; `FileProtection` against files the test makes, one of them in class 6 through `CProtectedFile`, in a temporary folder outside the home folder, removed in the same test, and skipped on a Mac that can't make one;
+  - `ProtectedFiles` row by row, with the recorded lines among the rows, for class 6 and for class 1 and 2; `FileProtection` against files the test makes, one of them in class 6 through `CProtectedFile`, in a temporary folder outside the home folder, removed in the same test, and skipped on a Mac that can't make one;
   - `BackupRun` from start to end, and the commands `restic` and `snapshots`, against `fake-restic`: also a run with Apple's own files alone, one with both kinds, and one after a failure;
   - `AlertPolicy` row by row, and `ProblemText`, `OwnerMessages` and `TimeText` as plain input and output, a time's clock with a locale whose hours go to 12 and one whose hours go to 23;
   - `StatusReader` against a temporary state folder, with a test holding a set's lock for a live run;
@@ -617,8 +624,9 @@ All three are in the core and go through `WebTransport`, so a test passes a stan
   - the three web clients, `PhoneMessages` and `Pause` against a stand-in for the network (`FakeWeb`, which answers by method and path and records every request): `Pause` step by step of its table and through the sequences where two things happen at once, and a whole run with a pause on, with a pause that is over, and with a message that waits for the phone;
   - that after a whole run no key is in any file but its own.
 - **`fake-restic`** is a script that a test copies to a temporary folder as `restic`, with files beside it. For the restic command it is called with (`backup`, `unlock`, `snapshots`, or `other`) it prints `<command>.stdout` and `<command>.stderr`, and exits with the number in `<command>.exit`. It appends every call's arguments to `calls.log`. If `<command>.hold` exists it prints one line, waits for SIGINT and exits 130. If `<command>.kill` exists it ends itself with SIGKILL.
-- **`scripts/record-fixtures.sh`** makes the recordings. It builds a folder of made-up files under `/private/tmp/resticbar-fixtures`, throwaway repositories beside it, and runs the real restic over it with the host name `example-mac`, once for each case, insisting on each case's exit code. In what restic printed it replaces the name of the user who ran it with `alex` and the Mac's own names with `example-mac`, and it copies nothing into `Fixtures/` if a recording still names the machine. No recording comes from a real folder. Its last case, a destination that isn't reached, takes about 15 minutes.
+- **`scripts/record-fixtures.sh`** makes the recordings. It builds a folder of made-up files under `/private/tmp/resticbar-fixtures`, throwaway repositories beside it, and runs the real restic over it with the host name `example-mac`, once for each case, insisting on each case's exit code. In what restic printed it replaces the name of the user who ran it with `alex` and the Mac's own names with `example-mac`, and it copies nothing into `Fixtures/` if a recording still names the machine. No recording comes from a real folder. Its last case, a destination that isn't reached, takes about 15 minutes. It overwrites its own recordings and leaves those of the other recording scripts alone.
 - **`scripts/record-protected-fixture.sh`** makes one class 6 file in a made-up home folder under `/private/tmp/resticbar-fixtures-protected`, runs the real restic over it into a throwaway repository beside it, insists on exit code 3, and removes all of it. **A file of class 1, 2 or 6 is never made in a real home folder:** a backup of that folder fails on it.
+- **`scripts/record-locked-screen-fixture.sh`** makes one file of class 1 and one of class 2 in a made-up home folder under `/private/tmp/resticbar-fixtures-locked`, which needs an unlocked screen. Then it says to lock the screen and waits for up to 5 minutes until macOS refuses to open the class 1 file. If the class 2 file still opens then, it stops and copies nothing, so a recording of both that is already there stays. Else it runs the real restic over the folder, insists on exit code 3, and removes all of it. Only a person can lock and unlock the screen, so this recording isn't made again lightly.
 - **A test fails if a file in `Fixtures/` holds a home folder's path.**
 - **A test that has never failed proves nothing.** A new test is seen to fail once, with the code it tests broken, before it counts.
 - **By hand, before a real repository:** the built helper, signed with a certificate, started by launchd from the job files it wrote, against a throwaway repository: without the grant, a good backup, a start by the schedule, two sets at once, a cancel, a killed helper, a killed restic, a lock that is released and one that stays, an unreadable file, a wrong password, no repository, wrong settings, and a restore with `resticbar-helper restic`.
@@ -640,8 +648,6 @@ Each row is something the design assumes. Whoever builds on a row tests it first
 | A backup to a repository over a network is as fast from launchd as from a shell | the app backs up to a real repository | the job files set `ProcessType` to `Interactive` |
 | A check that Healthchecks really calls `down` shows as the menu's problem line. Seen only with an answer written by hand | a job on the server fails | not known |
 | A pause of days, and a restart of the Mac during one | the owner pauses for a trip | not known |
-| restic's words for a file of class 1 or 2 while the screen is locked are `open <file>: operation not permitted`, as for class 6. That restic ends with exit code 3 on a file of class 1 then was seen; its words weren't recorded for this app's tests | a run on a locked screen meets such a file | the rule's first condition takes what restic says then. Until then such a file counts as a failure |
 | The helper, started by launchd, gets the class of a file in `~/Library` that it can't open | the app backs up a real home folder with such a file | not known |
 | The menu bar item follows the switch "24-Hour Time" while it runs. The tests use a locale that is built to have such hours | the owner flips the switch | the menu bar item reads the locale again when macOS says it changed |
-| `launchctl kickstart` starts a job that has no `StartCalendarInterval`. Its manual says so; it hasn't run here | an installer loads a set with an empty schedule and the owner clicks "Back Up Now" | the set gets one schedule entry far ahead |
 | Full Disk Access granted afresh on macOS 27.3, where an app signed with a self-signed certificate goes through System Settings' longer steps ("Bypass System Protections") | that macOS is installed | not known |

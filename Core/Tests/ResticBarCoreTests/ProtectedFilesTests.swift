@@ -82,6 +82,19 @@ final class ProtectedFilesTests: XCTestCase {
         }
     }
 
+    /// restic's own lines for a file of class 1 and one of class 2, as recorded while the screen was locked.
+    func testTheRecordedLinesOnALockedScreen() throws {
+        let recorded = "/private/tmp/resticbar-fixtures-locked/mac"
+        let items: [(String, String)] = try fixtureLines("backup-locked-screen.stderr").compactMap {
+            if case .unreadable(let item, let message) = ResticOutput.parse(line: $0) { return (item, message) } else { return nil }
+        }
+        XCTAssertEqual(items.map { ($0.0 as NSString).lastPathComponent }, ["class1.bin", "class2.bin"])
+        for (fileClass, (item, message)) in zip([1, 2], items) {
+            XCTAssertTrue(ProtectedFiles.isApplesOwnAndClosed(item: item, message: message, protectionClass: fileClass, home: recorded, folders: []))
+            XCTAssertFalse(ProtectedFiles.isApplesOwnAndClosed(item: item, message: message, protectionClass: 3, home: recorded, folders: []))
+        }
+    }
+
     func testTheWordsForAClass() {
         XCTAssertEqual(ProtectedFiles.words(forClass: 6), "protection class 6: only the program that made it can open it")
         XCTAssertEqual(ProtectedFiles.words(forClass: 1), "protection class 1: closed at times, as while the screen is locked")

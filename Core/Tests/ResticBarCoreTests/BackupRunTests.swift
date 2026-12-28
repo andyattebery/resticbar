@@ -80,7 +80,11 @@ final class BackupRunTests: XCTestCase {
 
         XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
         let settings = try home.settings()
-        XCTAssertEqual(home.calls()[1], ResticCommand.backup(settings: settings, set: settings.sets[0]).arguments.joined(separator: " "))
+        XCTAssertEqual(home.calls()[1], ResticCommand.backup(settings: settings, set: settings.sets[0],
+                                                             stateFolder: home.store.folder.path).arguments.joined(separator: " "))
+        // The state folder this run writes into is the one restic is told to leave out.
+        XCTAssertTrue(home.calls()[1].contains("--iexclude \(home.store.folder.path) "))
+        XCTAssertTrue(home.store.folder.path.hasSuffix("/Library/Application Support/ResticBar/state"))
         XCTAssertEqual(home.calls()[2], ResticCommand.snapshots(settings: settings, latestOnly: true).arguments.joined(separator: " "))
 
         let result = try XCTUnwrap(last())

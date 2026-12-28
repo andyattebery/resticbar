@@ -52,6 +52,41 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Back Up Now | Pause for… 1")
     }
 
+    func testASetWithoutAScheduleHasAPlainLine() {
+        var inputs = idle()
+        inputs.settings = .ok(madeUpSettings(unscheduled: ["containers"]))
+        inputs.notes = ["Notifications are switched off for ResticBar"]
+        let menu = make(inputs)
+        // Its job is loaded: no clock starts it, and that is no problem.
+        XCTAssertEqual(menu.icon, .idle)
+        XCTAssertTrue(menu.problems.isEmpty)
+        XCTAssertEqual(menu.notes, ["Containers has no schedule: nothing starts it by itself", "Notifications are switched off for ResticBar"])
+        XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | "
+            + "Containers has no schedule: nothing starts it by itself | Notifications are switched off for ResticBar | Back Up Now | Pause for… 1")
+    }
+
+    /// The line goes by the schedule alone: it is there during a pause, and beside the problem of a job that isn't loaded.
+    func testTheScheduleLineDuringAPauseAndWithoutAJob() {
+        var inputs = idle()
+        inputs.settings = .ok(madeUpSettings(unscheduled: ["containers"]))
+        inputs.pause = pause()
+        XCTAssertEqual(make(inputs).icon, .paused)
+        XCTAssertEqual(make(inputs).notes, ["Containers has no schedule: nothing starts it by itself"])
+        inputs.pause = nil
+        inputs.jobs = jobs(containers: (false, .enabled))
+        let menu = make(inputs)
+        XCTAssertEqual(menu.problems.map { $0.text }, ["Containers isn't scheduled"])
+        XCTAssertEqual(menu.notes, ["Containers has no schedule: nothing starts it by itself"])
+    }
+
+    func testASetWithAScheduleHasNoSuchLine() {
+        XCTAssertTrue(make(idle()).notes.isEmpty)
+        var inputs = idle()
+        inputs.settings = .ok(madeUpSettings(unscheduled: ["home", "containers"]))
+        XCTAssertEqual(make(inputs).notes, ["Home has no schedule: nothing starts it by itself",
+                                            "Containers has no schedule: nothing starts it by itself"])
+    }
+
     func testNoBackupYet() {
         var inputs = idle()
         inputs.repository = RepositoryState(asked: now, sets: ["home": home])

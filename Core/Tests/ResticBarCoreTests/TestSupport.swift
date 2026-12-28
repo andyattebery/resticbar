@@ -146,13 +146,15 @@ var utcCalendar: Calendar {
     return calendar
 }
 
-/// Settings with the usual two sets, without a file behind them.
+/// Settings with the usual two sets, without a file behind them. Every set has a schedule but those named in `unscheduled`.
 func madeUpSettings(sets: [(name: String, title: String, paths: [String])] = [("home", "Home", ["/data/home"]),
-                                                                              ("containers", "Containers", ["/data/containers"])]) -> Settings {
+                                                                              ("containers", "Containers", ["/data/containers"])],
+                    unscheduled: [String] = []) -> Settings {
     Settings(restic: "/opt/restic",
              repository: Settings.Repository(addressFile: "/s/r", passwordFile: "/s/p", host: "example-mac", lockWaitMinutes: 0),
              sets: sets.map { Settings.BackupSet(name: $0.name, title: $0.title, paths: $0.paths, excludeFiles: [],
-                                                 skipCloudOnlyFiles: false, schedule: []) },
+                                                 skipCloudOnlyFiles: false,
+                                                 schedule: unscheduled.contains($0.name) ? [] : [Settings.ScheduleEntry(minute: 0)]) },
              pauseChoicesDays: [1], openAtLogin: true, healthchecks: nil, grafana: nil, pushover: nil)
 }
 

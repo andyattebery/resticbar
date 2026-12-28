@@ -232,7 +232,9 @@ public struct MenuState: Equatable {
                 more: max(0, result.applesOwn.count - result.applesOwn.items.count))))
         }
 
-        var notes = inputs.notes
+        // A set that no clock starts: said plainly, and never a problem. "<Title> isn't scheduled" is the problem
+        // line for a set that launchd has no job for.
+        var notes = sets.filter { $0.schedule.isEmpty }.map { "\($0.title) has no schedule: nothing starts it by itself" } + inputs.notes
         if case .ok(let settings) = inputs.settings, settings.pushover != nil, !inputs.alerts.unsent.isEmpty {
             notes.append(phoneNote)
         }

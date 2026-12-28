@@ -32,8 +32,9 @@ A change that builds a part changes its row.
 ## It runs the backups
 
 - launchd starts the background program for each set on the set's schedule, for example at every full hour, or every day at 12:30. launchd keeps the schedule, so a run missed during sleep is made up at the next wake. The app has no timers of its own for this.
-- A set's schedule can be empty. launchd then never starts that set by itself: it is backed up when the owner clicks "Back Up Now", and when a pause is ended or noticed to be over. That is for an installer that puts the app in place before it takes the schedule over from another tool. While every schedule is empty and the menu bar item is quit, nothing starts the background program: a pause that runs out isn't noticed, its silence isn't looked after, and a message for the phone isn't tried again, until the menu bar item runs or a set is started. The menu doesn't say that a set has no schedule.
+- A set's schedule can be empty. launchd then never starts that set by itself: it is backed up when the owner clicks "Back Up Now", and when a pause is ended or noticed to be over. That is for an installer that puts the app in place before it takes the schedule over from another tool. While every schedule is empty and the menu bar item is quit, nothing starts the background program: a pause that runs out isn't noticed, its silence isn't looked after, and a message for the phone isn't tried again, until the menu bar item runs or a set is started. The menu has a plain line for each set without a schedule: `Home has no schedule: nothing starts it by itself`.
 - The background program starts restic for the set: with the set's paths, its lists of what is left out, and the host name from the settings. A set can say that files which are only in iCloud are skipped, since reading one would download it.
+- The app's own state folder isn't part of a backup: restic is told to leave it out, whatever the settings' lists say. That holds for a set that reaches the folder through the home folder's own path, as `~` does. The app rewrites a file there twice a second during a run, and a file that vanishes while restic reads it would fail the run.
 - One backup runs at a time. A set whose turn comes while another runs waits for it.
 - While another restic has the repository locked, a run waits for as long as the settings say, for example 6 hours. Then it fails.
 - A lock that a killed run left behind doesn't block later runs for good.
@@ -61,6 +62,7 @@ A menu bar item, with a window behind it:
 │ ⚠ Home: 2 files couldn't be read                 Show…  │
 │ Server: checks passed, Sunday 8:34 AM            Show…  │
 │ Home: 2 of Apple's own files weren't backed up   Show…  │
+│ Containers has no schedule: nothing starts it by itself │
 ├─────────────────────────────────────────────────────────┤
 │ Cancel Backup                                           │
 │ Pause for… ▸ 1 day · 3 days · 7 days · Other: __        │
@@ -78,7 +80,7 @@ A menu bar item, with a window behind it:
   - A few seconds after a click, the menu says so if a set shows no sign of having started. macOS can accept a start and still refuse to launch the background program.
 - The icon shows one state: backing up, else paused, else a problem, else idle. What the problem is, is in the menu, and every problem has "Show…", which opens a window with the whole of it.
 - When the backups can't start, the menu says why, and that is a problem:
-  - a set "isn't scheduled": launchd has no job for it. An installer loads the jobs;
+  - a set "isn't scheduled": launchd has no job for it. An installer loads the jobs. That is another thing than a set that "has no schedule": no clock starts its job, which is a plain line and no problem. A set can have both lines;
   - "ResticBar's background activity is switched off in System Settings": a set's job was switched off in System Settings' Background App Activity list, where the jobs are listed under the background program's name. The line has "Open…", which opens that page. launchd has no such job until it is switched on again; macOS then loads it again by itself.
 - The menu bar item opens at login. A setting turns that off. If the owner switches it off in System Settings instead, that stands.
 - While a pause is on, the first line says until when, and "End Pause" stands in place of "Pause for…" and "Back Up Now".
