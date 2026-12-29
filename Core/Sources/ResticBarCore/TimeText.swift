@@ -4,7 +4,6 @@ import Foundation
 /// calendar and the locale are passed in.
 public enum TimeText {
     private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     /// A time's clock as the locale has it: "3:00 PM", or "15:00" where the locale's hours run to 23.
     public static func clock(_ date: Date, calendar: Calendar, locale: Locale) -> String {
@@ -17,30 +16,41 @@ public enum TimeText {
         return formatter.string(from: date)
     }
 
-    /// "today 3:00 PM", "yesterday 3:00 PM", "Sunday 8:34 AM" for two to six days before, else "5 Jan 2026 3:00 PM".
+    /// "today 3:00 PM", "yesterday 3:00 PM", "Sunday 8:34 AM" for two to six days before, else the whole date.
     public static func time(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day, .weekday], from: date)
+        let parts = calendar.dateComponents([.weekday], from: date)
         let clock = TimeText.clock(date, calendar: calendar, locale: locale)
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? Int.max
         switch days {
         case 0: return "today \(clock)"
         case 1: return "yesterday \(clock)"
         case 2...6: return "\(weekdays[((parts.weekday ?? 1) - 1) % 7]) \(clock)"
-        default: return "\(parts.day ?? 0) \(months[((parts.month ?? 1) - 1) % 12]) \(parts.year ?? 0) \(clock)"
+        default: return full(date, calendar: calendar, locale: locale)
         }
     }
 
-    /// A time ahead: "today 3:00 PM", "tomorrow 3:00 PM", "Thursday 3:00 PM" for two to six days ahead, else "8 Jan 2026 3:00 PM".
+    /// A time ahead: "today 3:00 PM", "tomorrow 3:00 PM", "Thursday 3:00 PM" for two to six days ahead, else the whole date.
     public static func until(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day, .weekday], from: date)
+        let parts = calendar.dateComponents([.weekday], from: date)
         let clock = TimeText.clock(date, calendar: calendar, locale: locale)
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? Int.max
         switch days {
         case 0: return "today \(clock)"
         case 1: return "tomorrow \(clock)"
         case 2...6: return "\(weekdays[((parts.weekday ?? 1) - 1) % 7]) \(clock)"
-        default: return "\(parts.day ?? 0) \(months[((parts.month ?? 1) - 1) % 12]) \(parts.year ?? 0) \(clock)"
+        default: return full(date, calendar: calendar, locale: locale)
         }
+    }
+
+    /// A whole date and its time as the locale writes them: "Jan 5, 2026 at 3:00 PM", or "5 Jan 2026 at 15:00".
+    public static func full(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.locale = locale
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
     }
 
     /// restic's seconds remaining, as "about 3 minutes left".

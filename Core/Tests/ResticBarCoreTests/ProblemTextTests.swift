@@ -46,10 +46,12 @@ final class ProblemTextTests: XCTestCase {
         XCTAssertEqual(ProblemText.failureTitle("Home"), "Backup failed: Home")
         XCTAssertEqual(ProblemText.goodAgainTitle("Home"), "Backing up again: Home")
         let since = Date(timeIntervalSince1970: 1_767_646_803)   // 2026-01-05T21:00:03Z
-        XCTAssertEqual(ProblemText.goodAgainText(since: since, zone: TimeZone(identifier: "UTC")!),
-                       "The last backup ended well. It had failed since 2026-01-05 21:00.")
-        XCTAssertEqual(ProblemText.goodAgainText(since: since, zone: TimeZone(identifier: "Asia/Tokyo")!),
-                       "The last backup ended well. It had failed since 2026-01-06 06:00.")
+        XCTAssertEqual(ProblemText.goodAgainText(since: since, zone: TimeZone(identifier: "UTC")!, locale: Locale(identifier: "en_GB")),
+                       "The last backup ended well. It had failed since 5 Jan 2026 at 21:00.")
+        XCTAssertEqual(ProblemText.goodAgainText(since: since, zone: TimeZone(identifier: "Asia/Tokyo")!, locale: Locale(identifier: "en_GB")),
+                       "The last backup ended well. It had failed since 6 Jan 2026 at 06:00.")
+        XCTAssertEqual(ProblemText.goodAgainText(since: since, zone: TimeZone(identifier: "UTC")!, locale: Locale(identifier: "en_US")),
+                       "The last backup ended well. It had failed since Jan 5, 2026 at 9:00\u{202F}PM.")
     }
 
     func testTheWordsForApplesOwnFiles() {
@@ -73,6 +75,24 @@ final class ProblemTextTests: XCTestCase {
         result.unreadable.count = 3
         XCTAssertEqual(ProblemText.message(for: result),
                        "3 files couldn't be read, and 1 of Apple's own files, which don't count. A backup of everything else was stored.")
+    }
+
+    /// The file stands beside its reason, so the reason leaves the path out.
+    func testTheReasonBesideTheFile() {
+        let file = "/data/alex/Music/a: b.wav"
+        let rows: [(String, Int?, String)] = [
+            ("open \(file): permission denied", 3, "permission denied"),
+            ("open \(file): operation not permitted", 6, "operation not permitted · protection class 6: only the program that made it can open it"),
+            ("openfile for readdirnames failed: open \(file): operation not permitted", nil, "operation not permitted"),
+            ("can not obtain extended attribute x for \(file): no such file or directory", nil, "no such file or directory"),
+            // Words without the path, or that end with it, stay as they are.
+            ("incomplete metadata", nil, "incomplete metadata"),
+            ("can't read \(file)", nil, "can't read \(file)"),
+            ("open \(file): ", nil, "open \(file): "),
+        ]
+        for (message, fileClass, reason) in rows {
+            XCTAssertEqual(ProblemText.reasonBesideTheFile(for: LastResult.UnreadableItem(item: file, message: message, protectionClass: fileClass)), reason)
+        }
     }
 
     func testWhyAnItemCouldNotBeRead() {

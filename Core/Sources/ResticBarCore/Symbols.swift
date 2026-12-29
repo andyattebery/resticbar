@@ -1,13 +1,6 @@
-/// The names of the system symbols the menu bar item uses.
+/// The names of the system symbols in the menu and the windows. The icon in the menu bar is drawn by the app itself.
 public enum Symbols {
     public static let warning = "exclamationmark.triangle"
-
-    public static func name(for icon: MenuState.Icon) -> String {
-        switch icon {
-        case .idle: return "externaldrive"
-        case .backingUp: return "arrow.triangle.2.circlepath"
-        case .problem: return "externaldrive.badge.exclamationmark"
-        case .paused: return "pause.circle"
-        }
-    }
+    public static let information = "info.circle"
+    public static let good = "checkmark.circle"
 }

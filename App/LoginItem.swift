@@ -24,7 +24,7 @@ final class LoginItem {
                 break
             }
         } catch {
-            note = "ResticBar couldn't be set to open at login: \(error.localizedDescription)"
+            note = MenuState.loginItemNote(error: error.localizedDescription)
             if note != lastNote {
                 AppLog.note("open at login: failed, \(error)")
             }

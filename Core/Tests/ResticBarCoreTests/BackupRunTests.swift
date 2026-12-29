@@ -34,7 +34,8 @@ final class BackupRunTests: XCTestCase {
         let fixed = clock
         return BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
                                                                   clock: { fixed ?? Date() }, setLockPatience: 0.3,
-                                                                  timeZone: TimeZone(identifier: "UTC")!, web: web, launchctl: launchctl,
+                                                                  timeZone: TimeZone(identifier: "UTC")!, locale: Locale(identifier: "en_GB"),
+                                                                  web: web, launchctl: launchctl,
                                                                   protectionClass: fileClass ?? FileProtection.protectionClass(ofFileAt:)))
     }
 
@@ -365,7 +366,8 @@ final class BackupRunTests: XCTestCase {
         let other = try XCTUnwrap(FileLock.tryLock(at: home.store.setLockFile(set: "home")))
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { other.unlock() }
         let run = BackupRun(setName: "home", environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
-                                                                         setLockPatience: 2, web: web, launchctl: launchctl))
+                                                                         setLockPatience: 2, locale: Locale(identifier: "en_GB"),
+                                                                         web: web, launchctl: launchctl))
         XCTAssertEqual(run.run(), 0)
         XCTAssertEqual(last()?.outcome, .ok)
         XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
@@ -390,7 +392,41 @@ final class BackupRunTests: XCTestCase {
         XCTAssertFalse(commands().contains("backup"))
     }
 
+    /// macOS ends the jobs when the Mac restarts. That is no cancel: nobody wanted this backup gone.
+    func testARunThatMacOSCutsOffIsInterruptedAndNotCancelled() throws {
+        try goodBackup()
+        try home.fake("backup.hold", "")
+        let run = makeRun()
+        let done = expectation(description: "the run ends")
+        Thread.detachNewThread {
+            XCTAssertEqual(run.run(), 0)
+            done.fulfill()
+        }
+        XCTAssertTrue(eventually { self.commands().contains("backup") })
+        run.cancel(cutOff: true)
+        // A cancel that comes after it changes nothing.
+        run.cancel()
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(last()?.outcome, .interrupted)
+        XCTAssertNil(last()?.resticExitCode)
+        XCTAssertTrue(messages().isEmpty)
+        // The Mac is going down: the repository isn't asked any more.
+        XCTAssertFalse(commands().contains("snapshots"))
+    }
+
     // MARK: - whether a result is news
+
+    /// Since when it had failed, in the form of the Mac's own dates, for the Mac and for the phone.
+    func testTheGoodAgainMessageHasTheDateAsTheLocaleWritesIt() throws {
+        clock = at("2026-01-05T15:04:10Z")
+        try home.fake("backup.exit", "1")
+        XCTAssertEqual(makeRun().run(), 1)
+        try goodBackup()
+        try home.fake("backup.exit", "0")
+        clock = at("2026-01-05T16:00:40Z")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(messages().last?.text, "The last backup ended well. It had failed since 5 Jan 2026 at 15:04.")
+    }
 
     func testAFailureIsReportedOnceAndAGoodRunAfterItOnce() throws {
         try home.fake("backup.stderr", fixture: "backup-locked.stderr")

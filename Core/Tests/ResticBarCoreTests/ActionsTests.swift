@@ -31,6 +31,15 @@ final class ActionsTests: XCTestCase {
         XCTAssertEqual(Actions.startAll(inputs(loaded: ["home", "containers"]), launchctl: gone), ["Home", "Containers"])
     }
 
+    /// Whether a set shows a sign of its start is only asked of those that launchd took. The others were said already.
+    func testTheSetsThatLaunchdTook() {
+        let both = inputs(loaded: ["home", "containers"])
+        XCTAssertEqual(Actions.started(both, notStarted: []), ["home", "containers"])
+        XCTAssertEqual(Actions.started(both, notStarted: ["Home"]), ["containers"])
+        XCTAssertEqual(Actions.started(both, notStarted: ["Home", "Containers"]), [])
+        XCTAssertEqual(Actions.started(inputs(loaded: ["home"]), notStarted: ["Containers"]), ["home"])
+    }
+
     func testBackUpNowWithWrongSettingsStartsNothing() {
         let launchctl = FakeLaunchctl()
         XCTAssertEqual(Actions.startAll(StatusInputs(settings: .wrong(["x"])), launchctl: launchctl), [])
@@ -63,7 +72,7 @@ final class ActionsTests: XCTestCase {
     func testCancelStopsTheRunningAndTheWaitingSet() {
         let launchctl = FakeLaunchctl()
         Actions.cancel(inputs(loaded: ["home", "containers"], live: [("containers", .waiting), ("home", .running)]), launchctl: launchctl)
-        XCTAssertEqual(launchctl.calls, ["kill SIGTERM \(containers)", "kill SIGTERM \(home)"])
+        XCTAssertEqual(launchctl.calls, ["kill SIGINT \(containers)", "kill SIGINT \(home)"])
     }
 
     func testCancelWithNothingLiveDoesNothing() {

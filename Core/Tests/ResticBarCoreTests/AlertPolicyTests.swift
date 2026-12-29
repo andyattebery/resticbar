@@ -4,6 +4,8 @@ import XCTest
 final class AlertPolicyTests: XCTestCase {
     private var home: TestHome!
     private let utc = TimeZone(identifier: "UTC")!
+    /// Fixed, so that a message's text doesn't depend on the Mac that runs the tests.
+    private let british = Locale(identifier: "en_GB")
     private var clock = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUpWithError() throws {
@@ -20,7 +22,7 @@ final class AlertPolicyTests: XCTestCase {
     private func record(_ outcome: Outcome, set: String = "home", title: String = "Home", unreadable: Int = 0) -> OwnerMessage? {
         clock.addTimeInterval(60)
         let result = madeUpResult(set: set, outcome: outcome, ended: clock, unreadable: outcome == .unreadable ? max(unreadable, 1) : 0)
-        return AlertPolicy.record(result: result, title: title, store: home.store, now: clock, zone: utc)
+        return AlertPolicy.record(result: result, title: title, store: home.store, now: clock, zone: utc, locale: british)
     }
 
     private func alerts() -> AlertsState {
@@ -88,7 +90,8 @@ final class AlertPolicyTests: XCTestCase {
         XCTAssertEqual(message.kind, .goodAgain)
         XCTAssertEqual(message.number, 2)
         XCTAssertEqual(message.title, "Backing up again: Home")
-        XCTAssertEqual(message.text, ProblemText.goodAgainText(since: since, zone: utc))
+        XCTAssertEqual(message.text, ProblemText.goodAgainText(since: since, zone: utc, locale: british))
+        XCTAssertEqual(message.text, "The last backup ended well. It had failed since 15 Jan 2027 at 08:01.")
         XCTAssertEqual(alerts().sets, [:])
     }
 
@@ -138,7 +141,7 @@ final class AlertPolicyTests: XCTestCase {
         let done = expectation(description: "recorded")
         let result = madeUpResult(outcome: .locked, ended: clock)
         Thread.detachNewThread {
-            AlertPolicy.record(result: result, title: "Home", store: self.home.store, now: self.clock, zone: self.utc)
+            AlertPolicy.record(result: result, title: "Home", store: self.home.store, now: self.clock, zone: self.utc, locale: self.british)
             done.fulfill()
         }
         Thread.sleep(forTimeInterval: 0.6)
@@ -156,7 +159,7 @@ final class AlertPolicyTests: XCTestCase {
         var said: [String] = []
         let began = Date()
         let message = AlertPolicy.record(result: madeUpResult(outcome: .locked, ended: clock), title: "Home", store: home.store,
-                                         now: clock, zone: utc, lockPatience: 0.4, complain: { said.append($0) })
+                                         now: clock, zone: utc, locale: british, lockPatience: 0.4, complain: { said.append($0) })
         other.unlock()
         XCTAssertGreaterThan(Date().timeIntervalSince(began), 0.3)
         XCTAssertNotNil(message)
@@ -167,7 +170,7 @@ final class AlertPolicyTests: XCTestCase {
         try FileManager.default.removeItem(at: home.locations.stateFolder)
         var said: [String] = []
         let message = AlertPolicy.record(result: madeUpResult(outcome: .locked, ended: clock), title: "Home", store: home.store,
-                                         now: clock, zone: utc, lockPatience: 0.2, complain: { said.append($0) })
+                                         now: clock, zone: utc, locale: british, lockPatience: 0.2, complain: { said.append($0) })
         XCTAssertNil(message)
         XCTAssertEqual(said.count, 2)
         XCTAssertTrue(said.last?.hasPrefix("what the owner is told couldn't be written: ") ?? false)
@@ -176,7 +179,7 @@ final class AlertPolicyTests: XCTestCase {
     func testWrongSettingsAreNews() {
         clock.addTimeInterval(60)
         let result = madeUpResult(outcome: .badSettings, ended: clock, message: "first\nsecond")
-        let message = AlertPolicy.record(result: result, title: "home", store: home.store, now: clock, zone: utc)
+        let message = AlertPolicy.record(result: result, title: "home", store: home.store, now: clock, zone: utc, locale: british)
         XCTAssertEqual(message?.title, "Backup failed: home")
         XCTAssertEqual(message?.text, "The settings file is wrong: first (and 1 more)")
         XCTAssertEqual(alerts().sets["home"]?.reported, .nothingStored)
@@ -187,18 +190,18 @@ final class AlertPolicyTests: XCTestCase {
     func testNewsWaitsForThePhoneOnlyWhenAskedTo() throws {
         clock.addTimeInterval(60)
         let failed = madeUpResult(outcome: .locked, ended: clock)
-        let first = try XCTUnwrap(AlertPolicy.record(result: failed, title: "Home", store: home.store, now: clock, zone: utc, forThePhone: true))
+        let first = try XCTUnwrap(AlertPolicy.record(result: failed, title: "Home", store: home.store, now: clock, zone: utc, locale: british, forThePhone: true))
         XCTAssertEqual(alerts().unsent, [first])
         XCTAssertEqual(messages(), [first])
         // The failure lasts: no news, so nothing more for the phone.
         clock.addTimeInterval(60)
         XCTAssertNil(AlertPolicy.record(result: madeUpResult(outcome: .locked, ended: clock), title: "Home", store: home.store,
-                                        now: clock, zone: utc, forThePhone: true))
+                                        now: clock, zone: utc, locale: british, forThePhone: true))
         XCTAssertEqual(alerts().unsent, [first])
         // Good again, with the phone asked for: both wait, in order.
         clock.addTimeInterval(60)
         let second = try XCTUnwrap(AlertPolicy.record(result: madeUpResult(outcome: .ok, ended: clock), title: "Home", store: home.store,
-                                                      now: clock, zone: utc, forThePhone: true))
+                                                      now: clock, zone: utc, locale: british, forThePhone: true))
         XCTAssertEqual(alerts().unsent, [first, second])
         XCTAssertEqual(alerts().sets, [:])
         // Another set's failure without the phone: a message for the owner, none for the phone.
@@ -218,7 +221,7 @@ final class AlertPolicyTests: XCTestCase {
         clock.addTimeInterval(60)
         let words = "Fatal: unable to open config file: Head \"http://alex:***@backup.example.com:8000/config\": dial tcp 192.0.2.10:8000: connect: connection refused"
         let failed = madeUpResult(outcome: .failed, ended: clock, message: words, exitCode: 1)
-        let message = try XCTUnwrap(AlertPolicy.record(result: failed, title: "Home", store: home.store, now: clock, zone: utc, forThePhone: true))
+        let message = try XCTUnwrap(AlertPolicy.record(result: failed, title: "Home", store: home.store, now: clock, zone: utc, locale: british, forThePhone: true))
         // The Mac's own notification has restic's words. What leaves the Mac doesn't.
         XCTAssertEqual(message.text, words)
         XCTAssertEqual(messages().first?.text, words)
@@ -232,7 +235,7 @@ final class AlertPolicyTests: XCTestCase {
         // Every other failure's text is fixed words and a count, the same for both.
         clock.addTimeInterval(60)
         let unreadable = madeUpResult(set: "containers", outcome: .unreadable, ended: clock, unreadable: 2)
-        _ = AlertPolicy.record(result: unreadable, title: "Containers", store: home.store, now: clock, zone: utc, forThePhone: true)
+        _ = AlertPolicy.record(result: unreadable, title: "Containers", store: home.store, now: clock, zone: utc, locale: british, forThePhone: true)
         XCTAssertEqual(alerts().unsent.last?.text, "2 files couldn't be read. A backup of everything else was stored.")
         XCTAssertEqual(ProblemText.phoneMessage(for: madeUpResult(outcome: .locked)), ProblemText.message(for: madeUpResult(outcome: .locked)))
     }
@@ -241,13 +244,13 @@ final class AlertPolicyTests: XCTestCase {
         // Wrong settings can't reach the phone.
         clock.addTimeInterval(60)
         XCTAssertNotNil(AlertPolicy.record(result: madeUpResult(outcome: .badSettings, ended: clock, message: "x"), title: "home",
-                                           store: home.store, now: clock, zone: utc, forThePhone: false))
+                                           store: home.store, now: clock, zone: utc, locale: british, forThePhone: false))
         XCTAssertEqual(alerts().unsent, [])
         let since = try XCTUnwrap(alerts().sets["home"]?.since)
         // The settings are fixed, and the repository isn't reached: that is told, and to the phone for the first time.
         clock.addTimeInterval(60)
         let second = try XCTUnwrap(AlertPolicy.record(result: madeUpResult(outcome: .locked, ended: clock), title: "Home", store: home.store,
-                                                      now: clock, zone: utc, forThePhone: true))
+                                                      now: clock, zone: utc, locale: british, forThePhone: true))
         XCTAssertEqual(second.kind, .failure)
         XCTAssertEqual(alerts().unsent.map { $0.number }, [second.number])
         XCTAssertEqual(alerts().sets["home"]?.since, since)
@@ -255,7 +258,7 @@ final class AlertPolicyTests: XCTestCase {
         // It lasts: not again.
         clock.addTimeInterval(60)
         XCTAssertNil(AlertPolicy.record(result: madeUpResult(outcome: .locked, ended: clock), title: "Home", store: home.store,
-                                        now: clock, zone: utc, forThePhone: true))
+                                        now: clock, zone: utc, locale: british, forThePhone: true))
         XCTAssertEqual(messages().count, 2)
     }
 

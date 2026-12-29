@@ -1,20 +1,23 @@
 import AppKit
 import Foundation
 import ResticBarCore
-import ServiceManagement
 
 /// What the menu shows, kept up to date. It reads; the helper writes.
 final class StatusModel: ObservableObject {
     @Published private(set) var menu = MenuState.starting
-    /// The problem whose whole text the details window shows.
-    @Published var detail: MenuState.Detail?
+    /// The line of the menu that the window "Details" is about, by its identifier.
+    @Published var detailID: String?
+    /// Whether everything has been read once. Before that nothing is known.
+    @Published private(set) var hasRead = false
+    /// The window "Details" is to be opened: a notification was clicked. The icon's view does it.
+    @Published var wantsDetails = false
 
-    private let locations = Locations()
-    private let launchctl = SystemLaunchctl()
+    private let locations = Surroundings.locations
+    private let launchctl = Surroundings.launchctl
     private let reader: StatusReader
     private let notifier = Notifier()
     private let loginItem = LoginItem()
-    private let transport = SystemWebTransport()
+    private let transport = Surroundings.web
 
     /// Everything that starts a program or asks macOS runs here, one thing at a time, off the main thread.
     private let work = DispatchQueue(label: "status")
@@ -39,25 +42,37 @@ final class StatusModel: ObservableObject {
     private var serverTried: Date?
     private var askingServer = false
     private var menuOpened = false
+    /// Which sets are overdue, by the time the Mac has been awake.
+    private var overdueWatch = OverdueWatch()
+    /// A notification was clicked before everything had been read: a set, and whether it was about an overdue backup.
+    private var waitingClick: (set: String, overdue: Bool)?
     /// A full read is waiting for its turn on `work`: the timer adds no second one behind it.
     private var readQueued = false
 
     init() {
-        reader = StatusReader(locations: locations, launchctl: launchctl, backgroundItems: SystemBackgroundItems())
+        reader = StatusReader(locations: locations, launchctl: launchctl, backgroundItems: Surroundings.backgroundItems)
         AppLog.note("started, version \(ResticBarVersion.current)")
+        notifier.onClick = { [weak self] click in self?.clicked(click) }
         notifier.start { [weak self] in self?.refreshAll() }
         refreshAll()
         // What changes with time alone: "today" turning into "yesterday", a job that was loaded or switched off,
-        // a pause that runs out.
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.refreshAll() }
+        // a pause that runs out, a backup that is overdue. In the common modes, so that it also goes on while a
+        // menu is open.
+        let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.refreshAll() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        // SwiftUI doesn't say when the icon's menu opens. This is any menu of the app.
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.opened() }
+        center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in AppLog.note("quit") }
     }
 
     private var store: StateStore { StateStore(folder: locations.stateFolder) }
 
     // MARK: - reading
 
-    /// The menu was opened: read everything, and ask Healthchecks if its answer isn't fresh.
-    func opened() {
+    /// A menu was opened: read everything, and ask Healthchecks if its answer isn't fresh.
+    private func opened() {
         menuOpened = true
         refreshAll()
     }
@@ -65,6 +80,8 @@ final class StatusModel: ObservableObject {
     /// Reads everything: the settings, the jobs, the state files. Called on the main thread.
     func refreshAll() {
         notifier.readPermission { [weak self] in self?.refreshAll() }
+        // Foundation keeps the time zone it read first. After a flight every time and every due backup would go by the old one.
+        NSTimeZone.resetSystemTimeZone()
         guard !readQueued else { return }
         readQueued = true
         work.async {
@@ -85,7 +102,7 @@ final class StatusModel: ObservableObject {
             }
             self.inputs = read
             self.watchStateFolder()
-            self.publish()
+            self.publish(everythingRead: true)
             self.tendTheSilence()
             DispatchQueue.main.async { self.askTheServer(healthchecks, settingsRight: settingsRight) }
         }
@@ -98,14 +115,17 @@ final class StatusModel: ObservableObject {
     }
 
     /// Hands what was read to the main thread. Called on `work`.
-    private func publish() {
+    private func publish(everythingRead: Bool = false) {
         let read = inputs
         let loginNote = self.loginNote
         DispatchQueue.main.async {
             var shown = read
             shown.server = self.server
-            shown.notes = [self.notifier.allowed == false ? Notifier.notAllowedNote : nil, loginNote, self.actionNote].compactMap { $0 }
-            let menu = MenuState.make(shown, now: Date(), calendar: .current, locale: .autoupdatingCurrent)
+            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, self.actionNote].compactMap { $0 }
+            let now = Date()
+            let found = self.overdueWatch.look(shown, now: now, timeZone: .current, uptime: Surroundings.uptime())
+            shown.late = found.late
+            let menu = MenuState.make(shown, now: now, calendar: .current, locale: .autoupdatingCurrent)
             if menu != self.menu {
                 self.menu = menu
             }
@@ -113,8 +133,30 @@ final class StatusModel: ObservableObject {
                 self.lastLogged = menu.logLine
                 AppLog.note(menu.logLine)
             }
-            self.notifier.showNew(store: StateStore(folder: self.locations.stateFolder))
+            if everythingRead, !self.hasRead {
+                self.hasRead = true
+                if let click = self.waitingClick { self.detailID = menu.detailID(set: click.set, overdue: click.overdue) }
+                self.waitingClick = nil
+            }
+            self.notifier.showNew(store: self.store)
+            for backup in found.new {
+                let title = shown.sets.first { $0.name == backup.set }?.title ?? backup.set
+                self.notifier.showOverdue(set: backup.set, title: ProblemText.overdueTitle(title), text: ProblemText.overdueMessage(
+                    backup, calendar: .current, locale: .autoupdatingCurrent))
+            }
         }
+    }
+
+    /// A notification was clicked: the window "Details" shows what it was about, as things are now. One of an older
+    /// version carries no set; its message says it. Without either there is nothing to show. Main thread only.
+    private func clicked(_ click: Notifier.Click) {
+        guard let set = click.set ?? OwnerMessages(store: store).message(ofNotification: click.identifier)?.set else { return }
+        if hasRead {
+            detailID = menu.detailID(set: set, overdue: click.overdue)
+        } else {
+            waitingClick = (set, click.overdue)
+        }
+        wantsDetails = true
     }
 
     /// Watches the state folder: the helper renames each new file into it. The folder may not be there
@@ -152,7 +194,7 @@ final class StatusModel: ObservableObject {
             self.work.async {
                 self.tending = false
                 self.refreshState()
-                // A click during the round, "Pause for…" or "End Pause", is tended now, not at the next full read.
+                // A click during the round, on a length of a pause or on "End Pause", is tended now, not at the next full read.
                 if let now = self.inputs.pause, now.started != tended?.started || now.ended != tended?.ended {
                     self.tendTheSilence()
                 }
@@ -207,24 +249,32 @@ final class StatusModel: ObservableObject {
     /// "Back Up Now" and the end of a pause both do this. Called on `work`.
     private func startAll(_ inputs: StatusInputs, saying what: String, thenRefresh: Bool = true) {
         let clicked = Date()
-        let asked = Actions.startable(inputs)
         let notStarted = Actions.startAll(inputs, launchctl: launchctl)
+        let started = Actions.started(inputs, notStarted: notStarted)
         AppLog.note(what + (notStarted.isEmpty ? "" : ", couldn't start: " + notStarted.joined(separator: ", ")))
         DispatchQueue.main.async {
             self.actionNote = notStarted.isEmpty ? nil : notStarted.joined(separator: " and ") + " couldn't be started"
+            self.sayWhatDidNothing("Backup not started")
             if thenRefresh { self.refreshAll() }
         }
         // launchd can take a start and still not launch the helper. A few seconds on, say so.
         work.asyncAfter(deadline: .now() + StatusModel.startCheckDelay) {
             let now = self.reader.read()
-            let silent = Actions.silent(started: asked, since: clicked.addingTimeInterval(-1), inputs: now)
+            let silent = Actions.silent(started: started, since: clicked.addingTimeInterval(-1), inputs: now)
             guard !silent.isEmpty else { return }
             AppLog.note("no sign of a start for " + silent.joined(separator: ", "))
             DispatchQueue.main.async {
                 self.actionNote = silent.joined(separator: " and ") + " didn't start. Click \"Back Up Now\" again."
+                self.sayWhatDidNothing("Backup not started")
                 self.refreshAll()
             }
         }
+    }
+
+    /// The click that did nothing has closed the menu, so its line there isn't enough. Main thread only.
+    private func sayWhatDidNothing(_ title: String) {
+        guard let actionNote else { return }
+        notifier.showNothingDone(title: title, text: actionNote)
     }
 
     func cancelBackup() {
@@ -245,6 +295,7 @@ final class StatusModel: ObservableObject {
             AppLog.note("Pause for \(MenuState.daysText(days))" + (started ? "" : ": not started, a pause is on or its file couldn't be written"))
             DispatchQueue.main.async {
                 self.actionNote = started ? nil : "The pause couldn't be started"
+                self.sayWhatDidNothing("Pause not started")
                 self.refreshAll()
             }
         }
@@ -259,18 +310,13 @@ final class StatusModel: ObservableObject {
                 self.startAll(read, saying: "End Pause: every set is started")
             } else {
                 AppLog.note("End Pause: " + (ended ? "the settings are wrong, so no set is started" : "no pause was on, or its file couldn't be written"))
-                DispatchQueue.main.async { self.refreshAll() }
+                let stillOn = read.pause?.isOn(Date()) ?? false
+                DispatchQueue.main.async {
+                    self.actionNote = stillOn ? "The pause couldn't be ended" : nil
+                    self.sayWhatDidNothing("Pause not ended")
+                    self.refreshAll()
+                }
             }
         }
-    }
-
-    /// Opens System Settings at the page with the Background App Activity list.
-    func openBackgroundActivitySettings() {
-        SMAppService.openSystemSettingsLoginItems()
-    }
-
-    func quit() {
-        AppLog.note("quit")
-        NSApplication.shared.terminate(nil)
     }
 }

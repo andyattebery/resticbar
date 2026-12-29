@@ -54,7 +54,7 @@ public enum AlertPolicy {
     /// `complain` gets a line for the log when a file couldn't be written.
     @discardableResult
     public static func record(result: LastResult, title: String, store: StateStore, now: Date, zone: TimeZone = .current,
-                              forThePhone: Bool = false, lockPatience: TimeInterval = AlertPolicy.lockPatience,
+                              locale: Locale = .current, forThePhone: Bool = false, lockPatience: TimeInterval = AlertPolicy.lockPatience,
                               complain: (String) -> Void = { _ in }) -> OwnerMessage? {
         let lock = FileLock.lock(at: store.sharedLockFile, patience: lockPatience)
         if lock == nil { complain("the lock on the state folder couldn't be had; going on without it") }
@@ -85,7 +85,7 @@ public enum AlertPolicy {
             }
         } else if result.outcome == .ok, let on {
             alerts.sets[result.set] = nil
-            news = (.goodAgain, ProblemText.goodAgainTitle(title), ProblemText.goodAgainText(since: on.since, zone: zone))
+            news = (.goodAgain, ProblemText.goodAgainTitle(title), ProblemText.goodAgainText(since: on.since, zone: zone, locale: locale))
         } else {
             // A good run with no failure on, a cancelled run, and one that a restart cut off change nothing.
             return nil

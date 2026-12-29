@@ -13,6 +13,8 @@ public struct RunEnvironment {
     public var setLockPatience: TimeInterval
     /// The zone for times in a message for the owner.
     public var timeZone: TimeZone
+    /// The form of times in a message for the owner.
+    public var locale: Locale
     /// The network, for the phone's messages and the pause's silence.
     public var web: WebTransport
     /// launchd, which is asked to start the other sets when a pause is over.
@@ -23,7 +25,7 @@ public struct RunEnvironment {
     public init(locations: Locations = Locations(), power: PowerSource = SystemPowerSource(),
                 keepAwake: KeepAwake = SystemKeepAwake(), clock: @escaping () -> Date = Date.init,
                 baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
-                setLockPatience: TimeInterval = 2, timeZone: TimeZone = .current,
+                setLockPatience: TimeInterval = 2, timeZone: TimeZone = .current, locale: Locale = .current,
                 web: WebTransport = SystemWebTransport(), launchctl: Launchctl = SystemLaunchctl(),
                 protectionClass: @escaping (String) -> Int? = FileProtection.protectionClass(ofFileAt:)) {
         self.protectionClass = protectionClass
@@ -36,6 +38,7 @@ public struct RunEnvironment {
         self.baseEnvironment = baseEnvironment
         self.setLockPatience = setLockPatience
         self.timeZone = timeZone
+        self.locale = locale
     }
 }
 
@@ -47,7 +50,8 @@ public final class BackupRun {
     private let log: Log
 
     private let lock = NSLock()
-    private var cancelled = false
+    /// How a stop that was asked for ends the run: `cancelled` by the owner, `interrupted` by macOS. nil: nobody asked.
+    private var stopped: Outcome?
     private var child: ChildProcess?
 
     public init(setName: String, environment: RunEnvironment) {
@@ -59,9 +63,10 @@ public final class BackupRun {
 
     /// Stops the run: a running restic gets SIGINT if `passOn` says so, and a run that waits for its turn gives up.
     /// It can be called from any thread, and from a signal's handler queue.
-    public func cancel(passOn: Bool = true) {
+    /// `cutOff` is for macOS, which ends the jobs at a restart. The first stop says how the run ended.
+    public func cancel(passOn: Bool = true, cutOff: Bool = false) {
         lock.lock()
-        cancelled = true
+        stopped = stopped ?? (cutOff ? .interrupted : .cancelled)
         let running = child
         lock.unlock()
         if passOn {
@@ -69,10 +74,10 @@ public final class BackupRun {
         }
     }
 
-    private var isCancelled: Bool {
+    private var stop: Outcome? {
         lock.lock()
         defer { lock.unlock() }
-        return cancelled
+        return stopped
     }
 
     /// Does the run and returns what the helper exits with.
@@ -150,9 +155,9 @@ public final class BackupRun {
         // One at a time.
         let started = environment.clock()
         writeRun(RunState(set: setName, started: started, phase: .waiting, since: started, progress: nil))
-        guard let runLock = FileLock.lock(at: store.runLockFile, giveUp: { self.isCancelled }) else {
+        guard let runLock = FileLock.lock(at: store.runLockFile, giveUp: { self.stop != nil }) else {
             log.write(set: setName, "cancelled while it waited for its turn")
-            _ = finish(started: started, outcome: .cancelled, resticExitCode: nil, message: "")
+            _ = finish(started: started, outcome: stop ?? .cancelled, resticExitCode: nil, message: "")
             return 0
         }
         // It is this set's turn. What comes before restic's backup can take a while, and is part of the run.
@@ -177,8 +182,8 @@ public final class BackupRun {
 
             removeStaleLocks(settings: settings)
 
-            if isCancelled {
-                outcome = .cancelled
+            if let stop {
+                outcome = stop
             } else {
                 let result = backUp(settings: settings, set: set, state: running)
                 unreadable = result.unreadable
@@ -199,8 +204,8 @@ public final class BackupRun {
                 }
                 // A stop that was asked for is a cancel, whatever restic's last word was. A backup that had
                 // already ended well stays what it is.
-                if isCancelled, outcome != .ok {
-                    outcome = .cancelled
+                if let stop, outcome != .ok {
+                    outcome = stop
                     exitCode = nil
                     message = ""
                 }
@@ -220,7 +225,7 @@ public final class BackupRun {
         sendToThePhone(settings: settings)
 
         // The newest backups, as the repository lists them. Asking reads no protected folder.
-        if outcome != .cancelled {
+        if outcome != .cancelled, outcome != .interrupted {
             askRepository(settings: settings)
         }
         return outcome.helperExitCode(resticExitCode: exitCode)
@@ -326,7 +331,7 @@ public final class BackupRun {
     /// After wrong settings nothing goes to the phone: the Pushover keys are named in the settings.
     private func tellTheOwner(_ result: LastResult, title: String, forThePhone: Bool = false) {
         AlertPolicy.record(result: result, title: title, store: store, now: environment.clock(), zone: environment.timeZone,
-                           forThePhone: forThePhone, complain: { self.log.write(set: self.setName, $0) })
+                           locale: environment.locale, forThePhone: forThePhone, complain: { self.log.write(set: self.setName, $0) })
     }
 
     private func sendToThePhone(settings: Settings) {
@@ -360,7 +365,7 @@ public final class BackupRun {
     private func setChild(_ process: ChildProcess?) {
         lock.lock()
         child = process
-        let stop = cancelled
+        let stop = stopped != nil
         lock.unlock()
         if stop {
             process?.interrupt()

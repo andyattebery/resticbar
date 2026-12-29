@@ -119,7 +119,7 @@ public enum Pause {
     /// the request can still be completed after the client gave up on it.
     public static let settleAfter: TimeInterval = 120
 
-    /// A whole number of days from 1 to `maxDays`, as the menu's field gives it. Else nil.
+    /// A whole number of days from 1 to `maxDays`, as the window "Pause Backups" has it in its field. Else nil.
     public static func days(from text: String) -> Int? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, trimmed.allSatisfy({ ("0"..."9").contains($0) }), let days = Int(trimmed),

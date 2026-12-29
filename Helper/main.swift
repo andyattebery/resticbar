@@ -38,9 +38,10 @@ case "run":
     signal(SIGINT, SIG_IGN)
     let queue = DispatchQueue(label: "signals")
     let onTerminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: queue)
-    onTerminate.setEventHandler { run.cancel(passOn: true) }
+    // launchd's way to end a job, as at a restart of the Mac.
+    onTerminate.setEventHandler { run.cancel(passOn: true, cutOff: true) }
     onTerminate.resume()
-    // In a terminal, Ctrl-C reaches restic by itself, so the helper doesn't send it a second time.
+    // "Cancel Backup". In a terminal, Ctrl-C reaches restic by itself, so the helper doesn't send it a second time.
     let onInterrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: queue)
     onInterrupt.setEventHandler { run.cancel(passOn: isatty(STDIN_FILENO) == 0) }
     onInterrupt.resume()

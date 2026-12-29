@@ -50,40 +50,53 @@ A change that builds a part changes its row.
 
 ## It shows the status
 
-A menu bar item, with a window behind it:
+A menu bar item with a menu, and windows behind it:
 
 ```
  ◉   the icon: idle · backing up · problem · paused
 ┌─────────────────────────────────────────────────────────┐
+│ ⚠ Home: 2 files couldn't be read…                       │
+├─────────────────────────────────────────────────────────┤
 │ Backing up Home: 42%, about 3 minutes left              │
+│ Cancel Backup                                           │
+│ Pause For                                            ▸  │  1 Day · 3 Days · 7 Days · Other…
+├─────────────────────────────────────────────────────────┤
+│ Last Backup                                   (heading) │
 │ Home: today 3:00 PM                                     │
 │ Containers: today 12:30 PM · waits for its turn         │
-├─────────────────────────────────────────────────────────┤
-│ ⚠ Home: 2 files couldn't be read                 Show…  │
-│ Server: checks passed, Sunday 8:34 AM            Show…  │
-│ Home: 2 of Apple's own files weren't backed up   Show…  │
-│ Containers has no schedule: nothing starts it by itself │
-├─────────────────────────────────────────────────────────┤
-│ Cancel Backup                                           │
-│ Pause for… ▸ 1 day · 3 days · 7 days · Other: __        │
 │ Backups…                          (window: list)        │
 ├─────────────────────────────────────────────────────────┤
+│ Server: checks passed, Sunday 8:34 AM…                  │
+│ Home: 2 of Apple's own files weren't backed up…         │
+│ Containers has no schedule: nothing starts it by itself │
+├─────────────────────────────────────────────────────────┤
+│ About ResticBar                                         │
 │ Quit ResticBar                                          │
 └─────────────────────────────────────────────────────────┘
 ```
 
+- It is a Mac menu: a click on an item closes it, "Pause For" has a submenu, and a line that can't be clicked is grey. An item that ends in "…" opens a window.
+- Its order: a problem first, when there is one; then what goes on now, with what stops or starts it; then the last backups, with the list of all of them; then what is only to know.
 - While a backup runs: which set, the percentage and the time left, as restic reports them. A set that waits for another says so on its own line.
-- For each set: when its last backup was. The time is the repository's own: the newest backup it lists for the set. The app asks after every run. If the repository couldn't be asked then, and the Mac has had a good backup since the repository last answered, the line shows the Mac's own record and says so.
-- Times follow the Mac's own time format: `today 3:00 PM`, or `today 15:00` where 24-Hour Time is switched on in System Settings. The words around them are English.
+- For each set, under the heading "Last Backup": when that was. The time is the repository's own: the newest backup it lists for the set. The app asks after every run. If the repository couldn't be asked then, and the Mac has had a good backup since the repository last answered, the line shows the Mac's own record and says so.
+- Times and dates follow the Mac's own format: `today 3:00 PM`, or `today 15:00` where 24-Hour Time is switched on in System Settings, and `Dec 31, 2025 at 8:34 AM` or `31 Dec 2025 at 08:34` for a day more than six days away. The words around them are English. That holds for the menu, the window with the details and the messages. The window that lists the backups has a fixed form, `2026-01-05 15:04`.
 - "Back Up Now" stands in place of "Cancel Backup" while no set runs or waits. It backs up every set, one after the other.
   - It can't be clicked while the settings are wrong, while launchd has no job for any set, or while the background program is still finishing its last run: launchd would start nothing then.
-  - A few seconds after a click, the menu says so if a set shows no sign of having started. macOS can accept a start and still refuse to launch the background program.
-- The icon shows one state: backing up, else paused, else a problem, else idle. What the problem is, is in the menu, and every problem has "Show…", which opens a window with the whole of it.
+  - A few seconds after a click, the menu says so if a set shows no sign of having started. macOS can accept a start and still refuse to launch the background program. The click has closed the menu, so a click that did nothing, on "Back Up Now", on a length of a pause or on "End Pause", is also said in a notification.
+- The icon shows one state: backing up, else paused, else a problem, else idle. Each has a shape of its own. VoiceOver says it too: "ResticBar, backing up". What the problem is, is in the menu, and a click on it opens the window "Details" with the whole of it.
+- **Details** has what a line of the menu has no room for: since when a backup fails and when it was last tried, the files by reason, each with its name and its folder, whole however long they are, the server's checks with their state. The window is as big as what it shows, and its title says what it is about, such as "Home Backup". It stays current while it is open, and says so when the problem is over. Where the fix is in System Settings, it has a button that opens the page: for Full Disk Access, for notifications and for background activity.
+- **A backup that is overdue is a problem:** `Home: a backup is overdue`. A set's next backup is due at the first start of its schedule after its last run ended, and not before the schedule's longest gap has passed since that end: an hour for a set that runs every hour, a day for one that runs daily. When that time has passed, no run has ended since, and the Mac has been awake for 90 minutes since the menu bar item first saw it, the set is overdue. A shorter wait could be wrong just after the Mac wakes: launchd makes up for a missed start then.
+  - A run that is cut off, by a restart or a crash, or that finds wrong settings, is no end of a backup. A cancelled one is. A new or changed schedule counts from the time its job was written.
+  - It isn't said during a pause, of a set without a schedule, or where the menu already says why nothing starts: wrong settings, a set that isn't scheduled, background activity that is switched off. After any of these the 90 minutes begin again, as they do when the menu bar item is opened.
+  - It isn't said while a run of the set is live, or waits for its turn. So a run that hangs isn't overdue.
+  - It comes once as a notification on the Mac, and not on the phone: the menu bar item finds it, so nobody does while that is quit. The set's next finished run clears it, a cancelled one too.
 - When the backups can't start, the menu says why, and that is a problem:
   - a set "isn't scheduled": launchd has no job for it. An installer loads the jobs. That is another thing than a set that "has no schedule": no clock starts its job, which is a plain line and no problem. A set can have both lines;
-  - "ResticBar's background activity is switched off in System Settings": a set's job was switched off in System Settings' Background App Activity list, where the jobs are listed under the background program's name. The line has "Open…", which opens that page. launchd has no such job until it is switched on again; macOS then loads it again by itself.
+  - "ResticBar's background activity is switched off in System Settings": a set's job was switched off in System Settings' Background App Activity list, where the jobs are listed under the background program's name. Details has a button that opens that page. launchd has no such job until it is switched on again; macOS then loads it again by itself.
 - The menu bar item opens at login. A setting turns that off. If the owner switches it off in System Settings instead, that stands.
-- While a pause is on, the first line says until when, and "End Pause" stands in place of "Pause for…" and "Back Up Now".
+- While a pause is on, the first line says until when, and "End Pause" stands in place of "Pause For" and "Back Up Now".
+- **While one of its windows is open, ResticBar is in the Dock and has a menu bar,** as other apps have, also while that window is minimised. With no window open it is only the icon in the menu bar. Quit, from any of its menus or with Cmd-Q, takes the icon away too. The backups go on.
+- "About ResticBar" shows the version. Every version that is installed has a number of its own.
 
 ## It shows errors from the Mac's side
 
@@ -94,7 +107,7 @@ A menu bar item, with a window behind it:
   - no repository at the address;
   - a destination that wasn't reached, or any other failure, in restic's own words. restic keeps trying to reach the destination for about 15 minutes before it gives up.
 - **Apple's own files that macOS keeps closed aren't a failure.** macOS closes some files to every program but the one that made them, and others to everybody at times: as tested, while the screen is locked. restic can't read those, whatever its access. Such a file doesn't count as a failure when all of this holds: restic was refused when it opened the file (`operation not permitted`); it is a file under `~/Library`; a folder on its path below `~/Library`, or its own name, starts with `com.apple.` or `group.com.apple.`, or it is inside a folder that the settings list as Apple's own; and macOS gives its data protection class as 1, 2 or 6.
-  - These files show in a plain line of their own, with "Show…", which lists them by name with restic's words and the class. The icon doesn't change, and there is no notification and no Pushover message.
+  - These files show in a plain line of their own. Details lists them by name, with restic's words and the class. The icon doesn't change, and there is no notification and no Pushover message.
   - A run in which only such files couldn't be read is a good run. A run with other unreadable files as well is a failure for those alone, and its message says how many of Apple's own were left out besides.
   - Every other unreadable file is a failure: a file of such a class with no such name on its path and in no listed folder, such a file outside `~/Library`, a file without permission, a folder that can't be listed.
   - Whose a file is, is told by the name alone: macOS doesn't say who made a file. A file of such a class below any folder called `com.apple.…` counts as Apple's own, also inside another app's folder, where macOS itself keeps such folders.
@@ -104,6 +117,7 @@ A menu bar item, with a window behind it:
 - A failure shows in the icon, as a macOS notification, and as a [Pushover](https://pushover.net) message on the phone.
   - With no Pushover keys in the settings, no message is sent.
   - The Pushover message is sent also while the menu bar item is quit. The notification then appears when the menu bar item is opened again: of the messages it missed, the newest of each set.
+  - A click on a notification about a backup opens Details for it: what failed or is late, or that it is over by now. That holds also when the click is what starts the menu bar item. A notification about a click that did nothing is about no backup, and a click on it opens nothing.
   - A message that couldn't be sent is tried again at every start of the background program, also during a pause, by whichever set starts first. Of the messages that wait, the phone gets the newest of each set, and one that is older than 7 days is dropped. A message carries the time of the event.
   - While a message for the phone waits, the menu says so in a plain line.
   - The phone's message has none of restic's own words: they can hold the repository's address and its login name, and the message leaves the Mac. For a failure that only restic's words describe, the phone says that the backup failed and that the words are in the menu.
@@ -113,16 +127,16 @@ A menu bar item, with a window behind it:
   - After a wrong settings file was fixed, a failure of another kind is reported once more.
   - One exception: a failure that was reported as "some files couldn't be read", where a backup was still stored, is reported once more if a later run stores nothing at all. Otherwise one file that can never be read would hide every later failure of that set.
 - A problem stays in the menu until the set's next good run. After Full Disk Access was granted, "Back Up Now" clears it.
-- A cancelled run isn't a failure. Neither is a run that a restart of the Mac cut off.
-- If notifications aren't allowed for the app, the menu says so in a plain line.
+- A cancelled run isn't a failure. Neither is a run that a restart of the Mac cut off. But the gap that such a run leaves is noticed: while no other run ends after it, the set becomes overdue.
+- If notifications aren't allowed for the app, the menu says so in a plain line, and Details has a button that opens the page in System Settings.
 
-**What it can't report:** that it isn't running at all. Something outside the Mac should watch that new backups keep arriving, such as an alert on the repository's side. Nor that a program keeps real data in a file that macOS keeps closed: no backup can read it, and only the menu's line names it.
+**What it can't report:** that it isn't running at all. An overdue backup is only noticed while the menu bar item runs. Something outside the Mac should watch that new backups keep arriving, such as an alert on the repository's side. Nor that a program keeps real data in a file that macOS keeps closed: no backup can read it, and only the menu's line names it.
 
 ## It shows results from the server's side
 
 - Jobs on the repository's side, such as a cleanup, a test restore and a full read, can each report to a check on a [Healthchecks](https://healthchecks.io) server. The settings name the checks. The app reads their results from Healthchecks with a read-only key, and shows for each whether it passed and when. It never logs in to the server.
-- The menu has one line for them: "Server: checks passed", with the time of the newest report, or how many of them passed. "Show…" lists each check with its state and the time of its last report.
-- A check that Healthchecks calls down is a problem, with a line of its own: its job reported a failure, or its report is overdue past its grace time. So is a check the settings name that Healthchecks doesn't list. A check inside its grace time, one that never reported and a paused one are said behind "Show…" and aren't problems.
+- The menu has one line for them: "Server: checks passed", with the time of the newest report, or how many of them passed. Details lists each check with its state and the time of its last report.
+- A check that Healthchecks calls down is a problem, with a line of its own: its job reported a failure, or its report is overdue past its grace time. So is a check the settings name that Healthchecks doesn't list. A check inside its grace time, one that never reported and a paused one are said in Details and aren't problems.
 - The app sends no notification for any of this: Healthchecks sends its own.
 - Healthchecks is asked when the menu bar item starts, every 15 minutes, when the menu opens, and when that part of the settings changes. When it can't be asked, the last answer stays, and a plain line says since when there is none. That is no problem for the icon.
 
@@ -132,15 +146,15 @@ A menu bar item, with a window behind it:
 
 ## Pause
 
-- **Pause** stops the backups for a number of days. The menu offers a few lengths, from the settings, and a field for any other. A pause is whole days, from 1 to 365, each 24 hours from the click.
+- **Pause** stops the backups for a number of days. The menu offers a few lengths, from the settings, and "Other…", which opens a small window with a field for any other. It says when backups would start again. A pause is whole days, from 1 to 365, each 24 hours from the click.
 - A run that has started when a pause starts goes on to its end, a waiting one included. Cancel is what stops it.
-- A pause ends by itself, and can be ended early by hand. While a pause is on, "End Pause" stands in place of "Pause for…", "Back Up Now" isn't offered, and the menu says when the pause ends.
+- A pause ends by itself, and can be ended early by hand. While a pause is on, "End Pause" stands in place of "Pause For", "Back Up Now" isn't offered, and the menu says when the pause ends.
 - A pause lasts through a restart of the Mac.
 - When a pause ends, every set is backed up right away. If it ends by itself while the menu bar item isn't running, that happens at the next scheduled start of any set. While the settings file is wrong, "End Pause" ends the pause and nothing is started.
 - A pause also sets a silence in [Grafana](https://grafana.com), for the alerts the settings name. That is for an alert that fires when no new backup has arrived for a while. The silence ends a little after the pause, by a margin from the settings, so the first backups have arrived before the alert looks again.
 - Ending the pause early shortens the silence to the same margin. It doesn't remove it at once.
 - After any end of a pause the alert stays silent for the margin: also when the pause never had a silence, because Grafana wasn't reached while it was on.
-- If Grafana can't be reached when a pause starts, the menu says "The alert isn't silenced", and the app keeps trying. After a request whose answer never came it first asks Grafana for two minutes whether the silence was made after all. If a silence can't be shortened, ended or found again, it says "The alert's silence isn't as it should be", and keeps trying until that silence's own end. Both are problems with "Show…". While the pause is on, the icon still shows the pause.
+- If Grafana can't be reached when a pause starts, the menu says "The alert isn't silenced", and the app keeps trying. After a request whose answer never came it first asks Grafana for two minutes whether the silence was made after all. If a silence can't be shortened, ended or found again, it says "The alert's silence isn't as it should be", and keeps trying until that silence's own end. Both are problems, with the reason in Details. While the pause is on, the icon still shows the pause.
 - No silence stands without the app knowing of it. Before it asks Grafana for one, it notes that; if the answer never comes, it later asks Grafana for a silence with that comment, and makes no other until it knows. That needs a token that may list silences.
 - The silence's comment names the Mac by the settings' host name, and says until when.
 - A silence is made for the alerts and the Grafana that the settings name at that time. If those change during a pause, the pause has to be ended and started again.

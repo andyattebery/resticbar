@@ -2,15 +2,27 @@ import Foundation
 import ResticBarCore
 import UserNotifications
 
-/// Shows the helper's messages for the owner as macOS notifications.
+/// Shows the helper's messages for the owner as macOS notifications, and what the menu bar item itself has to say.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
-    static let notAllowedNote = "Notifications are switched off for ResticBar"
+    /// What a notification was about: a set and whether it was overdue, or nothing but its identifier.
+    struct Click {
+        var identifier: String
+        var set: String?
+        var overdue: Bool
+    }
+
+    private static let setKey = "set"
+    private static let overdueKey = "overdue"
+
+    /// Called on the main thread when the owner clicks a notification.
+    var onClick: ((Click) -> Void)?
 
     private let center = UNUserNotificationCenter.current()
     /// Whether macOS lets the app notify. nil until macOS has answered. Read and written on the main thread.
     private(set) var allowed: Bool?
 
-    /// Asks the owner for the permission, once: macOS remembers the answer.
+    /// Asks the owner for the permission, once: macOS remembers the answer. This has to come before the app has
+    /// finished launching, or a click that starts the app isn't told to it.
     func start(onAnswer: @escaping () -> Void) {
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { granted, error in
@@ -46,16 +58,46 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let new = messages.toShow()
         guard let last = new.last else { return }
         for message in new {
-            let content = UNMutableNotificationContent()
-            content.title = message.title
-            content.body = message.text
-            content.sound = .default
-            let number = message.number
-            center.add(UNNotificationRequest(identifier: "resticbar-\(number)", content: content, trigger: nil)) { error in
-                AppLog.note(error.map { "message \(number) not shown: \($0.localizedDescription)" } ?? "message \(number) shown: \(content.title)")
-            }
+            show(OwnerMessages.notification(ofMessage: message.number), title: message.title, text: message.text, set: message.set,
+                 saying: "message \(message.number)")
         }
         messages.markShown(last.number)
+    }
+
+    /// Says that a set is overdue. A later one takes the place of an earlier one of the same set. Main thread only.
+    func showOverdue(set: String, title: String, text: String) {
+        show("resticbar-overdue-\(set)", title: title, text: text, set: set, overdue: true, saying: "overdue \(set)")
+    }
+
+    /// Says that a click did nothing: the click has closed the menu, where the line about it is. It is about no set, so a
+    /// click on it opens nothing. Main thread only.
+    func showNothingDone(title: String, text: String) {
+        show("resticbar-nothing-done", title: title, text: text, saying: "nothing done")
+    }
+
+    private func show(_ identifier: String, title: String, text: String, set: String? = nil, overdue: Bool = false, saying what: String) {
+        guard allowed == true else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = text
+        content.sound = .default
+        if let set { content.userInfo = [Notifier.setKey: set, Notifier.overdueKey: overdue] }
+        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
+            AppLog.note(error.map { "\(what) not shown: \($0.localizedDescription)" } ?? "\(what) shown: \(title)")
+        }
+    }
+
+    /// The owner clicked a notification. That it was only swept away isn't told here.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let request = response.notification.request
+        let click = Click(identifier: request.identifier, set: request.content.userInfo[Notifier.setKey] as? String,
+                          overdue: request.content.userInfo[Notifier.overdueKey] as? Bool ?? false)
+        DispatchQueue.main.async {
+            AppLog.note("notification clicked: \(click.identifier)")
+            self.onClick?(click)
+            completionHandler()
+        }
     }
 
     /// A notification also shows while a window of the app is in front.

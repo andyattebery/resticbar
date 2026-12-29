@@ -36,16 +36,23 @@ public enum Actions {
         }
     }
 
+    /// Of the sets that `startAll` asked for, those that launchd took, by name. `notStarted` is what `startAll` returned.
+    public static func started(_ inputs: StatusInputs, notStarted: [String]) -> [String] {
+        let titles = Dictionary(inputs.sets.map { ($0.name, $0.title) }, uniquingKeysWith: { first, _ in first })
+        return startable(inputs).filter { !notStarted.contains(titles[$0] ?? $0) }
+    }
+
     /// A helper is working on the set: it has a live run, or it is alive without one.
     private static func isBusy(_ name: String, _ inputs: StatusInputs) -> Bool {
         inputs.liveRuns.contains { $0.set == name } || inputs.finishing.contains(name)
     }
 
     /// Stops every run that a helper is working on, the waiting ones included.
-    /// The helper turns SIGTERM into a cancel: restic stores no backup and leaves no lock.
+    /// The helper turns SIGINT into a cancel: restic stores no backup and leaves no lock. SIGTERM is what macOS sends at a
+    /// restart, and the helper takes that for a run that was cut off.
     public static func cancel(_ inputs: StatusInputs, launchctl: Launchctl) {
         for run in inputs.liveRuns {
-            _ = launchctl.kill(label: Locations.label(forSet: run.set), signal: "SIGTERM")
+            _ = launchctl.kill(label: Locations.label(forSet: run.set), signal: "SIGINT")
         }
     }
 }

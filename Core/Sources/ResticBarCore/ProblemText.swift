@@ -59,6 +59,14 @@ public enum ProblemText {
         item.message + (ProtectedFiles.words(forClass: item.protectionClass).map { " · " + $0 } ?? "")
     }
 
+    /// The same where the file's path stands beside it: restic's words from behind the path on.
+    public static func reasonBesideTheFile(for item: LastResult.UnreadableItem) -> String {
+        guard let path = item.message.range(of: item.item + ": ", options: .backwards), path.upperBound < item.message.endIndex else { return reason(for: item) }
+        var short = item
+        short.message = String(item.message[path.upperBound...])
+        return reason(for: short)
+    }
+
     /// The text of a message about a failed run for the phone. It leaves this Mac for another company's
     /// servers and a lock screen, so restic's own words stay out of it: they can hold the repository's
     /// address and its login name, and what is wrong with the settings can hold a path. Every text
@@ -77,7 +85,31 @@ public enum ProblemText {
     public static func failureTitle(_ title: String) -> String { "Backup failed: \(title)" }
     public static func goodAgainTitle(_ title: String) -> String { "Backing up again: \(title)" }
 
-    public static func goodAgainText(since: Date, zone: TimeZone) -> String {
-        "The last backup ended well. It had failed since \(TimeText.stamp(since, zone: zone))."
+    public static func goodAgainText(since: Date, zone: TimeZone, locale: Locale) -> String {
+        var calendar = locale.calendar
+        calendar.timeZone = zone
+        return "The last backup ended well. It had failed since \(TimeText.full(since, calendar: calendar, locale: locale))."
+    }
+
+    /// What the menu says about an overdue backup, after "<title>: ".
+    public static let overdueLine = "a backup is overdue"
+    public static func overdueTitle(_ title: String) -> String { "Backup overdue: \(title)" }
+
+    /// When the last run ended and when the next one was due, in the menu's words: "yesterday 3:00 PM".
+    public static func overdueText(_ backup: LateBackup, now: Date, calendar: Calendar, locale: Locale) -> String {
+        overdueText(backup) { TimeText.time($0, now: now, calendar: calendar, locale: locale) }
+    }
+
+    /// The same for a notification. It stands until somebody reads it, so its dates are whole.
+    public static func overdueMessage(_ backup: LateBackup, calendar: Calendar, locale: Locale) -> String {
+        overdueText(backup) { TimeText.full($0, calendar: calendar, locale: locale) }
+    }
+
+    private static func overdueText(_ backup: LateBackup, time: (Date) -> String) -> String {
+        let due = time(backup.scheduled)
+        if backup.lastOutcome == .interrupted { return "Its last run was cut off. The next was due \(due)." }
+        if backup.lastOutcome == .badSettings { return "The settings were wrong at its last run. The next was due \(due)." }
+        guard let ended = backup.lastEnded else { return "No backup of it has ended yet. The first was due \(due)." }
+        return "Its last run ended \(time(ended)). The next was due \(due)."
     }
 }

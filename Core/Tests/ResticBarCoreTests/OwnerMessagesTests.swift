@@ -58,4 +58,15 @@ final class OwnerMessagesTests: XCTestCase {
         _ = try add("home")
         XCTAssertEqual(messages.toShow().map { $0.number }, [1])
     }
+
+    /// A notification of an older version carries no set: its identifier has the message's number.
+    func testTheMessageANotificationWasMadeFrom() throws {
+        _ = try add("home")
+        let second = try add("containers")
+        XCTAssertEqual(messages.message(ofNotification: "resticbar-2"), second)
+        XCTAssertEqual(OwnerMessages.notification(ofMessage: 2), "resticbar-2")
+        for other in ["resticbar-3", "resticbar-", "resticbar-2x", "resticbar--2", "2", "other-2", ""] {
+            XCTAssertNil(messages.message(ofNotification: other), other)
+        }
+    }
 }

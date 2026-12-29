@@ -7,25 +7,43 @@ import SwiftUI
 struct ResticBarApp: App {
     @StateObject private var model = StatusModel()
 
-    var body: some Scene {
-        MenuBarExtra("ResticBar", systemImage: Symbols.name(for: model.menu.icon)) {
-            MenuView(model: model)
-        }
-        .menuBarExtraStyle(.window)
+    init() {
+        DockPresence.shared.start()
+    }
 
-        // Neither window opens at the app's start or comes back by itself.
-        Window("Backups", id: "backups") {
+    var body: some Scene {
+        MenuBarExtra {
+            MenuView(model: model)
+        } label: {
+            MenuBarIcon(model: model)
+        }
+        .menuBarExtraStyle(.menu)
+
+        // No window opens at the app's start or comes back by itself.
+        Window("Backups", id: AppWindow.backups.rawValue) {
             BackupsWindow()
         }
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
-        // No Cmd-Q while one of the windows is in front: it would take the menu bar item away with the window.
-        .commands { CommandGroup(replacing: .appTermination) {} }
+        .commands { AppCommands() }
 
-        Window("Details", id: "details") {
+        // These two are about something that was clicked. The Window menu would open them empty.
+        Window("Details", id: AppWindow.details.rawValue) {
             DetailsWindow(model: model)
         }
+        // As big as what it shows: see `DetailsWindow`. Without the width a new window with a list would be 900 points wide.
+        .defaultSize(width: 620, height: 100)
+        .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        .commandsRemoved()
+
+        Window("Pause Backups", id: AppWindow.pause.rawValue) {
+            PauseWindow(model: model)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
     }
 }

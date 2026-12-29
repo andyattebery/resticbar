@@ -186,8 +186,10 @@ final class JobFilesTests: XCTestCase {
         try FileManager.default.removeItem(at: jobFile("containers"))
         launchctl.loaded = [label]
         background.answer = .requiresApproval
+        let written = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: jobFile().path)
         let states = JobState.read(settings: settings, locations: home.locations, launchctl: launchctl, backgroundItems: background)
-        XCTAssertEqual(states, [JobState(set: "home", fileExists: true, loaded: true, background: .requiresApproval),
+        XCTAssertEqual(states, [JobState(set: "home", fileExists: true, loaded: true, background: .requiresApproval, written: written),
                                 JobState(set: "containers", fileExists: false, loaded: false, background: .requiresApproval)])
     }
 }

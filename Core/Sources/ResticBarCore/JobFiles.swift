@@ -47,8 +47,11 @@ public struct JobState: Equatable {
     public var loaded: Bool
     /// What macOS says about the job file: whether the owner has switched the app's background activity off.
     public var background: BackgroundStatus
+    /// When its job file was written. nil without a file.
+    public var written: Date?
 
-    public init(set: String, fileExists: Bool, loaded: Bool, background: BackgroundStatus) {
+    public init(set: String, fileExists: Bool, loaded: Bool, background: BackgroundStatus, written: Date? = nil) {
+        self.written = written
         self.set = set
         self.fileExists = fileExists
         self.loaded = loaded
@@ -60,9 +63,11 @@ public struct JobState: Equatable {
                             backgroundItems: BackgroundItems) -> [JobState] {
         settings.sets.map { set in
             let file = locations.jobFile(forSet: set.name)
-            return JobState(set: set.name, fileExists: FileManager.default.fileExists(atPath: file.path),
+            let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
+            return JobState(set: set.name, fileExists: attributes != nil,
                             loaded: launchctl.isLoaded(label: Locations.label(forSet: set.name)),
-                            background: backgroundItems.status(ofJobFile: file))
+                            background: backgroundItems.status(ofJobFile: file),
+                            written: attributes?[.modificationDate] as? Date)
         }
     }
 }

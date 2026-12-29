@@ -57,6 +57,16 @@ public struct OwnerMessages {
         return newest.values.sorted { $0.number < $1.number }
     }
 
+    private static let notificationPrefix = "resticbar-"
+
+    /// The identifier of the notification that shows a message.
+    public static func notification(ofMessage number: Int) -> String { notificationPrefix + String(number) }
+
+    /// The message a notification was made from, by the notification's identifier. nil when the file has it no more.
+    public func message(ofNotification identifier: String) -> OwnerMessage? {
+        all().first { OwnerMessages.notification(ofMessage: $0.number) == identifier }
+    }
+
     public func markShown(_ number: Int) {
         try? store.write(Posted(number: number), to: store.postedFile)
     }

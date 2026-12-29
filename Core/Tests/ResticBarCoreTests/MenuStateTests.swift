@@ -217,7 +217,8 @@ final class MenuStateTests: XCTestCase {
         XCTAssertTrue(menu.setLines.isEmpty)
         XCTAssertEqual(menu.problems.map { $0.text }, ["The settings file is wrong"])
         XCTAssertEqual(menu.problems[0].kind, .settings)
-        XCTAssertEqual(menu.problems[0].detail.text, "first mistake\nsecond mistake")
+        XCTAssertEqual(menu.problems[0].detail.text, "No backup runs until these are corrected.")
+        XCTAssertEqual(menu.problems[0].detail.list, ["first mistake", "second mistake"])
         XCTAssertEqual(menu.action, .backUpNow(enabled: false))
         XCTAssertEqual(menu.logLine, "menu: problem | ! The settings file is wrong | Back Up Now (can't be clicked)")
     }
@@ -248,6 +249,7 @@ final class MenuStateTests: XCTestCase {
         let menu = make(inputs)
         XCTAssertEqual(menu.problems.map { $0.text }, ["ResticBar's background activity is switched off in System Settings"])
         XCTAssertEqual(menu.problems[0].kind, .switchedOff)
+        XCTAssertEqual(menu.problems[0].detail.button, .backgroundActivity)
         XCTAssertEqual(menu.icon, .problem)
         // launchd has dropped the jobs, so there is nothing to start.
         XCTAssertEqual(menu.action, .backUpNow(enabled: false))
@@ -299,6 +301,8 @@ final class MenuStateTests: XCTestCase {
             XCTAssertEqual(menu.problems[0].kind, .failure)
             XCTAssertEqual(menu.icon, .problem)
             XCTAssertEqual(menu.action, .backUpNow(enabled: true))
+            // The one failure that is put right in System Settings.
+            XCTAssertEqual(menu.problems[0].detail.button, outcome == .noFullDiskAccess ? .fullDiskAccess : nil)
         }
     }
 
@@ -310,7 +314,7 @@ final class MenuStateTests: XCTestCase {
         let menu = make(inputs)
         XCTAssertEqual(menu.problems.map { $0.id }, ["failure-home", "failure-containers"])
         let detail = menu.problems[0].detail
-        XCTAssertEqual(detail.title, "Home: 700 files couldn't be read")
+        XCTAssertEqual(detail.title, "700 files couldn't be read")
         XCTAssertEqual(detail.since, at("2026-01-07T09:00:00Z"))
         XCTAssertEqual(detail.lastTried, at("2026-01-07T11:00:00Z"))
         XCTAssertEqual(detail.text, "Warning: at least one source file could not be read")
@@ -396,6 +400,9 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(make(idle()).logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Back Up Now | Pause for… 1")
         XCTAssertEqual(MenuState.daysText(1), "1 day")
         XCTAssertEqual(MenuState.daysText(3), "3 days")
+        // The submenu's items are titles.
+        XCTAssertEqual(MenuState.daysTitle(1), "1 Day")
+        XCTAssertEqual(MenuState.daysTitle(3), "3 Days")
         // A pause that has ended, or has run out, is no pause for the menu, though its file is still there.
         var inputs = idle()
         inputs.pause = pause(ended: "2026-01-07T11:00:00Z")
@@ -461,6 +468,11 @@ final class MenuStateTests: XCTestCase {
                       checks: checks, missing: missing)
     }
 
+    /// The rows of a detail's table of checks.
+    private func rows(_ detail: MenuState.Detail?) -> [String] {
+        (detail?.checks ?? []).map { "\($0.name) | \($0.state) | \($0.lastReport)" }
+    }
+
     private let prune = ServerCheck(name: "nightly-prune", status: .up, lastPing: at("2026-01-07T08:34:00Z"))
     private let restore = ServerCheck(name: "restore-test", status: .up, lastPing: at("2026-01-04T09:00:00Z"))
     private let fullRead = ServerCheck(name: "full-read", status: .up, lastPing: at("2025-12-01T03:00:00Z"))
@@ -471,13 +483,13 @@ final class MenuStateTests: XCTestCase {
         let menu = make(inputs)
         let line = try XCTUnwrap(menu.serverLine)
         XCTAssertEqual(line.text, "Server: checks passed, today 08:34")
-        XCTAssertEqual(line.detail.text, """
-            nightly-prune: passed, last report today 08:34
-            restore-test: passed, last report Sunday 09:00
-            full-read: passed, last report 1 Dec 2025 03:00
-            Healthchecks answered today 11:55.
-            """)
+        XCTAssertEqual(rows(line.detail), ["nightly-prune | passed | today 08:34", "restore-test | passed | Sunday 09:00",
+                                           "full-read | passed | 1 Dec 2025 at 03:00"])
+        // When Healthchecks answered stands above the list, as the other times do.
+        XCTAssertEqual(line.detail.checked, at("2026-01-07T11:55:00Z"))
+        XCTAssertEqual(line.detail.text, "")
         XCTAssertNil(line.detail.lastTried)
+        XCTAssertFalse(line.detail.isProblem)
         XCTAssertEqual(menu.icon, .idle)
         XCTAssertTrue(menu.problems.isEmpty)
         XCTAssertEqual(menu.logLine, "menu: idle | Home: today 11:00 | Containers: yesterday 12:30 | Server: checks passed, today 08:34 | Back Up Now | Pause for… 1")
@@ -496,7 +508,9 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(problem.text, "Server: restore-test is down")
         XCTAssertEqual(problem.detail.text, "Healthchecks calls this check down: its job reported a failure, or its report is overdue. Its last report was Sunday 09:00.")
         XCTAssertEqual(menu.serverLine?.text, "Server: 2 of 3 checks passed, today 08:34")
-        XCTAssertTrue(menu.serverLine?.detail.text.contains("restore-test: down, last report Sunday 09:00") ?? false)
+        XCTAssertEqual(rows(menu.serverLine?.detail).last { $0.hasPrefix("restore-test") }, "restore-test | down | Sunday 09:00")
+        XCTAssertEqual(problem.id, "server-restore-test")
+        XCTAssertTrue(problem.detail.isProblem)
     }
 
     func testACheckTheSettingsNameAndHealthchecksDoesNotListIsAProblem() {
@@ -505,7 +519,8 @@ final class MenuStateTests: XCTestCase {
         let menu = make(inputs)
         XCTAssertEqual(menu.problems.map { $0.text }, ["Server: no check called restore-test"])
         XCTAssertEqual(menu.serverLine?.text, "Server: 1 of 2 checks passed, today 08:34")
-        XCTAssertTrue(menu.serverLine?.detail.text.contains("\nrestore-test: Healthchecks lists no check of this name\n") ?? false)
+        XCTAssertEqual(rows(menu.serverLine?.detail), ["nightly-prune | passed | today 08:34", "restore-test | not listed by Healthchecks | "])
+        XCTAssertEqual(menu.problems.map { $0.id }, ["server-restore-test"])
     }
 
     func testLateNewAndPausedChecksAreSaidAndAreNoProblems() {
@@ -519,13 +534,9 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(menu.icon, .idle)
         // None passed, so the line has no time.
         XCTAssertEqual(menu.serverLine?.text, "Server: 0 of 4 checks passed")
-        XCTAssertEqual(menu.serverLine?.detail.text, """
-            nightly-prune: late, last report yesterday 08:34, running now
-            restore-test: no report yet
-            full-read: paused, last report 1 Dec 2025 03:00
-            another: unknown
-            Healthchecks answered today 11:55.
-            """)
+        XCTAssertEqual(rows(menu.serverLine?.detail), ["nightly-prune | late, running now | yesterday 08:34", "restore-test | no report yet | ",
+                                                       "full-read | paused | 1 Dec 2025 at 03:00", "another | unknown | "])
+        XCTAssertEqual(menu.serverLine?.detail.checked, at("2026-01-07T11:55:00Z"))
     }
 
     /// Every time in the menu has the clock of the locale it is given: the one that follows System Settings.
@@ -544,8 +555,7 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(menu.setLines.map { plain($0.text) }, ["Home: today 11:00 AM", "Containers: yesterday 12:30 PM"])
         XCTAssertEqual(plain(menu.serverLine?.text), "Server: 1 of 2 checks passed, today 8:34 AM")
         XCTAssertEqual(menu.notes.map { plain($0) }, ["Server: no answer from Healthchecks since today 11:56 AM"])
-        XCTAssertTrue(plain(menu.serverLine?.detail.text)?.contains("last report today 8:34 AM") ?? false)
-        XCTAssertTrue(plain(menu.serverLine?.detail.text)?.contains("Healthchecks answered today 11:55 AM.") ?? false)
+        XCTAssertEqual(plain(menu.serverLine?.detail.checks.first?.lastReport), "today 8:34 AM")
         XCTAssertTrue(plain(menu.problems.first?.detail.text)?.contains("Its last report was Sunday 9:00 AM.") ?? false)
         // This Mac's own record of a good backup, and when a run with Apple's own files ended.
         var own = idle()
@@ -641,7 +651,7 @@ final class MenuStateTests: XCTestCase {
         var inputs = idle()
         inputs.lastResults = ["home": resultWithApplesOwn("home", 700, kept: 2)]
         let detail = make(inputs).applesOwnLines[0].detail
-        XCTAssertEqual(detail.title, "Home: 700 of Apple's own files weren't backed up")
+        XCTAssertEqual(detail.title, "700 of Apple's own files weren't backed up")
         XCTAssertNil(detail.since)
         XCTAssertNil(detail.lastTried)
         XCTAssertEqual(detail.text, ProblemText.applesOwnDetail(ended: "today 11:00"))
@@ -711,5 +721,314 @@ final class MenuStateTests: XCTestCase {
         let detail = make(inputs).problems.first { $0.kind == .silence }?.detail
         XCTAssertTrue(detail?.text.hasSuffix("\nResticBar tries again every 30 seconds while it runs, and whenever a backup is started. "
             + "After a request that got no answer, it first asks for two minutes whether the silence was made after all.") ?? false)
+    }
+
+    // MARK: - an overdue backup
+
+    private func overdue(_ set: String, never: Bool = false, said: Bool = true) -> LateBackup {
+        LateBackup(set: set, lastEnded: never ? nil : at("2026-01-06T12:31:00Z"), lastOutcome: never ? nil : .ok, scheduled: at("2026-01-07T10:30:00Z"), overdue: said)
+    }
+
+    /// "Back Up Now starts it" is only said while the menu has that item to click.
+    func testWhatStartsAnOverdueBackupIsOnlySaidWhereItCanBeClicked() {
+        var inputs = idle()
+        inputs.late = [overdue("containers")]
+        let sentence = "Its last run ended yesterday 12:31. The next was due today 10:30."
+        XCTAssertEqual(make(inputs).problems.first?.detail.text, sentence + " Back Up Now starts it.")
+        // Another set runs, so the menu has "Cancel Backup".
+        inputs.liveRuns = [run("home", .running)]
+        XCTAssertEqual(make(inputs).problems.first?.detail.text, sentence)
+        // A helper is still finishing: the item can't be clicked.
+        inputs.liveRuns = []
+        inputs.finishing = ["containers"]
+        XCTAssertEqual(make(inputs).action, .backUpNow(enabled: false))
+        XCTAssertEqual(make(inputs).problems.first?.detail.text, sentence)
+    }
+
+    /// Late and not yet said: no problem, no line, nothing in the log.
+    func testALateBackupIsNoProblemYet() {
+        var inputs = idle()
+        inputs.late = [overdue("home", said: false)]
+        XCTAssertEqual(make(inputs).icon, .idle)
+        XCTAssertTrue(make(inputs).problems.isEmpty)
+        XCTAssertEqual(make(inputs).logLine, make(idle()).logLine)
+    }
+
+    func testAnOverdueBackupIsAProblem() throws {
+        var inputs = idle()
+        inputs.late = [overdue("containers")]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .problem)
+        let problem = try XCTUnwrap(menu.problems.first)
+        XCTAssertEqual(menu.problems.count, 1)
+        XCTAssertEqual(problem.id, "overdue-containers")
+        XCTAssertEqual(problem.kind, .overdue)
+        XCTAssertEqual(problem.text, "Containers: a backup is overdue")
+        XCTAssertEqual(problem.detail.text, "Its last run ended yesterday 12:31. The next was due today 10:30. Back Up Now starts it.")
+        XCTAssertEqual(menu.action, .backUpNow(enabled: true))
+        // One that has never run.
+        inputs.late = [overdue("home", never: true)]
+        XCTAssertEqual(make(inputs).problems.first?.detail.text, "No backup of it has ended yet. The first was due today 10:30. Back Up Now starts it.")
+        // It stands after the failures and before the rest.
+        inputs.late = [overdue("home"), overdue("containers")]
+        inputs.alerts = AlertsState(sets: ["containers": failure("containers", .locked)])
+        inputs.pause = pause(trouble: true, ended: "2026-01-07T11:00:00Z")
+        XCTAssertEqual(make(inputs).problems.map { $0.id }, ["failure-containers", "overdue-home", "overdue-containers", "silence"])
+        // A set the settings don't have is passed over, and wrong settings stand alone.
+        inputs = idle()
+        inputs.late = [overdue("old-set")]
+        XCTAssertTrue(make(inputs).problems.isEmpty)
+        inputs.late = [overdue("home")]
+        inputs.settings = .wrong(["x"])
+        XCTAssertEqual(make(inputs).problems.map { $0.kind }, [.settings])
+    }
+
+    /// What the notification about it says: the same words, without what to click.
+    func testTheWordsOfTheNotificationAboutAnOverdueBackup() {
+        XCTAssertEqual(ProblemText.overdueTitle("Home"), "Backup overdue: Home")
+        // It can be read days later, so its dates are whole.
+        let british = Locale(identifier: "en_GB")
+        XCTAssertEqual(ProblemText.overdueMessage(overdue("home"), calendar: utcCalendar, locale: british),
+                       "Its last run ended 6 Jan 2026 at 12:31. The next was due 7 Jan 2026 at 10:30.")
+        XCTAssertEqual(ProblemText.overdueMessage(overdue("home", never: true), calendar: utcCalendar, locale: british),
+                       "No backup of it has ended yet. The first was due 7 Jan 2026 at 10:30.")
+    }
+
+    // MARK: - the icon's name
+
+    func testVoiceOverSaysTheIconsState() {
+        var inputs = idle()
+        XCTAssertEqual(make(inputs).iconLabel, "ResticBar")
+        XCTAssertEqual(MenuState.starting.iconLabel, "ResticBar")
+        inputs.late = [overdue("home")]
+        XCTAssertEqual(make(inputs).iconLabel, "ResticBar, problem")
+        inputs.pause = pause()
+        XCTAssertEqual(make(inputs).iconLabel, "ResticBar, paused")
+        inputs.liveRuns = [run("home", .running)]
+        XCTAssertEqual(make(inputs).iconLabel, "ResticBar, backing up")
+    }
+
+    // MARK: - the window "Details"
+
+    private func text(_ details: MenuState.Details) -> String {
+        switch details {
+        case .reading: return "reading"
+        case .detail(let detail): return detail.title
+        case .gone(let text, let set): return text + (set.map { " | \($0.title) | \($0.lastBackup)" } ?? "")
+        }
+    }
+
+    /// Every line that opens the window is found again by its identifier.
+    func testDetailsByIdentifier() {
+        var inputs = idle()
+        inputs.jobs = jobs(home: (true, .enabled), containers: (false, .requiresApproval))
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .locked)])
+        inputs.late = [overdue("home")]
+        inputs.pause = pause(trouble: true, ended: "2026-01-07T11:00:00Z")
+        var down = restore
+        down.status = .down
+        inputs.server = server([prune, down], missing: ["full-read"])
+        inputs.lastResults = ["home": resultWithApplesOwn("home", 2)]
+        inputs.notes = [MenuState.notificationsOffText]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.problems.map { $0.id }, ["switched-off", "failure-home", "overdue-home", "silence", "server-restore-test", "server-full-read"])
+        let titles = [
+            "switched-off": MenuState.switchedOffText, "failure-home": "The repository stayed locked", "overdue-home": "A backup is overdue",
+            "silence": MenuState.silenceNotRightText, "server-restore-test": "restore-test is down",
+            "server-full-read": "No check called full-read", "server": "1 of 3 checks passed, today 08:34",
+            "apples-own-home": "2 of Apple's own files weren't backed up", "notifications": MenuState.notificationsOffText,
+        ]
+        for (id, title) in titles {
+            XCTAssertEqual(text(menu.details(for: id, read: true)), title)
+            XCTAssertNotEqual(menu.windowTitle(for: id, read: true), "ResticBar", id)
+            // Before the first full read nothing is known.
+            XCTAssertEqual(menu.details(for: id, read: false), .reading)
+        }
+        guard case .detail(let notifications) = menu.details(for: "notifications", read: true) else { return XCTFail("no detail") }
+        XCTAssertEqual(notifications.button, .notifications)
+        XCTAssertFalse(notifications.isProblem)
+        XCTAssertEqual(menu.problems.map { $0.sets }, [["containers"], ["home"], ["home"], [], [], []])
+        XCTAssertNil(make(idle()).notificationsDetail)
+    }
+
+    func testDetailsOfWhatIsOver() {
+        let menu = make(idle())
+        XCTAssertEqual(text(menu.details(for: "failure-home", read: true)), "This is no longer a problem. | Home | today 11:00")
+        XCTAssertEqual(text(menu.details(for: "overdue-containers", read: true)), "This is no longer a problem. | Containers | yesterday 12:30")
+        XCTAssertEqual(text(menu.details(for: "not-scheduled-home", read: true)), "This is no longer a problem. | Home | today 11:00")
+        for id in ["settings", "switched-off", "silence", "notifications", "failure-old-set"] {
+            XCTAssertEqual(text(menu.details(for: id, read: true)), "This is no longer a problem.", id)
+        }
+        // These never were a problem.
+        for id in ["server", "apples-own-home"] {
+            XCTAssertEqual(text(menu.details(for: id, read: true)), "Nothing to show any more.", id)
+        }
+        XCTAssertEqual(text(menu.details(for: nil, read: true)), "Nothing to show any more.")
+        // A check: with an answer of Healthchecks it is known that it isn't down any more, and without one it isn't.
+        XCTAssertEqual(text(menu.details(for: "server-restore-test", read: true)), "Nothing to show any more.")
+        var answered = idle()
+        answered.server = server([prune, restore])
+        XCTAssertEqual(text(make(answered).details(for: "server-restore-test", read: true)), "This is no longer a problem.")
+        // No backup yet.
+        var none = idle()
+        none.repository = nil
+        XCTAssertEqual(text(make(none).details(for: "failure-home", read: true)), "This is no longer a problem. | Home | no backup yet")
+    }
+
+    func testDetailsWithWrongSettingsAreAlwaysTheSettings() {
+        var inputs = idle()
+        inputs.settings = .wrong(["a mistake"])
+        for id in ["failure-home", "server", "notifications", "settings"] {
+            XCTAssertEqual(text(make(inputs).details(for: id, read: true)), MenuState.settingsText, id)
+        }
+        XCTAssertEqual(make(inputs).details(for: "failure-home", read: false), .reading)
+    }
+
+    /// What was wrong with a set is over and something else is wrong with it: that is shown, not that all is well.
+    func testDetailsOfASetWithAnotherProblem() {
+        var inputs = idle()
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .locked)])
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-home", read: true)), "The repository stayed locked")
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-containers", read: true)), "This is no longer a problem. | Containers | yesterday 12:30")
+        inputs = idle()
+        inputs.jobs = jobs(home: (false, .requiresApproval))
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-home", read: true)), MenuState.switchedOffText)
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-containers", read: true)), "This is no longer a problem. | Containers | yesterday 12:30")
+    }
+
+    /// "Back Up Now" takes an overdue backup off the menu as soon as its run is live: nothing is over yet.
+    func testDetailsOfAnOverdueBackupThatIsRunningNow() {
+        var inputs = idle()
+        inputs.liveRuns = [run("home", .running), run("containers", .waiting)]
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-home", read: true)), "A backup of Home is running now. | Home | today 11:00")
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-containers", read: true)), "A backup of Containers waits for its turn. | Containers | yesterday 12:30")
+        XCTAssertEqual(text(make(inputs).details(for: "failure-home", read: true)), "This is no longer a problem. | Home | today 11:00")
+    }
+
+    /// The app was quit and a click on the notification starts it: its count begins anew, so the menu doesn't say it yet.
+    /// The backup is as late as before.
+    func testDetailsOfABackupThatIsLateAndNotSaidYet() {
+        var inputs = idle()
+        inputs.late = [overdue("containers", said: false)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.detailID(set: "containers", overdue: true), "overdue-containers")
+        guard case .detail(let detail) = menu.details(for: "overdue-containers", read: true) else { return XCTFail("no detail") }
+        // It can also be a few minutes after a wake, so it isn't called overdue yet.
+        XCTAssertEqual(detail.title, "A backup is late")
+        var other = overdue("containers")
+        for (outcome, words) in [(Outcome.interrupted, "Its last run was cut off."), (.badSettings, "The settings were wrong at its last run.")] {
+            other.lastOutcome = outcome
+            XCTAssertEqual(ProblemText.overdueText(other, now: now, calendar: utcCalendar, locale: Locale(identifier: "en_GB")), words + " The next was due today 10:30.")
+        }
+        XCTAssertEqual(detail.text, "Its last run ended yesterday 12:31. The next was due today 10:30. Back Up Now starts it.")
+        // During a pause nothing starts it, and that is what it says.
+        inputs.pause = pause()
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-containers", read: true)), "Backups are paused. | Containers | yesterday 12:30")
+        // A cancelled run ended it, and stored nothing.
+        inputs = idle()
+        inputs.lastResults["containers"] = madeUpResult(set: "containers", outcome: .cancelled)
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-containers", read: true)), "The last run was cancelled. | Containers | yesterday 12:30")
+        inputs.lastResults["containers"] = madeUpResult(set: "containers", outcome: .ok)
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-containers", read: true)), "This is no longer a problem. | Containers | yesterday 12:30")
+    }
+
+    /// The settings were wrong when the set last tried to run, and are right again: what was wrong before isn't known to be over.
+    func testDetailsOfAFailureBeforeWrongSettings() {
+        var inputs = idle()
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .badSettings, message: "a mistake")])
+        XCTAssertEqual(text(make(inputs).details(for: "failure-home", read: true)),
+                       "The settings are right again. The next backup shows whether this is over. | Home | today 11:00")
+        XCTAssertEqual(text(make(inputs).details(for: "failure-containers", read: true)), "This is no longer a problem. | Containers | yesterday 12:30")
+    }
+
+    /// Switched on again, and launchd doesn't have the job yet: that is a problem still, of another name.
+    func testDetailsOfWhatFollowsSwitchedOffJobs() {
+        var inputs = idle()
+        inputs.jobs = jobs(home: (true, .enabled), containers: (false, .enabled))
+        XCTAssertEqual(text(make(inputs).details(for: "switched-off", read: true)), "Containers isn't scheduled")
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-containers", read: true)), "Containers isn't scheduled")
+        XCTAssertEqual(text(make(inputs).details(for: "overdue-home", read: true)), "This is no longer a problem. | Home | today 11:00")
+    }
+
+    /// The window's title says what it is about, and its first line what is the matter. So neither repeats the other.
+    func testTheWindowsTitle() {
+        let titles = [
+            "failure-home": "Home Backup", "overdue-containers": "Containers Backup", "not-scheduled-home": "Home Backup", "apples-own-home": "Home Backup",
+            "server": "Server Checks", "server-restore-test": "Server Checks", "settings": "Settings File", "switched-off": "Background Activity",
+            "silence": "Alert Silence", "notifications": "Notifications", "failure-old-set": "Backup",
+        ]
+        // It goes by what the window was opened with, also when that is over.
+        for (id, title) in titles {
+            XCTAssertEqual(make(idle()).windowTitle(for: id, read: true), title, id)
+            XCTAssertEqual(make(idle()).windowTitle(for: id, read: false), "ResticBar", id)
+        }
+        XCTAssertEqual(make(idle()).windowTitle(for: nil, read: true), "ResticBar")
+        // Wrong settings are shown whatever it was opened with.
+        XCTAssertEqual(make(StatusInputs(settings: .wrong(["x"]))).windowTitle(for: "failure-home", read: true), "Settings File")
+    }
+
+    /// A window without rows is as big as its text, and one that says that all is over has a sign of its own.
+    func testWhichDetailsHaveRowsAndWhichAreOver() {
+        var inputs = idle()
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .unreadable, unreadable: 2), "containers": failure("containers", .locked)])
+        inputs.server = server([prune])
+        inputs.lastResults = ["home": resultWithApplesOwn("home", 2)]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.problems.map { $0.detail.hasRows }, [true, false])
+        XCTAssertEqual(menu.serverLine?.detail.hasRows, true)
+        XCTAssertEqual(menu.applesOwnLines.first?.detail.hasRows, true)
+        inputs.settings = .wrong(["a mistake"])
+        XCTAssertEqual(make(inputs).problems.first?.detail.hasRows, true)
+
+        XCTAssertTrue(make(idle()).details(for: "failure-home", read: true).isOver)
+        XCTAssertFalse(make(idle()).details(for: "server", read: true).isOver)
+        XCTAssertFalse(menu.details(for: "failure-home", read: true).isOver)
+        XCTAssertFalse(menu.details(for: "failure-home", read: false).isOver)
+        var running = idle()
+        running.liveRuns = [run("home", .running)]
+        XCTAssertFalse(make(running).details(for: "overdue-home", read: true).isOver)
+    }
+
+    /// While a click waits for the first read, the window has no identifier yet.
+    func testDetailsBeforeAnythingIsKnown() {
+        XCTAssertEqual(MenuState.starting.details(for: nil, read: false), .reading)
+        XCTAssertEqual(MenuState.starting.details(for: "failure-home", read: false), .reading)
+    }
+
+    /// A click on a notification: the set's failure, then its overdue backup, else what the notification was about.
+    func testWhatAClickOnANotificationOpens() {
+        var inputs = idle()
+        XCTAssertEqual(make(inputs).detailID(set: "home", overdue: false), "failure-home")
+        XCTAssertEqual(make(inputs).detailID(set: "home", overdue: true), "overdue-home")
+        inputs.late = [overdue("home")]
+        XCTAssertEqual(make(inputs).detailID(set: "home", overdue: false), "overdue-home")
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .locked)])
+        XCTAssertEqual(make(inputs).detailID(set: "home", overdue: true), "failure-home")
+        XCTAssertEqual(make(inputs).detailID(set: "containers", overdue: true), "overdue-containers")
+    }
+
+    // MARK: - the log's line, word for word
+
+    /// The line of the log is searched for by its words, so it stays as it is whatever the menu looks like.
+    func testTheLogsLineWordForWord() {
+        var inputs = idle()
+        inputs.settings = .ok(madeUpSettings(unscheduled: ["containers"]))
+        inputs.jobs = jobs(home: (true, .enabled), containers: (false, .requiresApproval))
+        inputs.alerts = AlertsState(sets: ["home": failure("home", .unreadable, unreadable: 2)])
+        inputs.late = [overdue("home")]
+        inputs.server = server([prune, restore], missing: ["full-read"], askFailed: "2026-01-07T11:56:00Z")
+        inputs.lastResults = ["home": resultWithApplesOwn("home", 1)]
+        inputs.notes = [MenuState.notificationsOffText]
+        XCTAssertEqual(make(inputs).logLine, "menu: problem | Home: today 11:00 | Containers: yesterday 12:30 "
+            + "| ! ResticBar's background activity is switched off in System Settings | ! Home: 2 files couldn't be read | ! Home: a backup is overdue "
+            + "| ! Server: no check called full-read | Server: 2 of 3 checks passed, today 08:34 | Home: 1 of Apple's own files wasn't backed up "
+            + "| Containers has no schedule: nothing starts it by itself | Notifications are switched off for ResticBar "
+            + "| Server: no answer from Healthchecks since today 11:56 | Back Up Now | Pause for… 1")
+    }
+
+    func testTheErrorOfOpeningAtLoginIsCut() {
+        XCTAssertEqual(MenuState.loginItemNote(error: "Operation not permitted"), "ResticBar couldn't be set to open at login: Operation not permitted")
+        XCTAssertEqual(MenuState.loginItemNote(error: String(repeating: "x", count: 80)), "ResticBar couldn't be set to open at login: " + String(repeating: "x", count: 80))
+        XCTAssertEqual(MenuState.loginItemNote(error: String(repeating: "x", count: 81)), "ResticBar couldn't be set to open at login: " + String(repeating: "x", count: 80) + "…")
     }
 }
