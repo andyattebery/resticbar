@@ -47,6 +47,10 @@ final class SizesTests: XCTestCase {
         // A little more is what every folder has that macOS compresses.
         XCTAssertEqual(EntrySize(entry: "", kind: .measured, used: 2_000_000, claimed: 3_900_000).words, "2.0 MB")
         XCTAssertEqual(EntrySize(entry: "", kind: .measured, used: 0, claimed: 1_900_000).words, "0 bytes")
+        // The same through its folder.
+        let folder = measure((file as NSString).deletingLastPathComponent)
+        XCTAssertGreaterThan(folder.claimed, 10 * folder.used)
+        XCTAssertGreaterThan(folder.used, 0)
     }
 
     func testAHardLinkCountsOnce() throws {
@@ -65,6 +69,29 @@ final class SizesTests: XCTestCase {
     }
 
     /// The permissions say that these can be read, and a backup fails on them all the same. Apple's own don't make it fail.
+    /// The permission bits allow it, and an access list doesn't.
+    func testAFileThatAnAccessListForbids() throws {
+        let before = measure(data + "/a")
+        let chmod = Process()
+        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        chmod.arguments = ["+a", "everyone deny read", data + "/a/one"]
+        try chmod.run()
+        chmod.waitUntilExit()
+        XCTAssertEqual(chmod.terminationStatus, 0)
+        XCTAssertEqual(measure(data + "/a").unreadable, before.unreadable + 1)
+        XCTAssertEqual(measure(data + "/a/one").unreadable, 1)
+        XCTAssertEqual(measure(data + "/a").used, before.used)
+    }
+
+    /// More files than one answer holds.
+    func testAFolderWithManyFiles() throws {
+        let folder = data + "/many"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        for n in 1...5000 { FileManager.default.createFile(atPath: folder + "/a file with a long name, so that the answer gets big \(n)", contents: Data("x".utf8)) }
+        XCTAssertEqual(measure(folder).claimed, 5000)
+        XCTAssertEqual(measure(folder).unreadable, 0)
+    }
+
     func testFilesThatMacOSKeepsClosed() throws {
         let folder = home.dataFolder.appendingPathComponent("closed"), apple = home.root.appendingPathComponent("Library/Containers/com.apple.made-up")
         for place in [folder, apple] { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
@@ -108,7 +135,8 @@ final class SizesTests: XCTestCase {
         var said: [String] = []
         XCTAssertEqual(Sizes.measure(json: try JSONEncoder().encode([data + "/a", "x"]), home: home.root.path) { said.append($0) }, 0)
         let read = try said.map { try JSONDecoder().decode(EntrySize.self, from: Data($0.utf8)) }
-        XCTAssertEqual(read, [measure(data + "/a"), EntrySize(entry: "x", kind: .anywhere)])
+        // As they are measured, not in the list's order.
+        XCTAssertEqual(read.sorted { $0.entry < $1.entry }, [measure(data + "/a"), EntrySize(entry: "x", kind: .anywhere)])
         XCTAssertEqual(Sizes.measure(json: Data("{}".utf8), home: home.root.path) { _ in }, 64)
     }
 
@@ -126,5 +154,27 @@ final class SizesTests: XCTestCase {
                        "How much more the next backup gets isn't known. What is on another disk or a network there is read as a whole.")
         XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .anywhere), EntrySize(entry: "a", kind: .measured, used: 5)], waiting: false), "The next backup gets at least 5 bytes more.")
         XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .missing)], waiting: false), "The next backup gets about 0 bytes more.")
+    }
+
+    /// The small ones don't wait for a big one, and there are never too many.
+    func testSeveralAreMeasuredAtOnce() {
+        let lock = NSLock()
+        var now = 0, most = 0, done: [String] = []
+        Sizes.each(["big"] + (1...12).map(String.init), atOnce: 3) { entry in
+            lock.withLock { now += 1; most = max(most, now) }
+            Thread.sleep(forTimeInterval: entry == "big" ? 0.6 : 0.03)
+            lock.withLock { now -= 1; done.append(entry) }
+        }
+        XCTAssertEqual(most, 3)
+        XCTAssertEqual(done.last, "big")
+        XCTAssertEqual(Set(done).count, 13)
+    }
+
+    func testEachEntryHasOneWholeLine() throws {
+        let entries = (1...60).map { "/not there/\($0)" }
+        var lines: [String] = []
+        XCTAssertEqual(Sizes.measure(json: try JSONEncoder().encode(entries), home: NSHomeDirectory()) { lines.append($0) }, 0)
+        XCTAssertEqual(Set(try lines.map { try JSONDecoder().decode(EntrySize.self, from: Data($0.utf8)).entry }), Set(entries))
+        XCTAssertEqual(lines.count, 60)
     }
 }

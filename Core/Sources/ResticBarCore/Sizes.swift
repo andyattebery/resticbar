@@ -64,8 +64,11 @@ public struct EntrySize: Codable, Equatable {
 
 /// Measures entries. It reads folders and no file, stays on the disk of the home folder, and has macOS download nothing.
 public enum Sizes {
+    /// How many entries are measured at the same time: a few big folders take most of the time, and the others don't wait for them.
+    static let atOnce = 6
+
     /// `resticbar-helper sizes`: a JSON list of entries comes in, and a line of JSON goes out for each as it is measured.
-    public static func measure(json: Data, home: String, say: (String) -> Void) -> Int32 {
+    public static func measure(json: Data, home: String, say: @escaping (String) -> Void) -> Int32 {
         guard let entries = try? JSONDecoder().decode([String].self, from: json) else {
             say("this isn't a list of entries")
             return Outcome.exitUsage
@@ -75,10 +78,22 @@ public enum Sizes {
         setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_UTILITY)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        for entry in entries {
-            if let line = try? encoder.encode(measure(entry, home: home)) { say(String(decoding: line, as: UTF8.self)) }
+        let lock = NSLock()
+        each(entries) { entry in
+            let size = measure(entry, home: home)
+            // One whole line after the other.
+            lock.withLock { if let line = try? encoder.encode(size) { say(String(decoding: line, as: UTF8.self)) } }
         }
         return 0
+    }
+
+    /// Starts them in their order, so many at once, and waits for all.
+    static func each(_ entries: [String], atOnce: Int = Sizes.atOnce, _ body: @escaping (String) -> Void) {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = atOnce
+        queue.qualityOfService = .userInitiated
+        for entry in entries { queue.addOperation { body(entry) } }
+        queue.waitUntilAllOperationsAreFinished()
     }
 
     static func measure(_ entry: String, home: String) -> EntrySize {
@@ -137,40 +152,37 @@ public enum Sizes {
 
     /// Adds up what is at this place, and below it.
     private static func walk(_ place: String, _ home: String, _ size: inout EntrySize, _ links: inout Set<UInt64>) {
-        var paths: [UnsafeMutablePointer<CChar>?] = [strdup(place), nil]
-        defer { free(paths[0]) }
-        guard let tree = fts_open(&paths, FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR, nil) else { return }
-        defer { fts_close(tree) }
-        while let item = fts_read(tree) {
-            switch Int32(item.pointee.fts_info) {
-            case FTS_DP: continue
-            case FTS_DNR, FTS_ERR, FTS_NS:
-                size.unreadable += 1
-                continue
-            default: break
+        guard let status = status(of: place), status.st_flags & Sizes.dataless == 0 else { return }
+        guard status.st_mode & S_IFMT != S_IFDIR else {
+            var folders = [place]
+            while let folder = folders.popLast() {
+                if let below = Folder.read(folder, disk: status.st_dev, { count($0, home, &size, &links) }) { folders += below } else { size.unreadable += 1 }
             }
-            guard let status = item.pointee.fts_statp?.pointee else { continue }
-            if status.st_flags & Sizes.dataless != 0 {
-                // Only its name is on this Mac.
-                fts_set(tree, item, FTS_SKIP)
-                continue
-            }
-            if status.st_nlink > 1, status.st_mode & S_IFMT == S_IFREG, !links.insert(UInt64(status.st_ino)).inserted { continue }
-            size.used += Int(status.st_blocks) * 512
-            if status.st_mode & S_IFMT == S_IFREG {
-                size.claimed += Int(status.st_size)
-                let path = String(cString: item.pointee.fts_path)
-                if access(item.pointee.fts_accpath, R_OK) != 0 {
-                    size.unreadable += 1
-                } else if let protection = FileProtection.protectionClass(ofFileAt: path), ProtectedFiles.closedClasses.contains(protection),
-                          !ProtectedFiles.isApplesOwn(path: path, home: home, folders: []) {
-                    // The permissions say nothing of these. Apple's own don't make a backup fail.
-                    if protection == 6 { size.unreadable += 1 } else { size.closedAtTimes += 1 }
-                }
-            }
+            return
+        }
+        size.used += Int(status.st_blocks) * 512
+        guard status.st_mode & S_IFMT == S_IFREG else { return }
+        size.claimed += Int(status.st_size)
+        judge(place, isReadable: access(place, R_OK) == 0, protection: FileProtection.protectionClass(ofFileAt: place), home, &size)
+    }
+
+    private static func count(_ file: Folder.File, _ home: String, _ size: inout EntrySize, _ links: inout Set<UInt64>) {
+        if file.links > 1, !links.insert(file.id).inserted { return }
+        size.used += file.used
+        size.claimed += file.claimed
+        judge(file.path, isReadable: file.isReadable, protection: file.protection, home, &size)
+    }
+
+    /// Whether a backup could read the file.
+    private static func judge(_ path: @autoclosure () -> String, isReadable: Bool, protection: Int?, _ home: String, _ size: inout EntrySize) {
+        if !isReadable {
+            size.unreadable += 1
+        } else if let protection, ProtectedFiles.closedClasses.contains(protection), !ProtectedFiles.isApplesOwn(path: path(), home: home, folders: []) {
+            // The permissions say nothing of these. Apple's own don't make a backup fail.
+            if protection == 6 { size.unreadable += 1 } else { size.closedAtTimes += 1 }
         }
     }
 
     /// SF_DATALESS: macOS has the file elsewhere and would fetch it.
-    private static let dataless: UInt32 = 0x4000_0000
+    static let dataless: UInt32 = 0x4000_0000
 }
