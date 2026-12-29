@@ -1,7 +1,7 @@
 #!/bin/bash
 # The stand-in for restic in the tests. A test copies it to a temporary folder as "restic" and puts files
-# beside it. The restic command is the first argument that is backup, unlock or snapshots; any other call
-# counts as "other". For that command:
+# beside it. The restic command is the first argument that is backup, unlock or snapshots, or the very first one when
+# that is ls, find, diff, dump or restore; any other call counts as "other". For that command:
 #   calls.log         every call appends its arguments here, one line for each call
 #   given.log         every call appends what came in descriptors 3 and 4, the repository's address and its password
 #   <command>.stdout  printed to stdout
@@ -10,6 +10,8 @@
 #                     waits until it gets SIGINT, appends INT to calls.log and exits 130
 #   <command>.kill    if it exists: the stand-in ends itself with SIGKILL after printing
 #   <command>.exit    the exit code; 0 if the file isn't there
+#   <command>.run     if it exists: a bash script that is run first, with the stand-in's own arguments
+# For the n-th call of a command, a file called <command>.<n>.stdout and so on comes before the one without a number.
 DIR=$(cd "$(dirname "$0")" && pwd)
 CMD=other
 for a in "$@"; do
@@ -17,16 +19,23 @@ for a in "$@"; do
     backup|unlock|snapshots) CMD=$a; break ;;
   esac
 done
+case ${1:-} in
+  ls|find|diff|dump|restore) CMD=$1 ;;
+esac
 echo "$*" >> "$DIR/calls.log"
+echo x >> "$DIR/$CMD.count"
+N=$(wc -l < "$DIR/$CMD.count" | tr -d ' ')
+own() { if [ -f "$DIR/$CMD.$N.$1" ]; then echo "$DIR/$CMD.$N.$1"; else echo "$DIR/$CMD.$1"; fi; }
 if [ -e /dev/fd/3 ] || [ -e /dev/fd/4 ]; then echo "$(cat /dev/fd/3) $(cat /dev/fd/4)" >> "$DIR/given.log"
 else echo nothing >> "$DIR/given.log"; fi
-[ -f "$DIR/$CMD.stderr" ] && cat "$DIR/$CMD.stderr" >&2
-if [ -f "$DIR/$CMD.hold" ]; then
-  [ -f "$DIR/$CMD.stdout" ] && head -1 "$DIR/$CMD.stdout"
+[ -f "$(own run)" ] && /bin/bash "$(own run)" "$@"
+[ -f "$(own stderr)" ] && cat "$(own stderr)" >&2
+if [ -f "$(own hold)" ]; then
+  [ -f "$(own stdout)" ] && head -1 "$(own stdout)"
   trap 'echo INT >> "$DIR/calls.log"; exit 130' INT
   while :; do sleep 0.1; done
 fi
-[ -f "$DIR/$CMD.stdout" ] && cat "$DIR/$CMD.stdout"
-[ -f "$DIR/$CMD.kill" ] && kill -KILL $$
-if [ -f "$DIR/$CMD.exit" ]; then exit "$(cat "$DIR/$CMD.exit")"; fi
+[ -f "$(own stdout)" ] && cat "$(own stdout)"
+[ -f "$(own kill)" ] && kill -KILL $$
+if [ -f "$(own exit)" ]; then exit "$(cat "$(own exit)")"; fi
 exit 0

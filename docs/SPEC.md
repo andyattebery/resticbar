@@ -18,6 +18,8 @@ How the code does this is in [ARCHITECTURE.md](ARCHITECTURE.md).
 | Cancel | yes |
 | Pause | yes |
 | It lists the backups | yes |
+| It reads a backup and restores from it, in the background program | yes |
+| The restore window | no |
 
 A change that builds a part changes its row.
 
@@ -47,7 +49,7 @@ A change that builds a part changes its row.
 ## The command line
 
 - The background program can be called in a terminal to run any restic command with the app's repository and password: list the backups, find a file, restore one.
-- In the first version this is how files are restored.
+- In the first version this is how files are restored. "It reads a backup and restores from it" is what the restore window will use.
 - restic gets the address and the password from the background program directly: neither is in a file, in restic's arguments or in its environment.
 - It works where the login keychain is open, as in a terminal on the Mac itself. Over ssh the keychain is usually locked, and the command is refused.
 
@@ -171,6 +173,34 @@ A menu bar item with a menu, and windows behind it:
 - A window with every backup the repository has under the settings' host name: its time, its set, and what it stored.
 - Not in the first version: browsing a backup and restoring from it.
 
+## It reads a backup and restores from it
+
+The background program can do what a window for getting files back needs. The window isn't built, so for now these are commands for a terminal.
+
+- **It reads a backup:** what is in a folder of it; everything whose name holds a text, without regard to case or to how an accent is written; each version of one file that the backups hold; what is new, changed and gone from one backup to another; and one file's content, into a new file. None of these waits while the repository is locked. A search ends at 5,000 hits in a backup, and says so.
+- **Before a restore it says what would happen:** how many files are missing on the Mac, are there unchanged, or are there and different, with the names of those; what is there and not in the backup; and what it will leave alone.
+- **A restore brings back what is missing.** Into a new folder it restores everything that was selected. Into a folder that exists it restores what isn't there.
+- **It replaces a file only when it is told to, by name,** and only if a backup that is named with it holds that file exactly as it is on the Mac now: the same size, the same date of last change, and nothing else about it changed since, its tags and permissions included. A file that doesn't pass is left alone and named.
+- **In a folder that exists no file is ever half written.** The files are restored beside it first and checked there, and then each is moved to its place in one step. A restore that is stopped leaves each file as the old one or the new one. In a new folder a restore that is stopped can leave a file half written.
+- Files that were restored are compared with the backup.
+- A folder that exists keeps its permissions, its tags and its dates, but for the date that it was last changed when something is put into it.
+- While a restore runs, the Mac is kept awake on mains power. While the repository is locked, it waits as long as a backup would. One restore runs at a time.
+
+**It never:**
+- removes a file, a link or a folder of the owner's, other than the version of a file that it replaced, which the named backup holds. A version that can't be recognised as that one any more is kept, and the restore says where. From then on nothing in that folder is removed but that version;
+- restores over something of another kind, such as a file where the backup has a folder. That is left alone, with everything below it, and named. So is a link that is there and points elsewhere;
+- restores into `~/Library`, or over a folder that holds it: apps keep the files there open, and an old one beside newer ones does harm;
+- starts a restore whose dry run names anything but what was selected.
+
+**Limits:**
+- restic doesn't store a file's creation date, its locked and hidden flags, or access control lists, and it doesn't give a link its date back.
+- A program that has a file open while it is replaced goes on writing into the old version. What it writes after the last look is lost.
+- A file with a second name (a hard link) is replaced under the one name.
+- A folder that exists needs a disk that can move a file without overwriting and exchange two files in one step, as Apple's own format can. On any other disk only a new folder can be restored to.
+- A search, a file's versions and a comparison don't see a folder that restic can't load, and then say that they are incomplete.
+- A comparison goes by content. It doesn't name a file whose tags, permissions or date alone changed, or a link that points elsewhere.
+- Two files of a backup whose names differ in a way that the Mac's disk doesn't tell apart, such as `a.txt` and `A.txt`, aren't restored together: both are named as failed.
+
 ## Permissions
 
 - **Full Disk Access** is granted to the app, once, by the owner in System Settings. macOS has no way to grant it from a script. The background program has the app's access, and restic inherits it from the background program. So a new version of restic changes nothing, and nothing has to sign restic.
@@ -223,4 +253,4 @@ Each gets a specification of its own first. The first is first. The order of the
 - The repository's server then has to answer on the local network as well.
 
 ### A restore window
-- Browse a backup, and restore a file or a folder into a new folder.
+- Browse a backup, search it, and restore from it. What the background program does for it is in "It reads a backup and restores from it".

@@ -1,0 +1,1 @@
+{"message_type":"exit_error","code":11,"message":"unable to create lock in backend: repository is already locked exclusively by PID 47943 on example-mac by alex (UID 501, GID 20)\nlock was created at 2026-12-28 23:04:12 (2.524961s ago)\nstorage ID e25019a9\nthe `unlock` command can be used to remove stale locks"}

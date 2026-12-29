@@ -44,6 +44,16 @@ public final class ChildProcess {
     /// Runs the program to its end, and hands each line of its stdout and stderr to the caller as it comes.
     /// The two handlers are called from two threads, never at the same time as each other.
     public func run(onStdout: @escaping (String) -> Void, onStderr: @escaping (String) -> Void) -> End {
+        run(readStdout: { descriptor, lock in ChildProcess.readLines(from: descriptor) { line in lock.withLock { onStdout(line) } } }, onStderr: onStderr)
+    }
+
+    /// The same for a program whose stdout isn't lines: its bytes come in pieces, as they are read.
+    public func run(onStdoutBytes: @escaping (UnsafeRawBufferPointer) -> Void, onStderr: @escaping (String) -> Void) -> End {
+        run(readStdout: { descriptor, lock in ChildProcess.readPieces(from: descriptor) { piece in lock.withLock { onStdoutBytes(piece) } } },
+            onStderr: onStderr)
+    }
+
+    private func run(readStdout: @escaping (Int32, NSLock) -> Void, onStderr: @escaping (String) -> Void) -> End {
         guard let out = Channel() else { return .notStarted(ChildProcess.words(errno)) }
         guard let err = Channel() else {
             let error = errno
@@ -60,14 +70,13 @@ public final class ChildProcess {
         close(err.writeEnd)
         let handlerLock = NSLock()
         let readers = DispatchGroup()
-        for (channel, handler) in [(out, onStdout), (err, onStderr)] {
+        let readStderr = { (descriptor: Int32, lock: NSLock) in
+            ChildProcess.readLines(from: descriptor) { line in lock.withLock { onStderr(line) } }
+        }
+        for (channel, reader) in [(out, readStdout), (err, readStderr)] {
             readers.enter()
             Thread.detachNewThread {
-                ChildProcess.readLines(from: channel.readEnd) { line in
-                    handlerLock.lock()
-                    handler(line)
-                    handlerLock.unlock()
-                }
+                reader(channel.readEnd, handlerLock)
                 close(channel.readEnd)
                 readers.leave()
             }
@@ -204,22 +213,31 @@ public final class ChildProcess {
 
     private static func words(_ error: Int32) -> String { String(cString: strerror(error)) }
 
-    private static func readLines(from descriptor: Int32, _ body: (String) -> Void) {
-        var buffer = Data()
+    private static func readPieces(from descriptor: Int32, _ body: (UnsafeRawBufferPointer) -> Void) {
         var chunk = [UInt8](repeating: 0, count: 65536)
         while true {
             let count = read(descriptor, &chunk, chunk.count)
             if count == -1, errno == EINTR { continue }
             if count <= 0 { break }
-            buffer.append(contentsOf: chunk[0..<count])
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = buffer.subdata(in: buffer.startIndex..<newline)
-                buffer.removeSubrange(buffer.startIndex...newline)
-                body(String(decoding: line, as: UTF8.self))
-            }
+            chunk.withUnsafeBytes { body(UnsafeRawBufferPointer(rebasing: $0[0..<count])) }
         }
-        if !buffer.isEmpty {
-            body(String(decoding: buffer, as: UTF8.self))
+    }
+
+    private static func readLines(from descriptor: Int32, _ body: (String) -> Void) {
+        // The line that isn't whole yet. Only a new piece is searched for its end: a line can be very long.
+        var begun: [UInt8] = []
+        readPieces(from: descriptor) { piece in
+            var rest = piece[...]
+            while let newline = rest.firstIndex(of: 0x0A) {
+                begun.append(contentsOf: rest[..<newline])
+                body(String(decoding: begun, as: UTF8.self))
+                begun.removeAll(keepingCapacity: true)
+                rest = rest[(newline + 1)...]
+            }
+            begun.append(contentsOf: rest)
+        }
+        if !begun.isEmpty {
+            body(String(decoding: begun, as: UTF8.self))
         }
     }
 }

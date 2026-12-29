@@ -26,17 +26,20 @@ public struct SystemPowerSource: PowerSource {
 }
 
 public final class SystemKeepAwake: KeepAwake {
-    public static let assertionName = "ResticBar backup"
+    private let name: String
     private var assertion: IOPMAssertionID = 0
     private var held = false
 
-    public init() {}
+    /// `name` is what macOS lists it under.
+    public init(name: String = "ResticBar backup") {
+        self.name = name
+    }
 
     public func begin() {
         guard !held else { return }
         let result = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                                                  IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                                 SystemKeepAwake.assertionName as CFString, &assertion)
+                                                 name as CFString, &assertion)
         held = result == kIOReturnSuccess
     }
 

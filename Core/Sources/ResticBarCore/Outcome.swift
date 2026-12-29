@@ -43,7 +43,11 @@ public enum Outcome: String, Codable, Equatable {
     public static let exitNoFullDiskAccess: Int32 = 40
     public static let exitBadSettings: Int32 = 41
     public static let exitKeychain: Int32 = 42
+    /// A restore, or a file that was asked for, that wouldn't be safe or right.
+    public static let exitRefused: Int32 = 43
     public static let exitUsage: Int32 = 64
+    /// restic's own for a run that was stopped with SIGINT.
+    static let exitCancelled: Int32 = 130
 
     /// What `resticbar-helper run` exits with. `resticExitCode` is nil when restic didn't run or a signal ended it.
     public func helperExitCode(resticExitCode: Int32?) -> Int32 {

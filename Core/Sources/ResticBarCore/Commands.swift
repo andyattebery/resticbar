@@ -16,6 +16,14 @@ public enum Commands {
         resticbar-helper check-settings       says what is wrong with the saved settings, and which key the keychain doesn't give
         resticbar-helper checks               asks Healthchecks for the server's checks, and prints them as JSON
         resticbar-helper silence              one round of work on the silence of a pause
+        resticbar-helper list <backup> <path>…       what is in these folders of a backup
+        resticbar-helper search <text> <backup>…     what has the text in its name, one backup after the other
+        resticbar-helper versions <file> <backup>…   the file as each of these backups has it
+        resticbar-helper compare <older> <newer>     what is new, changed and gone from one backup to another
+        resticbar-helper fetch <backup> <file> <size> <target>
+                                              one file's content into a new file
+        resticbar-helper restore check        says what the restore on its input, as JSON, would do
+        resticbar-helper restore write        does the restore on its input, as JSON
         resticbar-helper version
         """
 
@@ -90,9 +98,46 @@ public enum Commands {
         return code(end, say: say)
     }
 
+    /// The commands that read a backup or restore from one. nil: a wrong call, and nothing was started.
+    /// `input` is read only by `restore`.
+    public static func backup(arguments: [String], input: () -> Data, locations: Locations, secrets: SecretStore, lines: LineWriter,
+                              cancellation: Cancellation, environment: [String: String]? = nil,
+                              complain: @escaping (String) -> Void = toStderr) -> Int32? {
+        guard let call = BackupCall(arguments: arguments) else { return nil }
+        // Nobody reads: what is running is stopped.
+        lines.onGone = { cancellation.cancel() }
+        guard let settings = settings(locations: locations, say: complain) else { return Outcome.exitBadSettings }
+        var request: RestoreRequest?
+        if case .restore = call {
+            do {
+                request = try RestoreRequest.read(input())
+            } catch {
+                complain((error as? RestoreRequest.Wrong)?.why ?? error.localizedDescription)
+                return Outcome.exitUsage
+            }
+        }
+        guard let access = access(secrets, complain: complain) else { return Outcome.exitKeychain }
+        let session = ResticSession(settings: settings, access: access, environment: environment, cancellation: cancellation, lines: lines, complain: complain)
+        let reading = BackupReading(session: session)
+        let code: Int32
+        switch call {
+        case .list(let backup, let paths): code = reading.list(backup: backup, paths: paths)
+        case .search(let text, let backups): code = reading.search(text: text, backups: backups)
+        case .versions(let file, let backups): code = reading.versions(file: file, backups: backups)
+        case .compare(let older, let newer): code = reading.compare(older: older, newer: newer)
+        case .fetch(let backup, let file, let size, let target): code = reading.fetch(backup: backup, file: file, size: size, target: target)
+        case .restore(let writes):
+            let run = RestoreRun(request: request!, session: session, locations: locations)
+            return writes ? run.write() : run.check()
+        }
+        // The last lines can have been the ones that nobody read.
+        return code == 0 && cancellation.isCancelled ? Outcome.exitCancelled : code
+    }
+
     /// The line on this process's stderr.
     public static func toStderr(_ text: String) {
-        FileHandle.standardError.write(Data((text + "\n").utf8))
+        // Not with `FileHandle`, which ends the process when nobody reads any more.
+        _ = LineWriter.write(Data((text + "\n").utf8), to: STDERR_FILENO)
     }
 
     private static func access(_ secrets: SecretStore, complain: (String) -> Void) -> RepositoryAccess? {
@@ -125,6 +170,45 @@ public enum Commands {
         case .notStarted(let why):
             say("restic could not be started: \(why)")
             return 1
+        }
+    }
+}
+
+/// One of the calls that read a backup or restore, with its arguments checked.
+enum BackupCall: Equatable {
+    case list(backup: String, paths: [String])
+    case search(text: String, backups: [String])
+    case versions(file: String, backups: [String])
+    case compare(older: String, newer: String)
+    case fetch(backup: String, file: String, size: Int, target: String)
+    case restore(writes: Bool)
+
+    init?(arguments: [String]) {
+        guard let command = arguments.first else { return nil }
+        let rest = Array(arguments.dropFirst())
+        let areBackups = { (texts: ArraySlice<String>) in !texts.isEmpty && texts.allSatisfy(RestoreRequest.isBackup) }
+        switch command {
+        case "list":
+            let paths = rest.dropFirst().compactMap(PathText.clean)
+            guard areBackups(rest.prefix(1)), !paths.isEmpty, paths.count == rest.count - 1 else { return nil }
+            self = .list(backup: rest[0], paths: paths)
+        case "search":
+            guard let text = rest.first, !text.isEmpty, !text.utf8.contains(47), areBackups(rest.dropFirst()) else { return nil }
+            self = .search(text: text, backups: Array(rest.dropFirst()))
+        case "versions":
+            guard let file = rest.first.flatMap(PathText.clean), file != "/", areBackups(rest.dropFirst()) else { return nil }
+            self = .versions(file: file, backups: Array(rest.dropFirst()))
+        case "compare":
+            guard rest.count == 2, areBackups(rest[...]) else { return nil }
+            self = .compare(older: rest[0], newer: rest[1])
+        case "fetch":
+            guard rest.count == 4, areBackups(rest.prefix(1)), let file = PathText.clean(rest[1]), file != "/", let size = Int(rest[2]), size >= 0,
+                  let target = PathText.clean(rest[3]), target != "/" else { return nil }
+            self = .fetch(backup: rest[0], file: file, size: size, target: target)
+        case "restore":
+            guard rest == ["check"] || rest == ["write"] else { return nil }
+            self = .restore(writes: rest == ["write"])
+        default: return nil
         }
     }
 }

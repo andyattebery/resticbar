@@ -15,6 +15,8 @@ What the app does is in [SPEC.md](SPEC.md). This document says how.
 | The menu bar item's menu, the windows "Details" and "Pause Backups", an overdue backup, the Dock icon and menu bar while a window is open, the app's icon | yes |
 | The pause, and the silence in Grafana | yes |
 | The three web clients: Pushover, Healthchecks, Grafana | yes |
+| The helper's commands for a restore window: `list`, `search`, `versions`, `compare`, `fetch`, `restore` | yes |
+| The restore window, and a record of a running restore | no |
 
 "What has been shown to work" lists what has run on a Mac, and "Not run yet" lists what the design assumes without having run it.
 
@@ -81,6 +83,15 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 - `restic unlock` removes the lock of a restic that was killed, and leaves the lock of one that is alive.
 - While another restic holds an exclusive lock, a backup with `--retry-lock` waits, and goes on when the lock is released. If the lock stays, it ends with exit code 11 when the wait is over.
 - A destination that isn't reached: restic tries again for about 15 minutes, then ends with exit code 1.
+- `--include` and `find` take a name with `[`, `]`, `*`, `?` or `\` when each is escaped with `\`, and match that one item. 2,000 names in one call work, and so does a name with a line break.
+- `ls`, `find`, `diff`, `dump` and a dry run of `restore` work with `--no-lock` while another restic holds an exclusive lock.
+- A `restore` that gets SIGINT ends with exit code 130 and leaves no lock, and can leave a new file half written. When the reader of its output goes away, it dies and leaves its lock.
+- `restore --overwrite never` over a folder that exists: a missing hard link got the content of the Mac's edited file, whose date was changed, and an attribute of the folder was gone.
+- restic's `ctime` for a file is the Mac's, to the nanosecond, also in the 20th backup of it. Reading a file and renaming another one in its folder leave it alone.
+- A link is restored with today's date.
+
+**Moving a file**
+- On APFS `renameatx_np` with `RENAME_EXCL` answers "File exists" when something is there, under another spelling of the name too. With `RENAME_SWAP` size, date and inode go along with each file, and the change time is set anew. A file with the locked flag is refused.
 
 **The preferences**
 - A program in the app's `Contents/MacOS` has the app as its main bundle. `UserDefaults(suiteName:)` with the app's own identifier gives nil in both programs, with a warning in the log. `CFPreferencesCopyValue` with the identifier, for the current user and any host, gives the same values in both.
@@ -150,6 +161,7 @@ Core/                       the Swift package ResticBarCore
     fake-restic             the stand-in for restic
 scripts/
   record-fixtures.sh        makes a folder of made-up files and records restic's output over it
+  record-restore-fixtures.sh  makes a folder of made-up files and records what restic prints when it is read and restored
   record-grafana-fixtures.sh  starts a throwaway Grafana in Docker and records its answers about silences
   record-protected-fixture.sh  makes a file that macOS keeps closed, in a made-up folder, and records restic's output over it
   record-locked-screen-fixture.sh  makes two files that macOS closes with the screen, waits for the screen to be locked,
@@ -303,6 +315,14 @@ resticbar-helper secrets write        saves the passwords and keys on its input 
 resticbar-helper check-settings       says what is wrong with the saved settings, and which key the keychain doesn't give
 resticbar-helper checks               asks Healthchecks, and prints its answer as JSON. For the menu bar item
 resticbar-helper silence              one round of work on a pause's silence in Grafana. For the menu bar item
+resticbar-helper list <backup> <path>…    what is in these folders of a backup
+resticbar-helper search <text> <backup>…  what has the text in its name, one backup after the other
+resticbar-helper versions <file> <backup>…  the file as each of these backups has it
+resticbar-helper compare <older> <newer>  what is new, changed and gone from one backup to another
+resticbar-helper fetch <backup> <file> <size> <target>
+                                      one file's content into a new file
+resticbar-helper restore check        says what the restore on its input would do
+resticbar-helper restore write        does the restore on its input
 resticbar-helper version
 ```
 
@@ -312,11 +332,11 @@ What the commands about settings and secrets print, one on a line. No line has a
 - `secrets write`: `saved: <name>`, `unchanged: <name>`, `removed: <name>`, `could not save <name>: <why>`. A secret that can't be read, or that differs, is deleted, saved anew and read back. A name the app doesn't know, an empty text, or a missing `repository` or `password` is a wrong call, and changes nothing;
 - `check-settings`: `settings: ok`, or each mistake, or `the keychain doesn't give <name>: <why>`.
 
-The three that read their input end with the usage when that is a keyboard.
+`settings check`, `settings write`, `secrets write`, `restore check` and `restore write` read their input, and end with the usage when that is a keyboard.
 
 A line of `jobs status` is `<label>: file there, loaded, macOS: enabled`. macOS's word is one of `enabled`, `requires approval` (the owner switched the job off in System Settings), `not registered`, `not found`, `unknown`.
 
-Started in a terminal, the helper has the terminal's permissions, not the app's. That is enough for `restic`, `snapshots` and `jobs`, which read no protected folder. `run` is for launchd: in a terminal without Full Disk Access it reports the access as missing.
+Started in a terminal, the helper has the terminal's permissions, not the app's. That is enough for `restic`, `snapshots` and `jobs`, and for the commands that read a backup, which read no protected folder. `restore` reads and writes the folder it restores to, so for one that macOS protects the terminal needs Full Disk Access itself. `run` is for launchd: in a terminal without Full Disk Access it reports the access as missing.
 
 `restic <arguments…>` puts `--repository-file` and `--password-file` in front of the arguments, both naming a pipe, and adds nothing else, so a command that should see only this Mac's backups names the host itself. Ctrl-C is restic's to handle: the helper waits for it.
 
@@ -325,11 +345,13 @@ Started in a terminal, the helper has the terminal's permissions, not the app's.
 | Exit code | When |
 |---|---|
 | 0 | the command did its work. For `run`: the backup ended `ok`, was cancelled, or its set was being worked on already |
-| restic's own | `run` when restic failed, and `restic` and `snapshots` always. 1 if a signal ended restic |
+| restic's own | `run` when restic failed, `restic` and `snapshots` always, and the commands that read a backup or restore when restic failed. 1 if a signal ended restic or it couldn't be started, for a `fetch` whose content isn't of the size that was said or can't be written, and for a `restore write` in which a file failed though restic ended well |
 | 40 | `run` without Full Disk Access |
 | 41 | the settings are wrong, or have no set of the name `run` was given |
 | 42 | the keychain doesn't give a secret that the command needs, or `secrets write` couldn't save one |
-| 64 | a wrong call. The usage is printed, or what is wrong with the input of `secrets write` |
+| 43 | `restore` or `fetch` refused: it wouldn't be safe or right. A line says why |
+| 130 | `list`, `search`, `versions`, `compare`, `fetch` and `restore` when they were stopped, or when nobody reads what they print |
+| 64 | a wrong call. The usage is printed, or what is wrong with the input of `secrets write` or `restore` |
 
 78 isn't used: launchd itself reports it for a job it couldn't start.
 
@@ -388,7 +410,16 @@ restic backup --json --repository-file /dev/fd/3 --password-file /dev/fd/4 --hos
 restic unlock --repository-file /dev/fd/3 --password-file /dev/fd/4
 restic snapshots --json [--latest 1] --repository-file /dev/fd/3 --password-file /dev/fd/4 --host <host>
 restic --repository-file /dev/fd/3 --password-file /dev/fd/4 <the owner's own arguments…>
+
+restic ls --json --no-lock … [--recursive] <backup> <path>…
+restic find --json --no-lock … --ignore-case --snapshot <backup> *<text>*…
+restic find --json --no-lock … --snapshot <backup>… <path>…
+restic diff --json --no-lock … <older> <newer>
+restic dump --json --no-lock … <backup> <file>
+restic restore --json --verbose=2 --no-lock … --dry-run --overwrite if-changed|always --target <place> --include <item>… <backup>:<folder>
+restic restore --json --verbose=2 … --overwrite never --verify [--retry-lock <minutes>m] --target <folder> --include <item>… <backup>:<folder>
 ```
+In the last seven `…` stands for the two files of the repository.
 
 **How restic gets the two secrets.** `ChildProcess` makes a pipe for each, fills it and closes it for writing before it starts restic, which finds them as descriptors 3 and 4 and reads each once. It starts every program with `posix_spawn`: Foundation's `Process` hands over no more than three descriptors.
 - `POSIX_SPAWN_CLOEXEC_DEFAULT`: the child has only the descriptors that are named. All pipes have numbers from 10 on, so none of them is one of those that the child gets.
@@ -396,7 +427,7 @@ restic --repository-file /dev/fd/3 --password-file /dev/fd/4 <the owner's own ar
 - No process group of its own: Ctrl-C in a terminal reaches restic.
 - The end is waited for with `waitid` and `WNOWAIT`, and collected under the lock that `interrupt()` takes. So no signal goes to a number that macOS has given to another program meanwhile.
 
-The backup runs with `RESTIC_PROGRESS_FPS=1` in its environment, which gives one status line a second.
+The backup and the commands under "Reading a backup" and "A restore" run with `RESTIC_PROGRESS_FPS=1` in their environment, which gives one status line a second.
 
 **The state folder is left out of every backup,** whatever the settings' lists say: the helper rewrites `run-<set>.json` there twice a second during the run, and a file that vanishes while restic reads its folder makes the run end with exit code 3. It is given with `--iexclude`, not `--exclude`: restic puts the patterns of `--exclude` and of the exclude files into one list, where a later line that starts with `!` takes an earlier exclude back, and keeps those of `--iexclude` apart. `--iexclude` ignores the letters' case, as the Mac's own file system does. The pattern is the folder's full path with `\`, `*`, `?` and `[` each escaped by a `\`, code point by code point (`ResticCommand.literalPattern`), so it names that folder with what is in it and nothing else. restic tests a pattern against the path as it walks it and resolves no link, so the pattern matches when a set's path reaches the folder by the same route as the app's own home folder, which is the case for `~`. Nothing says so when it matches nothing.
 
@@ -439,6 +470,62 @@ Outcomes that don't come from restic: `no-full-disk-access`, `keychain-refused` 
 - **Whose a file is, is told by the name alone.** macOS doesn't say who made a file. A folder called `com.apple.…` can be inside another app's folder, where macOS itself keeps some, and a file of such a class below it counts as Apple's own.
 - `FileProtection` reads the class with `getattrlist` and `ATTR_CMN_DATA_PROTECT_FLAGS`, without opening the file and without following a link, and only for a regular file. The helper asks when restic reports the item.
 - A run's check for Full Disk Access comes before restic is started (step 6), so a file that is refused in a run that got this far isn't lost access.
+
+## Reading a backup
+
+`BackupReading`, over a `ResticSession`: restic with the two secrets, one `Cancellation` for all it starts, and the `LineWriter`. `BackupCall` checks the arguments. A backup is given by its identifier, 8 to 64 hexadecimal digits: `latest` can be a backup of another folder.
+
+Everything is printed as one JSON object in each line, a `HelperLine`, which the menu bar item reads with the same type. restic's own words, wrong settings and a refusing keychain go to stderr. `kind` is `file`, `folder`, `link` or `other`, `size` is there for a file alone, and `modified` is the time as restic wrote it.
+
+| Command | Its lines |
+|---|---|
+| `list` | `item` for each asked path and each thing directly in one, once; `absent` for an asked path that the backup doesn't have, about which restic says nothing |
+| `search` | `hit` as they are found; after each backup `searched` with `hits`, `more` when it ended early at 5,000, and `incomplete` when restic couldn't load a folder; `gone` in its place for a backup that the repository no longer has |
+| `versions` | `version` with its `backup`, `path`, `size` and `modified`; `gone` for a backup that the repository no longer has; after each start of restic `read`, with how many `backups` that were and `incomplete` |
+| `compare` | `change` with `new`, `changed` or `gone`, and the fields of an item: the newer backup's, or the older one's for `gone`; at the end `compared`, with `incomplete` |
+| `fetch` | `progress` at most twice a second, then `fetched` |
+
+- **None of them takes a lock** (`--no-lock`), so they work while a cleanup has the repository locked.
+- **A text to search for is taken as it is.** `\`, `*`, `?` and `[` are escaped, and both forms of an accent are asked for, since restic compares bytes. restic's `find` compares a pattern with every folder on a path, so whatever is in a folder of that name comes too: the helper keeps what has the text in its own name.
+- **`find` prints one array in one line,** each match when it is found. `MatchSplitter` takes it apart from the bytes, so hits show during the search and a big answer isn't held in memory. For a folder it can't load, restic prints text in between and ends with exit code 0.
+- **`versions` asks for 5 backups at a time.** One restic for many is much quicker than one for each, and each backup costs it memory. When one of them is gone, restic finds nothing in any: the helper then asks which are there, of any host and without a lock, names those that aren't, and asks for the rest again. In every line a backup has the identifier that the caller gave, also when that is only the beginning of the whole one.
+- **`compare`** gets only names from `restic diff`. Sizes and dates come from listings of the folders that hold the changes, in each of the two backups. Where a folder became a file, or a file a folder, restic doesn't say what was in the folder: the helper lists it.
+- **`fetch`** makes its target itself, new and for the owner alone, and never through a link. restic's `dump` writes an archive for a folder, so the caller says the file's size, and anything of another size is a failure. The file is removed when it isn't whole.
+- **When nobody reads any more,** as when the menu bar item was quit, the next line can't be written. The process ignores SIGPIPE, `LineWriter` notices, and restic gets SIGINT. Without that a restore's restic would die of SIGPIPE and leave its lock. A line that nobody reads makes the exit code 130, the last one too.
+
+## A restore
+
+`RestoreRequest` is one JSON object on the helper's input. A key that isn't known is a wrong call: a misspelt `replace` would make another restore.
+```json
+{"backup": "0123abcd", "items": ["~/Projects/notes"], "place": "~/Projects", "new": false,
+ "replace": ["~/Projects/notes/plan.md"], "before": "4567abcd"}
+```
+- Paths are whole ones. `~` only stands for the home folder in this example: the helper doesn't know it.
+- `items` are paths in the backup. The deepest folder that holds all of them is the one that `place` stands for.
+- `new` says whether `place` is a new folder. It must not exist then, and has to otherwise.
+- `replace` names files on the Mac, and `before` the backup that holds them. Without the two, what is missing is restored and nothing is replaced.
+
+**`RestorePlan` works out what would happen,** for `restore check` and again for `restore write`. It writes nothing.
+1. `LibraryRule`: refused when an item's place is `~/Library`, inside it, or holds it. By device and inode, so that neither a link nor another spelling gets around it.
+2. `ls --recursive` says what is selected.
+3. `lstat` says what is at each place, from `place` down, so that a link on the way counts too. Something of another kind is left alone with everything below it. A socket is too: restic can't make one.
+4. restic's dry run with `--overwrite if-changed` has to name everything that is selected, and nothing else but the folders on the way. A line or an action that the app doesn't know is a refusal too. It also says which files differ by their content. A second name of a file, and one that can't be read, it doesn't compare: size and date decide then. A link is compared by where it points, which only `find` prints.
+
+`restore check` prints `different`, `kept` and `leftAlone` for each such thing, and `counts` of files and links. What is `kept` is found by reading the folders that both have, by inode and name together, so that a name in other letters isn't taken for another file.
+
+**restic never writes into a folder that exists.** `--overwrite never` looks once whether a file is there and opens it later without looking again. A missing file that is a hard link of one that is there is linked to the Mac's file, whatever that holds by now. A file or a link where the backup has a folder is deleted. And an existing folder loses every attribute the backup doesn't have. So `restore write` does this:
+1. **What to bring:** without `replace` the topmost thing that is missing on each way, by name; with it, only those files. Each of them has to be in `before` with the size, the date and the change time (`ctime`) it has now, to the nanosecond, under the path that the Mac's own listing gives it. No program can set a change time back. `before` is asked once more when restic has ended: restic can have waited for the very cleanup that removed it. If it can't be read then, nothing is replaced. A file with a locked flag can't be moved, and is left alone.
+2. **`SetAside`** makes a folder of its own: in `state/restoring/`, which no backup reads, or, when `place` is on another disk, a hidden one in `place`. A disk that can't do both kinds of move is refused (`volumeSupportsExclusiveRenaming`, `volumeSupportsSwapRenaming`).
+3. **restic restores into it,** with `--verify`. After any error it ends without that check, so the helper has a dry run with `--overwrite always` compare the files, and trusts only what that calls unchanged. A file that restic named in an error, that is absent, or has another size, is `failed` and taken out. So are two files whose names the disk can't tell apart: there is one file, and nobody knows which. restic's own count isn't used: it counts a file that couldn't be written. Without restic's `summary` line, or after a stop, nothing is moved.
+4. **The list of moves,** `state/restoring/<name>.json`, is on the disk itself (`F_FULLFSYNC`) before the first exchange: for each file its place, its size, date, change time and inode, the inode of the new file, and `before`.
+5. **The moves.** First the disk is made to write what restic restored (`sync_volume_np`), or a power cut could leave a moved file without its content. A disk that refuses gets nothing moved. Before each move the place has to be the folder that was opened at the start, in case it was moved away. The folder a thing goes to is opened from `place` down one part at a time, never through a link. What is missing is moved with `RENAME_EXCL`: macOS refuses when something is there by now. A file to be replaced is looked at once more and exchanged with the new one, with `RENAME_SWAP`. What came out is looked at again, and if it isn't the noted file, the two are exchanged back. That second look leaves out the change time, which the exchange itself sets, for every name that the file has.
+6. **Clearing up.** At a replaced file's place in the folder set aside, only the new file or the noted old one is removed, each told by its size, date and inode, looked at right before, and not before the disk has written the moves. Anything else was saved by a program in that instant: it stays, and a line `keptAside` says where. From then on the folder is its owner's, who may have put more into it: the next restore removes nothing there but such a noted file.
+
+A helper that was killed leaves the folder and its list. The next `restore write` clears it by the list. By then a cleanup may have removed `before`, and the old version would be the last copy: it goes only if `before` still has it. A folder without a readable list isn't touched, and a line `leftover` names it. `state/restore.lock` lets one `restore write` run at a time.
+
+**Into a new folder** restic writes by itself. The helper makes the folder with `mkdir`, which fails when it is there by now, since restic can wait hours for a lock. It also makes the one folder above it, and no more.
+
+**What `restore write` prints:** `phase` (`preparing`, `waiting`, `restoring`, `checking`, `moving`), said again every 5 seconds, which is how an app that is gone is noticed while restic waits and prints nothing; `progress`; `keptAside` and `leftover`; at the end a `result` for each file (`failed`, `unfinished`, `leftAlone`, `replaced`, `restored`, in this order) and one `end` with their counts. When restic never began, as with a repository that stayed locked, there is only its exit code. `why` of something left alone is `otherKind`, `link`, `unreadable`, `cantBeRestored`, `appeared`, `changedMeanwhile`, `notInTheBackupBefore`, `locked`, `gone` or `unchanged`. A restore that went to its end or was refused is one line in the helper's log, and so is each version that was kept aside.
 
 ## The state files
 
@@ -508,11 +595,14 @@ All in `~/Library/Application Support/ResticBar/state/`, all JSON, with times as
 
 `posted.json`: `{"number": 7}`. A number above the highest in `notifications.json` counts for nothing: that file was lost and its numbers began again.
 
-Five more files are empty and exist to be locked with `flock`:
+`restoring/` holds what a restore sets aside, and its lists of moves ("A restore"). It is there after the first restore, and empty while none runs.
+
+Six more files are empty and exist to be locked with `flock`:
 - `run-<set>.lock`: held by the helper for as long as it works on the set. The menu bar item asks whether it is held (`FileLock.isHeld`: it makes no file, and lets go at once if it gets the lock). Held with a `run-<set>.json`: the run is live. Not held: a `run-<set>.json` is left over from a killed run; it isn't shown, and the helper's next run records it as interrupted. Held without a `run-<set>.json`: the helper is at its very start, or has written its result and is still asking the repository.
 - `run.lock`: held by the one helper that may run restic now.
 - `silence.lock`: held by the one process that is talking to Grafana about the pause's silences. Another one skips its turn.
 - `phone.lock`: held by the one helper that is sending to Pushover. Another one skips its turn.
+- `restore.lock`: held by the one helper that restores. Another one is refused.
 - `.lock`: held for a moment around every change to a file that more than one process writes: `repository.json`, `alerts.json` and `notifications.json`, which the helpers of two sets can write at the same time, and `pause.json`, which both programs write. It is never held during a request to a service. A process waits for it for 30 seconds at most and then goes on without it: a helper that never ends is never started again. `AlertPolicy` and `Snapshots` note that in the log. Nothing waits for it where there is no pause file, so not before the state folder exists either.
 
 ## The menu bar item
@@ -740,8 +830,14 @@ All three are in the core and go through `WebTransport`, so a test passes a stan
   - `settings` and `secrets` against stand-ins for the preferences and the keychain (`FakePreferences`, `FakeSecrets`, both in memory), and a run with each way the keychain can refuse. **No test reaches the real ones,** and none can by leaving something out: neither is a default anywhere in the core;
   - `ChildProcess` with its pipes and signals, and the real restic with its address and password in the pipes, in a temporary folder with restic's cache in it. That one is skipped where restic isn't installed;
   - that after a whole run no key is in any file.
-- **`fake-restic`** is a script that a test copies to a temporary folder as `restic`, with files beside it. For the restic command it is called with (`backup`, `unlock`, `snapshots`, or `other`) it prints `<command>.stdout` and `<command>.stderr`, and exits with the number in `<command>.exit`. It appends every call's arguments to `calls.log`, and what came in descriptors 3 and 4 to `given.log`. If `<command>.hold` exists it prints one line, waits for SIGINT and exits 130. If `<command>.kill` exists it ends itself with SIGKILL.
+- The commands for a restore window:
+  - `BackupItem`, `MatchSplitter` and `RestoreOutcome` against recorded output, the search's answer cut at every byte;
+  - `BackupReading`, `RestorePlan` and `RestoreRun` against `fake-restic`, which "restores" by copying a folder that the test made;
+  - `SetAside` on the real disk, with a file that is changed, saved anew or removed between any two steps of an exchange, and with a helper that is killed after each;
+  - the whole of it with the real restic: a new folder that is an exact copy, a folder with everything that can stand in the way, where checksum, date, permissions and tags of all that stays are the same before and after, a replace, and a restore that is stopped in the middle. Skipped where restic isn't installed.
+- **`fake-restic`** is a script that a test copies to a temporary folder as `restic`, with files beside it. For the restic command it is called with (`backup`, `unlock`, `snapshots`, and `ls`, `find`, `diff`, `dump` and `restore` where they come first, else `other`) it prints `<command>.stdout` and `<command>.stderr`, and exits with the number in `<command>.exit`. It appends every call's arguments to `calls.log`, and what came in descriptors 3 and 4 to `given.log`. If `<command>.hold` exists it prints one line, waits for SIGINT and exits 130. If `<command>.kill` exists it ends itself with SIGKILL. If `<command>.run` exists it is run first, with the same arguments. A file with a number, `<command>.<n>.stdout` and so on, is for the n-th call of that command alone.
 - **`scripts/record-fixtures.sh`** makes the recordings. It builds a folder of made-up files under `/private/tmp/resticbar-fixtures`, throwaway repositories beside it, and runs the real restic over it with the host name `example-mac`, once for each case, insisting on each case's exit code. In what restic printed it replaces the name of the user who ran it with `alex` and the Mac's own names with `example-mac`, and it copies nothing into `Fixtures/` if a recording still names the machine. No recording comes from a real folder. Its last case, a destination that isn't reached, takes about 15 minutes. It overwrites its own recordings and leaves those of the other recording scripts alone.
+- **`scripts/record-restore-fixtures.sh`** does the same for listing, searching, comparing and restoring, over a folder of its own under `/private/tmp/resticbar-fixtures-restore`, whose names have what restic reads as a pattern, accents in both forms and quotes, and in which there are a link, a hard link, an empty folder and a file with a Finder tag. It takes about 25 seconds.
 - **`scripts/record-protected-fixture.sh`** makes one class 6 file in a made-up home folder under `/private/tmp/resticbar-fixtures-protected`, runs the real restic over it into a throwaway repository beside it, insists on exit code 3, and removes all of it. **A file of class 1, 2 or 6 is never made in a real home folder:** a backup of that folder fails on it.
 - **`scripts/record-locked-screen-fixture.sh`** makes one file of class 1 and one of class 2 in a made-up home folder under `/private/tmp/resticbar-fixtures-locked`, which needs an unlocked screen. Then it says to lock the screen and waits for up to 5 minutes until macOS refuses to open the class 1 file. If the class 2 file still opens then, it stops and copies nothing, so a recording of both that is already there stays. Else it runs the real restic over the folder, insists on exit code 3, and removes all of it. Only a person can lock and unlock the screen, so this recording isn't made again lightly.
 - **A test fails if a file in `Fixtures/` holds a home folder's path.**
@@ -777,5 +873,9 @@ Each row is something the design assumes. Whoever builds on a row tests it first
 | A helper that the menu bar item starts reads its items | the menu bar item asks Healthchecks | launchd starts it for that |
 | An item's modification date can be read without the item | Pushover refuses a message, and a key is saved anew | the message is tried again after a day |
 | An app with the hardened runtime keeps the Full Disk Access it was granted without it, and restic has it when `posix_spawn` starts it | the first backup after an install | the owner grants it again |
+| In the check at the end of a restore an error names the file by its whole path. Seen in restic's source alone | a disk fails while it is read | the file isn't told apart, and the comparison that follows any error finds it |
+| `versions` with 5 backups at a time takes little memory on a big repository, where a search of 35 at once took 1.7 GB | the commands are used on a real repository | another number |
+| A restore into a folder on another disk. Seen only with a stand-in for what a disk can do | someone restores to one | not known |
+| The signals and the input of the new commands, as `Helper/main.swift` wires them up | a version with them is installed | not known |
 | A helper reads its items while the screen is locked, and after a restart of the Mac | a backup at such a time | the message says why. Not known |
 | Full Disk Access granted afresh on macOS 27.3, where an app signed with a self-signed certificate goes through System Settings' longer steps ("Bypass System Protections") | that macOS is installed | not known |

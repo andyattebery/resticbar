@@ -28,7 +28,7 @@ func settingsOrExit(_ locations: Locations) -> Settings {
     }
 }
 
-/// What an installer hands over. A keyboard is a wrong call: nobody types it, and a secret would stand on the screen.
+/// What an installer or the menu bar item hands over. A keyboard is a wrong call: nobody types it, and a secret would stand on the screen.
 func input() -> Data {
     guard isatty(STDIN_FILENO) == 0 else { wrongCall() }
     return FileHandle.standardInput.readDataToEndOfFile()
@@ -89,6 +89,23 @@ case "checks":
 case "silence":
     guard arguments.count == 1 else { wrongCall() }
     exit(Commands.silence(locations: locations, secrets: secrets, web: SystemWebTransport(), say: say))
+
+case "list", "search", "versions", "compare", "fetch", "restore":
+    // Whoever reads this may go away: the failed line says so, and restic is stopped cleanly then.
+    signal(SIGPIPE, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    signal(SIGINT, SIG_IGN)
+    let cancellation = Cancellation()
+    // On a queue of their own, since the command blocks the main thread. restic minds only the first signal it gets, so it
+    // does no harm that Ctrl-C in a terminal has reached it already.
+    let stops = [SIGTERM, SIGINT].map { DispatchSource.makeSignalSource(signal: $0, queue: DispatchQueue(label: "signals")) }
+    for stop in stops {
+        stop.setEventHandler { cancellation.cancel() }
+        stop.resume()
+    }
+    guard let code = Commands.backup(arguments: arguments, input: input, locations: locations, secrets: secrets,
+                                     lines: LineWriter(descriptor: STDOUT_FILENO), cancellation: cancellation) else { wrongCall() }
+    exit(code)
 
 case "version":
     guard arguments.count == 1 else { wrongCall() }

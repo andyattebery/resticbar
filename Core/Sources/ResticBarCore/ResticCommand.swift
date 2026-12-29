@@ -56,6 +56,68 @@ public struct ResticCommand: Equatable {
         return ResticCommand(executable: settings.restic, arguments: arguments)
     }
 
+    // MARK: - reading a backup. None of these takes a lock, so they work while the repository is locked.
+
+    private static func reading(_ command: String, _ settings: Settings, _ rest: [String]) -> ResticCommand {
+        ResticCommand(executable: settings.restic, arguments: [command, "--json", "--no-lock"] + repositoryArguments + rest)
+    }
+
+    /// Every backup in the repository, whatever host it is of.
+    public static func everyBackup(settings: Settings) -> ResticCommand { reading("snapshots", settings, []) }
+
+    /// The paths with what is directly in them, or with everything below. restic takes these as they are, not as patterns.
+    public static func list(settings: Settings, backup: String, paths: [String], everything: Bool = false) -> ResticCommand {
+        reading("ls", settings, (everything ? ["--recursive"] : []) + [backup] + paths)
+    }
+
+    /// Everything whose name, or a folder's name on its path, holds the text. Both forms of an accent are asked for: restic
+    /// compares bytes, and the Mac keeps a name as it was given.
+    public static func search(settings: Settings, text: String, backup: String) -> ResticCommand {
+        var forms = [text.precomposedStringWithCanonicalMapping]
+        let apart = text.decomposedStringWithCanonicalMapping
+        if !apart.utf8.elementsEqual(forms[0].utf8) { forms.append(apart) }
+        return reading("find", settings, ["--ignore-case", "--snapshot", backup] + forms.map { "*" + literalPattern($0) + "*" })
+    }
+
+    /// These paths, in each of the backups that has them, and what is below them.
+    public static func find(settings: Settings, paths: [String], backups: [String]) -> ResticCommand {
+        reading("find", settings, backups.flatMap { ["--snapshot", $0] } + paths.map(literalPattern))
+    }
+
+    public static func compare(settings: Settings, older: String, newer: String) -> ResticCommand {
+        reading("diff", settings, [older, newer])
+    }
+
+    /// A file's content. Of a folder it would be a tar archive.
+    public static func dump(settings: Settings, backup: String, file: String) -> ResticCommand {
+        reading("dump", settings, [backup, file])
+    }
+
+    // MARK: - restoring
+
+    public enum RestoreMode: Equatable {
+        /// Writes nothing, and says of each file whether it is missing, the same or different. `everyFile` also reads those
+        /// whose size and date are the backup's.
+        case dryRun(everyFile: Bool)
+        /// Writes, over nothing that is there, and reads all of it again.
+        case write
+    }
+
+    /// `items` are paths below `folder` that start with "/", and so do the paths of what restic names.
+    public static func restore(settings: Settings, backup: String, folder: String, items: [String], target: String, mode: RestoreMode) -> ResticCommand {
+        var arguments = ["restore", "--json", "--verbose=2"]
+        switch mode {
+        case .dryRun(let everyFile):
+            arguments += ["--no-lock"] + repositoryArguments + ["--dry-run", "--overwrite", everyFile ? "always" : "if-changed"]
+        case .write:
+            arguments += repositoryArguments + ["--overwrite", "never", "--verify"]
+            if settings.repository.lockWaitMinutes > 0 { arguments += ["--retry-lock", "\(settings.repository.lockWaitMinutes)m"] }
+        }
+        arguments += ["--target", target]
+        for item in items { arguments += ["--include", literalPattern(item)] }
+        return ResticCommand(executable: settings.restic, arguments: arguments + ["\(backup):\(folder)"])
+    }
+
     /// Any restic command of the owner's, with the repository and the password in front.
     public static func passthrough(settings: Settings, arguments: [String]) -> ResticCommand {
         ResticCommand(executable: settings.restic, arguments: repositoryArguments + arguments)

@@ -114,6 +114,10 @@ public struct StateStore {
     public var phoneLockFile: URL { folder.appendingPathComponent("phone.lock") }
     public func setLockFile(set: String) -> URL { folder.appendingPathComponent("run-\(set).lock") }
     public var runLockFile: URL { folder.appendingPathComponent("run.lock") }
+    /// Held by the one helper that restores.
+    public var restoreLockFile: URL { folder.appendingPathComponent("restore.lock") }
+    /// Where a restore sets files aside before it moves them, and its lists of moves.
+    public var restoringFolder: URL { folder.appendingPathComponent("restoring", isDirectory: true) }
     public var sharedLockFile: URL { folder.appendingPathComponent(".lock") }
 
     public func read<T: Decodable>(_ type: T.Type, from file: URL) -> T? {

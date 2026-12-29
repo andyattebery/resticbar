@@ -1,0 +1,3 @@
+{"message_type":"error","error":{"message":"chmod /private/tmp/resticbar-fixtures-restore/closed/plain.txt: no such file or directory"},"during":"restore","item":"/plain.txt"}
+{"message_type":"error","error":{"message":"lchown /private/tmp/resticbar-fixtures-restore/closed/plain.txt: no such file or directory"},"during":"restore","item":"/plain.txt"}
+{"message_type":"exit_error","code":1,"message":"Fatal: There were 2 errors"}

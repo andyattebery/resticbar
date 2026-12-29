@@ -1,0 +1,26 @@
+{"message_type":"verbose_status","action":"restored","item":"/notes/a [1].txt","size":18}
+{"message_type":"verbose_status","action":"restored","item":"/notes/archive [old]/in.txt","size":29}
+{"message_type":"verbose_status","action":"restored","item":"/notes/back\\slash.txt","size":23}
+{"message_type":"verbose_status","action":"restored","item":"/notes/brace{].txt","size":20}
+{"message_type":"verbose_status","action":"restored","item":"/notes/café.txt","size":19}
+{"message_type":"verbose_status","action":"restored","item":"/notes/changes.txt","size":35}
+{"message_type":"verbose_status","action":"restored","item":"/notes/cödé.txt","size":19}
+{"message_type":"verbose_status","action":"updated","item":"/notes/differs.txt","size":20}
+{"message_type":"verbose_status","action":"unchanged","item":"/notes/drafts/one.txt","size":23}
+{"message_type":"verbose_status","action":"restored","item":"/notes/drafts/two.txt","size":23}
+{"message_type":"verbose_status","action":"restored","item":"/notes/hard-1.txt","size":13}
+{"message_type":"verbose_status","action":"restored","item":"/notes/new.txt","size":16}
+{"message_type":"verbose_status","action":"unchanged","item":"/notes/plain.txt","size":18}
+{"message_type":"verbose_status","action":"restored","item":"/notes/q?.txt","size":15}
+{"message_type":"verbose_status","action":"restored","item":"/notes/quote\".txt","size":19}
+{"message_type":"verbose_status","action":"restored","item":"/notes/star*.txt","size":18}
+{"message_type":"verbose_status","action":"restored","item":"/notes/tagged.txt","size":19}
+{"message_type":"verbose_status","action":"restored","item":"/notes/was a folder","size":23}
+{"message_type":"verbose_status","action":"restored","item":"/notes/with space.txt","size":23}
+{"message_type":"verbose_status","action":"restored","item":"/notes/archive [old]","size":0}
+{"message_type":"verbose_status","action":"restored","item":"/notes/drafts","size":0}
+{"message_type":"verbose_status","action":"restored","item":"/notes/empty","size":0}
+{"message_type":"verbose_status","action":"restored","item":"/notes/hard-2.txt","size":0}
+{"message_type":"verbose_status","action":"restored","item":"/notes/link","size":0}
+{"message_type":"verbose_status","action":"restored","item":"/notes","size":0}
+{"message_type":"summary","total_files":23,"files_restored":23,"files_skipped":2,"total_bytes":352,"bytes_restored":352,"bytes_skipped":41}

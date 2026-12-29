@@ -1,0 +1,2 @@
+{"message_type":"verbose_status","action":"restored","item":"/plain.txt","size":18}
+{"message_type":"summary","total_files":1,"files_restored":1,"total_bytes":18,"bytes_restored":18}
