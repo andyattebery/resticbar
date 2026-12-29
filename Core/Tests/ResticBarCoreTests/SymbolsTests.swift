@@ -4,7 +4,7 @@ import XCTest
 
 final class SymbolsTests: XCTestCase {
     func testMacOSHasEverySymbolTheMenuBarItemUses() {
-        for name in [Symbols.warning, Symbols.information, Symbols.good] {
+        for name in Symbols.all {
             XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
         }
     }

@@ -6,12 +6,15 @@ import SwiftUI
 struct MenuView: View {
     @ObservedObject var model: StatusModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let menu = model.menu
         // Every item stands beside what it acts on. Only a problem comes before all of it.
         ForEach(menu.problems) { problem in
-            Button { show(problem.id) } label: {
+            Button {
+                if let set = problem.setToSchedule { openTheSettings(at: set) } else { show(problem.id) }
+            } label: {
                 Label(problem.text + "…", systemImage: Symbols.warning).labelStyle(.titleAndIcon)
             }
         }
@@ -75,7 +78,13 @@ struct MenuView: View {
         }
 
         Button("About ResticBar") { AppWindow.openAbout() }
+        // The app's own menu has the same keys, but that is only there while a window is open.
+        Button("Settings…") { openTheSettings() }.keyboardShortcut(",")
         Button("Quit ResticBar") { NSApp.terminate(nil) }
+    }
+
+    private func openTheSettings(at set: String? = nil) {
+        AppWindow.openSettings(with: openSettings, model: model.settings, set: set)
     }
 
     private func show(_ id: String) {

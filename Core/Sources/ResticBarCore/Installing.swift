@@ -22,15 +22,22 @@ public enum Installing {
     public static func writeSettings(json: Data, locations: Locations, say: (String) -> Void) -> Int32 {
         guard let new = checked(json, locations: locations, say: say) else { return Outcome.exitBadSettings }
         let saved = locations.preferences.read(SettingsReader.keys)
-        let changed = new.filter { key, value in saved[key].map(text) != text(value) }
+        let changed = new.filter { key, value in saved[key].map { SettingsEditor.differ($0, value) } ?? true }
         let gone = saved.keys.filter { new[$0] == nil }.sorted()
+        // Beside them what it handed over, so that the app can say what differs since. The lists are on the disk by now.
+        let record = self.record(of: new, locations: locations)
+        let before = locations.preferences.read(SettingsEditor.Extra.all)
+        let recordIsNew = record.contains { key, value in before[key].map { SettingsEditor.differ($0, value) } ?? true }
+        let forgets = before[SettingsEditor.Extra.switchedOff] == nil ? [] : [SettingsEditor.Extra.switchedOff]
+        if !changed.isEmpty || !gone.isEmpty || recordIsNew || !forgets.isEmpty {
+            guard locations.preferences.write(changed.merging(record) { $1 }, removing: gone + forgets) else {
+                say("the settings couldn't be saved")
+                return 1
+            }
+        }
         guard !changed.isEmpty || !gone.isEmpty else {
             say("settings: unchanged")
             return 0
-        }
-        guard locations.preferences.write(changed, removing: gone) else {
-            say("the settings couldn't be saved")
-            return 1
         }
         changed.keys.sorted().forEach { say("changed: \($0)") }
         gone.forEach { say("removed: \($0)") }
@@ -50,17 +57,18 @@ public enum Installing {
         return top
     }
 
-    /// A value as the text of a property list. As values 1 and true are equal, and only one of them is right.
-    private static func text(_ value: Any) -> Data {
-        // Right settings hold only what a property list can hold.
-        (try? PropertyListSerialization.data(fromPropertyList: ["value": value], format: .xml, options: 0)) ?? Data()
+    private static func record(of settings: [String: Any], locations: Locations) -> [String: Any] {
+        let read = SettingsReader.asFarAsReadable(settings, locations: locations)
+        let files = Set(read?.sets.flatMap { $0.excludeFiles } ?? [])
+        return [SettingsEditor.Extra.installerSettings: settings,
+                SettingsEditor.Extra.installerLists: Dictionary(uniqueKeysWithValues: files.map { ($0, SettingsEditor.text(of: $0)) })]
     }
 
     // MARK: - the secrets
 
     /// Saves the secrets, and removes those that aren't handed over. An item that this build can't read is saved anew: that
     /// is how a new build takes over from the one before.
-    public static func writeSecrets(json: Data, secrets: SecretStore, say: (String) -> Void) -> Int32 {
+    public static func writeSecrets(json: Data, locations: Locations, secrets: SecretStore, say: (String) -> Void) -> Int32 {
         guard let top = object(json) else {
             say("the secrets aren't a JSON object")
             return Outcome.exitUsage
@@ -111,6 +119,9 @@ public enum Installing {
             // The next one would wait as long again.
             if refusal == .noAnswer { break }
         }
+        // All of them are the installer's own again.
+        let marks = SettingsEditor.Extra.keysChangedHere
+        if !failed, locations.preferences.read([marks])[marks] != nil { _ = locations.preferences.write([:], removing: [marks]) }
         return failed ? Outcome.exitKeychain : 0
     }
 

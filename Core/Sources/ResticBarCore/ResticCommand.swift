@@ -65,6 +65,9 @@ public struct ResticCommand: Equatable {
     /// Every backup in the repository, whatever host it is of.
     public static func everyBackup(settings: Settings) -> ResticCommand { reading("snapshots", settings, []) }
 
+    /// The backups under this Mac's name, to see whether the repository opens and has any.
+    public static func count(settings: Settings) -> ResticCommand { reading("snapshots", settings, ["--host", settings.repository.host]) }
+
     /// The paths with what is directly in them, or with everything below. restic takes these as they are, not as patterns.
     public static func list(settings: Settings, backup: String, paths: [String], everything: Bool = false) -> ResticCommand {
         reading("ls", settings, (everything ? ["--recursive"] : []) + [backup] + paths)

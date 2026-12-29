@@ -278,6 +278,45 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(make(inputs).action, .backUpNow(enabled: false))
     }
 
+    /// What the settings window dims.
+    func testWhatCanNotBeChangedNow() {
+        var inputs = idle()
+        XCTAssertFalse(make(inputs).isBusy || make(inputs).hasOpenSilence)
+        inputs.liveRuns = [run("home", .waiting)]
+        XCTAssertTrue(make(inputs).isBusy)
+        inputs = idle()
+        inputs.finishing = ["home"]
+        XCTAssertTrue(make(inputs).isBusy)
+        // After a pause too, for as long as the file is there.
+        inputs = idle()
+        inputs.pause = pause(ended: "2026-01-07T10:00:00Z")
+        XCTAssertTrue(make(inputs).hasOpenSilence)
+        XCTAssertFalse(make(inputs).isBusy)
+    }
+
+    /// launchd starts it, by another schedule than the settings say. A click opens the settings, where it can be loaded.
+    func testAScheduleThatIsNotLoaded() {
+        var inputs = idle()
+        inputs.behind = ["containers"]
+        let menu = make(inputs)
+        XCTAssertEqual(menu.icon, .problem)
+        XCTAssertEqual(menu.problems.map { $0.text }, ["Containers: its schedule isn't loaded"])
+        XCTAssertEqual(menu.problems.map { $0.setToSchedule }, ["containers"])
+        XCTAssertEqual(menu.problems[0].detail.title, "Its schedule isn't loaded")
+        XCTAssertEqual(menu.windowTitle(for: menu.problems[0].id, read: true), "Containers Backup")
+        XCTAssertEqual(text(make(idle()).details(for: menu.problems[0].id, read: true)), "This is no longer a problem. | Containers | yesterday 12:30")
+        // A job that isn't there, or is switched off, is said as that.
+        inputs.jobs = jobs(containers: (false, .enabled))
+        XCTAssertEqual(make(inputs).problems.map { $0.kind }, [.notScheduled])
+        XCTAssertEqual(make(inputs).problems.map { $0.setToSchedule }, ["containers"])
+        inputs.jobs = jobs(containers: (true, .requiresApproval))
+        XCTAssertEqual(make(inputs).problems.map { $0.kind }, [.switchedOff])
+        XCTAssertEqual(make(inputs).problems.map { $0.setToSchedule }, [nil])
+        inputs = idle()
+        inputs.alerts = AlertsState(sets: ["containers": failure("containers", .failed)])
+        XCTAssertEqual(make(inputs).problems.map { $0.setToSchedule }, [nil])
+    }
+
     func testAJobThatIsLoadedAndHasNoFileIsNotScheduled() {
         var inputs = idle()
         inputs.jobs = jobs(files: false)
@@ -309,12 +348,12 @@ final class MenuStateTests: XCTestCase {
 
     /// The run's own message says which secret and why. Details has it with what that means.
     func testTheDetailOfAKeychainThatRefuses() {
-        let result = madeUpResult(outcome: .keychainRefused, message: "The repository's password isn't in the Mac's keychain. An installer saves it there.")
+        let result = madeUpResult(outcome: .keychainRefused, message: "The repository's password isn't in the Mac's keychain. It can be typed in ResticBar's Settings.")
         var inputs = idle()
         inputs.alerts.sets["home"] = AlertsState.Failure(since: result.ended, reported: .nothingStored, result: result)
         let detail = make(inputs).problems[0].detail
         XCTAssertEqual(detail.title, "No password from the keychain")
-        XCTAssertEqual(detail.text, "The repository's password isn't in the Mac's keychain. An installer saves it there. Nothing was backed up.")
+        XCTAssertEqual(detail.text, "The repository's password isn't in the Mac's keychain. It can be typed in ResticBar's Settings. Nothing was backed up.")
         XCTAssertNil(detail.button)
     }
 

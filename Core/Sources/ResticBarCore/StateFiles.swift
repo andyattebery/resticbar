@@ -118,6 +118,8 @@ public struct StateStore {
     public var restoreLockFile: URL { folder.appendingPathComponent("restore.lock") }
     /// Where a restore sets files aside before it moves them, and its lists of moves.
     public var restoringFolder: URL { folder.appendingPathComponent("restoring", isDirectory: true) }
+    /// Held by whatever saves settings or writes and loads the jobs.
+    public var settingsLockFile: URL { folder.appendingPathComponent("settings.lock") }
     public var sharedLockFile: URL { folder.appendingPathComponent(".lock") }
 
     public func read<T: Decodable>(_ type: T.Type, from file: URL) -> T? {

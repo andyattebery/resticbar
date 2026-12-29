@@ -11,6 +11,13 @@ final class StatusModel: ObservableObject {
     @Published private(set) var hasRead = false
     /// The window "Details" is to be opened: a notification was clicked. The icon's view does it.
     @Published var wantsDetails = false
+    /// The owner switched the app off in System Settings' list of what opens at login.
+    @Published private(set) var loginSwitchedOff = false
+    /// Why Healthchecks gives no answer, for the settings window.
+    @Published private(set) var serverTrouble: String?
+    /// Healthchecks is being asked.
+    @Published private(set) var askingServer = false
+    let settings = SettingsModel()
 
     private let locations = Surroundings.locations
     private let launchctl = Surroundings.launchctl
@@ -29,6 +36,9 @@ final class StatusModel: ObservableObject {
     /// A round of work on the pause's silence is on its way. Only touched on `work`.
     private var tending = false
 
+    /// The state files are read once more in a second. Only touched on `work`.
+    private var looksAgain = false
+
     /// How long after the sets were started the menu bar item looks whether anything started.
     private static let startCheckDelay: TimeInterval = 5
     /// Only touched on the main thread.
@@ -36,15 +46,19 @@ final class StatusModel: ObservableObject {
     /// The helper couldn't do a round of work on the pause's silence.
     private var silenceNote: String?
     private var lastLogged = ""
+    /// The sets whose schedule launchd doesn't have.
+    private var behind: [String] = []
     private var timer: Timer?
     /// What Healthchecks last said, the settings it was asked with, and when it was last asked.
     private var server: ServerResults?
     private var serverSettings: Settings.Healthchecks?
     private var serverTried: Date?
-    private var askingServer = false
+    /// The key or the address was changed while Healthchecks was being asked: that answer counts for nothing.
+    private var askAnew = false
     private var menuOpened = false
     /// Which sets are overdue, by the time the Mac has been awake.
     private var overdueWatch = OverdueWatch()
+    private var scheduleWatch = ScheduleWatch()
     /// A notification was clicked before everything had been read: a set, and whether it was about an overdue backup.
     private var waitingClick: (set: String, overdue: Bool)?
     /// A full read is waiting for its turn on `work`: the timer adds no second one behind it.
@@ -55,6 +69,8 @@ final class StatusModel: ObservableObject {
         AppLog.note("started, version \(ResticBarVersion.current)")
         notifier.onClick = { [weak self] click in self?.clicked(click) }
         notifier.start { [weak self] in self?.refreshAll() }
+        settings.onSaved = { [weak self] in self?.refreshAll() }
+        settings.onServerKeyPutBack = { [weak self] in self?.askTheServerAnew() }
         refreshAll()
         // What changes with time alone: "today" turning into "yesterday", a job that was loaded or switched off,
         // a pause that runs out, a backup that is overdue. In the common modes, so that it also goes on while a
@@ -65,7 +81,10 @@ final class StatusModel: ObservableObject {
         // SwiftUI doesn't say when the icon's menu opens. This is any menu of the app.
         let center = NotificationCenter.default
         center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.opened() }
-        center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in AppLog.note("quit") }
+        center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.settings.quits()
+            AppLog.note("quit")
+        }
     }
 
     private var store: StateStore { StateStore(folder: locations.stateFolder) }
@@ -94,6 +113,8 @@ final class StatusModel: ObservableObject {
             if case .ok(let settings) = read.settings {
                 settingsRight = true
                 self.loginNote = self.loginItem.apply(openAtLogin: settings.openAtLogin)
+                let switchedOff = self.loginItem.isSwitchedOff
+                DispatchQueue.main.async { if self.loginSwitchedOff != switchedOff { self.loginSwitchedOff = switchedOff } }
                 healthchecks = settings.healthchecks
                 // A pause that has run out: whoever notices first starts the sets. With wrong settings nobody does.
                 if Pause.finishIfOver(store: self.store, now: Date()) {
@@ -113,6 +134,13 @@ final class StatusModel: ObservableObject {
     private func refreshState() {
         inputs = reader.readState(into: inputs)
         publish()
+        // A helper that has written its last file lets go of its set a moment later, and no file tells of that.
+        guard !inputs.finishing.isEmpty, !looksAgain else { return }
+        looksAgain = true
+        work.asyncAfter(deadline: .now() + 1) {
+            self.looksAgain = false
+            self.refreshState()
+        }
     }
 
     /// Hands what was read to the main thread. Called on `work`.
@@ -124,6 +152,9 @@ final class StatusModel: ObservableObject {
             shown.server = self.server
             shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, self.actionNote, self.silenceNote].compactMap { $0 }
             let now = Date()
+            // Only a full read looks at the jobs. Between two of them what was found stands.
+            shown.behind = everythingRead ? self.scheduleWatch.look(shown, uptime: Surroundings.uptime()) : self.behind
+            self.behind = shown.behind
             let found = self.overdueWatch.look(shown, now: now, timeZone: .current, uptime: Surroundings.uptime())
             shown.late = found.late
             let menu = MenuState.make(shown, now: now, calendar: .current, locale: .autoupdatingCurrent)
@@ -134,6 +165,8 @@ final class StatusModel: ObservableObject {
                 self.lastLogged = menu.logLine
                 AppLog.note(menu.logLine)
             }
+            // The settings window goes by the same state: an installer can have saved others.
+            if everythingRead, self.settings.state != nil { self.settings.read() }
             if everythingRead, !self.hasRead {
                 self.hasRead = true
                 if let click = self.waitingClick { self.detailID = menu.detailID(set: click.set, overdue: click.overdue) }
@@ -193,7 +226,7 @@ final class StatusModel: ObservableObject {
         tending = true
         web.async {
             // What Grafana refuses is in pause.json. This is about a helper that didn't get that far.
-            let answer = HelperProgram.run("silence")
+            let answer = HelperProgram.run(["silence"])
             self.setSilenceNote(answer.end == .exit(0) ? nil : answer.words)
             self.work.async {
                 self.tending = false
@@ -226,6 +259,7 @@ final class StatusModel: ObservableObject {
                 server = nil
                 serverSettings = nil
                 serverTried = nil
+                serverTrouble = nil
                 work.async { self.publish() }
             }
             return
@@ -235,7 +269,7 @@ final class StatusModel: ObservableObject {
         askingServer = true
         let before = serverSettings == healthchecks ? server : nil
         web.async {
-            let answer = HelperProgram.run("checks")
+            let answer = HelperProgram.run(["checks"])
             let read = answer.end == .exit(0) ? ServerResults(json: answer.output) : nil
             let results = (read ?? .failed(answer.words, now: Date())).following(before)
             DispatchQueue.main.async {
@@ -245,10 +279,19 @@ final class StatusModel: ObservableObject {
                 self.server = results
                 self.serverSettings = healthchecks
                 self.serverTried = Date()
+                self.serverTrouble = results.askFailed == nil ? nil : results.failedText ?? "no answer"
                 self.askingServer = false
                 self.work.async { self.publish() }
+                if self.askAnew { self.askTheServerAnew() }
             }
         }
+    }
+
+    /// The address or the key of Healthchecks was changed: whatever it said before counts for nothing. Main thread only.
+    func askTheServerAnew() {
+        askAnew = askingServer
+        serverTried = nil
+        refreshAll()
     }
 
     // MARK: - the menu's actions

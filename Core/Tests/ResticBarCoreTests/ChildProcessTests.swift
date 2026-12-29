@@ -2,6 +2,28 @@ import XCTest
 @testable import ResticBarCore
 
 final class ChildProcessTests: XCTestCase {
+    /// What a child finds on its stdin, also when it is more than a pipe holds, and when the child doesn't read it.
+    func testAnInput() {
+        for size in [0, 5, 300_000] {
+            let text = String(repeating: "x", count: size)
+            var out: [String] = []
+            XCTAssertEqual(ChildProcess(executable: "/usr/bin/wc", arguments: ["-c"]).run(input: text, onStdout: { out.append($0) }, onStderr: { _ in }), .exit(0))
+            XCTAssertEqual(out.map { $0.trimmingCharacters(in: .whitespaces) }, ["\(size)"])
+        }
+        XCTAssertEqual(ChildProcess(executable: "/usr/bin/true", arguments: []).run(input: String(repeating: "x", count: 300_000), onStdout: { _ in }, onStderr: { _ in }), .exit(0))
+        XCTAssertEqual(ChildProcess(executable: "/no/such/program", arguments: []).run(input: "x", onStdout: { _ in }, onStderr: { _ in }), .notStarted("No such file or directory"))
+        // Neither the pipe nor the thread that fills it is left behind.
+        func open() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0 }
+        XCTAssertTrue(eventually { open() < 60 })
+        let before = open()
+        for _ in 0..<5 { _ = ChildProcess(executable: "/usr/bin/true", arguments: []).run(input: String(repeating: "x", count: 300_000), onStdout: { _ in }, onStderr: { _ in }) }
+        XCTAssertTrue(eventually { open() <= before }, "\(before), then \(open())")
+        // Without one there is nothing to read.
+        var out: [String] = []
+        _ = ChildProcess(executable: "/usr/bin/wc", arguments: ["-c"]).run(onStdout: { out.append($0) }, onStderr: { _ in })
+        XCTAssertEqual(out.map { $0.trimmingCharacters(in: .whitespaces) }, ["0"])
+    }
+
     private let access = RepositoryAccess(address: "made-up-address-1", password: "made-up-password-2")
 
     private func shell(_ script: String, access: RepositoryAccess? = nil) -> ChildProcess {

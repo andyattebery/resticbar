@@ -83,6 +83,10 @@ final class TestHome {
         try Data(content.utf8).write(to: resticFolder.appendingPathComponent(name))
     }
 
+    func unfake(_ name: String) {
+        try? FileManager.default.removeItem(at: resticFolder.appendingPathComponent(name))
+    }
+
     func fake(_ name: String, fixture: String) throws {
         try fixtureData(fixture).write(to: resticFolder.appendingPathComponent(name))
     }
@@ -204,6 +208,10 @@ final class FakeSecrets: SecretStore {
     /// These can't be saved, or are saved and can't be read afterwards.
     var unsavable: Set<Secret> = []
     var unreadable: Set<Secret> = []
+    /// This one can be saved once more, and not after that.
+    var unsavableAfterwards: Secret?
+    /// These can't be saved the next time, and can after that: the old value can be put back.
+    var refusesOnce: Set<Secret> = []
     var clock = Date(timeIntervalSince1970: 1_700_000_000)
     /// What was asked, as "read password".
     private(set) var calls: [String] = []
@@ -233,8 +241,9 @@ final class FakeSecrets: SecretStore {
         calls.append("save \(secret.rawValue)")
         if silent.contains(secret) { return .noAnswer }
         items[secret] = nil
-        if unsavable.contains(secret) { return .refused(-61) }
+        if unsavable.contains(secret) || refusesOnce.remove(secret) != nil { return .refused(-61) }
         self[secret] = value
+        if unsavableAfterwards == secret { unsavable.insert(secret) }
         return nil
     }
 
@@ -298,19 +307,31 @@ final class FakeKeepAwake: KeepAwake {
 final class FakeLaunchctl: Launchctl {
     var loaded: Set<String> = []
     var calls: [String] = []
+    /// It loads nothing.
+    var refuses = false
+    /// How long a job stays loaded after it was unloaded, as one whose backup has to stop first.
+    var lingers: TimeInterval = 0
+    private var leaves: [String: Date] = [:]
 
-    func isLoaded(label: String) -> Bool { loaded.contains(label) }
+    func isLoaded(label: String) -> Bool {
+        if let time = leaves[label], time <= Date() {
+            leaves[label] = nil
+            loaded.remove(label)
+        }
+        return loaded.contains(label)
+    }
 
     func bootstrap(file: URL) -> Bool {
         let label = String(file.lastPathComponent.dropLast(".plist".count))
         calls.append("bootstrap \(label)")
+        guard !refuses, !isLoaded(label: label) else { return false }
         loaded.insert(label)
         return true
     }
 
     func bootout(label: String) -> Bool {
         calls.append("bootout \(label)")
-        loaded.remove(label)
+        if lingers > 0 { leaves[label] = Date().addingTimeInterval(lingers) } else { loaded.remove(label) }
         return true
     }
 

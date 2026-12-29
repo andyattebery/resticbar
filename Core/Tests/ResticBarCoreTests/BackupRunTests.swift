@@ -72,6 +72,115 @@ final class BackupRunTests: XCTestCase {
         try home.fake("backup.stdout", statusLine + "\n" + summaryLine + "\n")
     }
 
+    // MARK: - nothing to back up
+
+    private func twoSets() throws -> [String: Any] {
+        var object = home.settingsObject()
+        var sets = object["sets"] as! [[String: Any]]
+        var second = sets[0]
+        second["name"] = "photos"
+        second["title"] = "Photos"
+        second["paths"] = ["~/photos"]
+        sets.append(second)
+        object["sets"] = sets
+        try home.writeSettings(object)
+        return object
+    }
+
+    /// One folder that is gone fails its own set and says which it is. The other set goes on.
+    func testAFolderThatIsGoneFailsItsOwnSetOnly() throws {
+        _ = try twoSets()
+        try goodBackup()
+        XCTAssertEqual(makeRun("photos").run(), 44)
+        let result = try XCTUnwrap(last("photos"))
+        XCTAssertEqual(result.outcome, .noFiles)
+        XCTAssertEqual(result.message, "The folder ~/photos isn't there.")
+        XCTAssertFalse(commands().contains("backup"))
+        XCTAssertEqual(messages().map { $0.text }, ["The folder ~/photos isn't there. Nothing was backed up."])
+        XCTAssertEqual(ProblemText.line(for: result), "there was nothing to back up")
+        // The folder's name isn't in what goes to the phone.
+        XCTAssertFalse(ProblemText.phoneMessage(for: result).contains("photos"))
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+    }
+
+    /// Without the access a folder can look as if it weren't there.
+    func testMissingAccessComesBeforeAMissingFolder() throws {
+        _ = try twoSets()
+        try FileManager.default.createDirectory(at: home.locations.protectedFolder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: home.locations.protectedFolder.path)
+        XCTAssertEqual(makeRun("photos").run(), 40)
+    }
+
+    /// restic ends well with a backup that has no file in it. That is one nobody could restore from.
+    func testABackupWithoutAFileIsAFailure() throws {
+        try home.fake("backup.stdout", summaryLine.replacingOccurrences(of: #""total_files_processed":40,"#, with: "") + "\n")
+        XCTAssertEqual(makeRun().run(), 44)
+        let result = try XCTUnwrap(last())
+        XCTAssertEqual(result.outcome, .noFiles)
+        XCTAssertNotNil(result.stored)
+        XCTAssertNil(result.lastOk)
+        XCTAssertEqual(ProblemText.message(for: result), "An empty backup was stored: everything in its folders is excluded, or they are empty.")
+        // Without a summary nothing is known, and the exit code stands.
+        try home.fake("backup.stdout", statusLine + "\n")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+    }
+
+    // MARK: - settings that change while a run waits
+
+    /// Starts a run while another holds the turn, does something, and lets it go on.
+    private func whileItWaits(_ set: String = "home", _ body: () throws -> Void) throws -> Int32 {
+        try home.store.makeFolder()
+        let turn = try XCTUnwrap(FileLock.tryLock(at: home.store.runLockFile))
+        let run = makeRun(set)
+        let done = expectation(description: "the run ends")
+        var code: Int32 = -1
+        Thread.detachNewThread {
+            code = run.run()
+            done.fulfill()
+        }
+        let file = home.store.runFile(set: set)
+        XCTAssertTrue(eventually { self.home.store.read(RunState.self, from: file)?.phase == .waiting })
+        try body()
+        turn.unlock()
+        wait(for: [done], timeout: 15)
+        return code
+    }
+
+    func testARunThatWaitedGoesOnWithTheSettingsAsTheyAreThen() throws {
+        try goodBackup()
+        XCTAssertEqual(try whileItWaits {
+            var object = home.settingsObject()
+            object["repository"] = ["host": "another-name", "lockWaitMinutes": 7]
+            try home.writeSettings(object)
+            home.secrets[.repository] = "another-address"
+        }, 0)
+        let backup = try XCTUnwrap(home.calls().first { $0.hasPrefix("backup") })
+        XCTAssertTrue(backup.contains("--host another-name --retry-lock 7m"), backup)
+        XCTAssertEqual(Set(home.given()), ["another-address made-up-password-0"])
+    }
+
+    func testASetThatIsRemovedWhileItWaits() throws {
+        _ = try twoSets()
+        try FileManager.default.createDirectory(at: home.root.appendingPathComponent("photos"), withIntermediateDirectories: true)
+        XCTAssertEqual(try whileItWaits("photos") { try home.writeSettings(home.settingsObject()) }, 41)
+        XCTAssertTrue(home.calls().isEmpty)
+        XCTAssertFalse(exists(home.store.runFile(set: "photos")))
+        XCTAssertNil(last("photos"))
+        // The turn is free again.
+        XCTAssertFalse(FileLock.isHeld(at: home.store.runLockFile))
+        try goodBackup()
+        XCTAssertEqual(makeRun().run(), 0)
+    }
+
+    func testSettingsThatGoWrongWhileItWaits() throws {
+        XCTAssertEqual(try whileItWaits { home.preferences.values["version"] = 1 }, 41)
+        XCTAssertEqual(last()?.outcome, .badSettings)
+        XCTAssertTrue(home.calls().isEmpty)
+        XCTAssertFalse(FileLock.isHeld(at: home.store.runLockFile))
+    }
+
     // MARK: - good runs
 
     func testAGoodRun() throws {
@@ -266,12 +375,12 @@ final class BackupRunTests: XCTestCase {
     /// Each way the keychain can fail to give the address or the password: restic isn't started at all, and the owner is told why.
     func testAKeychainThatDoesNotGiveTheRepositorysSecrets() throws {
         let cases: [(name: String, change: (FakeSecrets) -> Void, words: String)] = [
-            ("missing", { $0[.password] = nil }, "The repository's password isn't in the Mac's keychain. An installer saves it there."),
-            ("no address", { $0[.repository] = nil }, "The repository's address isn't in the Mac's keychain. An installer saves it there."),
+            ("missing", { $0[.password] = nil }, "The repository's password isn't in the Mac's keychain. It can be typed in ResticBar's Settings."),
+            ("no address", { $0[.repository] = nil }, "The repository's address isn't in the Mac's keychain. It can be typed in ResticBar's Settings."),
             ("locked", { $0.isLocked = true }, "The Mac's keychain is locked, so the repository's address couldn't be read. "
                 + "Unlock it in Keychain Access, or log out and in again."),
             ("another build", { $0.build = 2 }, "The Mac's keychain refused the repository's address (error -25293). That happens when ResticBar "
-                + "was replaced and its keys weren't saved again. Run the installer once more."),
+                + "was replaced and its keys weren't saved again. Run the installer once more, or type it anew in ResticBar's Settings."),
             ("no answer", { $0.silent = [.password] }, "The Mac's keychain didn't answer in 20 seconds, so the repository's password couldn't be read."),
         ]
         for (name, change, words) in cases {

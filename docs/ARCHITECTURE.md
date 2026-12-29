@@ -6,13 +6,14 @@ What the app does is in [SPEC.md](SPEC.md). This document says how.
 
 | Part | Built |
 |---|---|
-| The helper's commands: `run`, `restic`, `snapshots`, `jobs`, `settings`, `secrets`, `checks`, `silence`, `check-settings`, `version` | yes |
+| The helper's commands: `run`, `restic`, `snapshots`, `jobs`, `settings`, `secrets`, `repository`, `sizes`, `checks`, `silence`, `check-settings`, `version` | yes |
 | The settings in the Mac's preferences, the secrets in the keychain | yes |
 | A run: every step | yes |
 | The launchd job files, and `jobs status` with what macOS says about each | yes |
 | The alerts: whether a result is news, the messages for the owner, and the Pushover message | yes |
 | The menu bar item: status, errors, Back Up Now, Cancel, notifications, the window with the backups, opening at login, the pause's row, the server's line | yes |
 | The menu bar item's menu, the windows "Details" and "Pause Backups", an overdue backup, the Dock icon and menu bar while a window is open, the app's icon | yes |
+| The settings window, and the helper's commands behind it | yes |
 | The pause, and the silence in Grafana | yes |
 | The three web clients: Pushover, Healthchecks, Grafana | yes |
 | The helper's commands for a restore window: `list`, `search`, `versions`, `compare`, `fetch`, `restore` | yes |
@@ -31,11 +32,13 @@ launchd ──starts──▶ resticbar-helper run <set> ──starts──▶ r
                           │
      ResticBar (menu bar item) ──launchctl kickstart / kill──▶ launchd
                           └──starts──▶ resticbar-helper checks | silence | snapshots
+                                   | settings change | secrets set, status, show | repository set | sizes
 ```
 
 - **Two programs in one app bundle.** `ResticBar` is the menu bar item. `resticbar-helper` is the background program, in the same bundle's `Contents/MacOS`.
 - **They share files, not a connection.** The helper writes small JSON files about what it does. The menu bar item reads them. Neither needs the other to run.
 - **Both read the settings from the Mac's preferences. Only the helper reads the keychain.** So whatever needs a key is the helper's work, and the menu bar item starts it for that: it asks Healthchecks and Grafana, and restic for the list of the backups.
+- **Only the helper saves settings and secrets,** for an installer and for the settings window alike.
 - **launchd is the only thing that starts a backup.** On the schedule, and when the menu bar item asks it to.
 - **One shared library,** `ResticBarCore`, holds everything that can be tested without macOS's permissions: the settings, restic's arguments and output, the state, the alerts, what the menu shows, the pause, and the three web clients. The keychain and the preferences are behind protocols, and no test reaches the real ones.
 
@@ -57,6 +60,7 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 - After a refused run, macOS lists the app by itself under Full Disk Access, switched off, under the app's name. Switching that entry on is the grant.
 - `tccutil reset SystemPolicyAllFiles <bundle identifier>` removes the grant.
 - After the grant, macOS offers to restart the app, and the grant holds through a rebuild of the app.
+- An app that was granted it without the hardened runtime keeps it when a version with the hardened runtime replaces it, and restic has it too.
 
 **Background activity**
 - Each job shows in System Settings' Background App Activity list. Seen under the helper's name, `resticbar-helper`, once for each job, beside an entry for the app itself; for another app the name changed to the app's a while after loading.
@@ -98,6 +102,7 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 - Lists and dictionaries keep their types there: true, 1 and "1" stay apart.
 - `defaults import` merges: a key that isn't in the file stays.
 - A running app sees another program's change of its preferences.
+- What `CFPreferencesSetMultiple` saves, `CFPreferencesCopyMultiple` and another program's reads give back the same.
 
 **The keychain**
 - The newer kind, the data protection keychain, refuses an app without a provisioning profile (-34018). A self-signed certificate can't have one. So the items are in the login keychain, a file.
@@ -107,6 +112,7 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 - A helper started by launchd reads its items as one started in a terminal does.
 - restic reads the address and the password from two pipes, `--repository-file /dev/fd/3 --password-file /dev/fd/4`, with the same exit codes as from files: `init`, `backup`, `snapshots`, `unlock`, `ls`, `restore`, `dump`, and 12 for a wrong password. While it ran, neither was in `ps -ww` or `ps eww`.
 - **Without the hardened runtime, `DYLD_INSERT_LIBRARIES` puts other code into the helper, and that code reads the helper's items.** With it, and without the entitlement `get-task-allow`, the code isn't loaded.
+- A helper reads its items also when the menu bar item started it, and while the screen is locked. `SecKeychainGetStatus` says of an unlocked login keychain that it is unlocked.
 
 **The services**
 - The helper, started by launchd, and the menu bar item both reach a service over `https` by a name on a VPN, and Pushover over the internet, with `URLSession`. macOS asked for no Local Network permission.
@@ -134,6 +140,9 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 - A window with `windowResizability(.contentSize)` follows its content while it is open: it shrinks to a text and grows to a list's smallest size. Without a `defaultSize` a content whose width has no limit opens 900 points wide.
 - `openWindow` called from the icon's view opens a window when the app has none and is an accessory.
 - With `Window` scenes alone SwiftUI leaves the File menu out, and Cmd-W with it. A command in the place of `.saveItem` brings both back.
+- A click on a real notification opens Details, with the menu bar item running, and with it quit: macOS starts it then.
+- A window with a `dismissalConfirmationDialog` shows it when the app quits too. After "Discard" SwiftUI ends the app without `applicationShouldTerminate`; `willTerminateNotification` always comes.
+- `ForEach($rows)`, and a binding that SwiftUI unwraps (`Binding($optional)`), end the app when the row or the value goes away while a field still shows it.
 
 **The build**
 - Xcode registers a built app with macOS under its identifier, from whatever folder. A copy with a higher version than the installed app is then the one that macOS starts, as at a click on a notification: `lsregister -u <the copy>` takes it out again.
@@ -146,7 +155,7 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 ```
 project.yml                 XcodeGen's spec. The .xcodeproj is generated from it and ignored by git
 App/                        the menu bar item (SwiftUI): the scenes, the model that reads, the menu and its icon, three
-                            windows, the app's own menus, the Dock, the notifications, opening at login, the log, and
+                            windows and the settings window, the app's own menus, the Dock, the notifications, opening at login, the log, and
                             what starts the helper
   Surroundings.swift        the one place that names this Mac's folders, launchd and clock for the model
   AppIcon.icon/             the app's icon, for Icon Composer: one JSON file and the drawings
@@ -208,8 +217,9 @@ docs/
 | Path | What | Who writes it |
 |---|---|---|
 | `/Applications/ResticBar.app` | the app. Any other folder works too | the installer |
-| `~/Library/Preferences/io.github.andyattebery.resticbar.plist` | the settings, and what AppKit keeps for the app. macOS's own file: it is read and written through `CFPreferences` or `defaults`, never by itself | the helper, for the installer |
-| the login keychain | the secrets, each an item of its own | the helper, for the installer |
+| `~/Library/Preferences/io.github.andyattebery.resticbar.plist` | the settings, and what AppKit keeps for the app. macOS's own file: it is read and written through `CFPreferences` or `defaults`, never by itself | the helper, for an installer and for the settings window |
+| the login keychain | the secrets, each an item of its own | the helper, for both |
+| the lists of what is left out, `excludeFiles` | where the settings say. What was excluded in the window for one set alone: `~/Library/Application Support/ResticBar/excluded-<set>` | an installer, and the helper for the window |
 | `~/Library/Application Support/ResticBar/state/` | what the two programs tell each other | both, see "The state files" |
 | `~/Library/LaunchAgents/io.github.andyattebery.resticbar.backup.<set>.plist` | one launchd job for each set | the helper, from the settings |
 | `~/Library/Logs/ResticBar/resticbar.log` | one line for each thing the helper does, and what restic printed that isn't JSON | the helper |
@@ -276,9 +286,21 @@ In the app's own preferences, each of the names below as a key of its own. An in
 - `applesOwnFolders` are folders below `~/Library` whose files count as Apple's own, besides those the app knows by name ("Apple's own files that macOS keeps closed", under "restic"). Each starts with `~/Library/` and names a folder below it, without `*`, `?` or `[`, and without `..`. It needn't exist: macOS makes and removes such folders.
 - **Every key the example shows has to be there,** with these exceptions: `healthchecks`, `grafana` and `pushover` can each be left out, which switches that feature off; `pauseChoicesDays` defaults to 1, 3 and 7, `openAtLogin` to true, `applesOwnFolders` to none. Inside a service that is named, every key is required too.
 - **A key the app doesn't know is a mistake.** So a misspelt `excludeFiles` is reported, and nothing is backed up without the list. At the top level that holds only for what is handed to `settings check` and `settings write`: in the preferences AppKit's own keys stand beside the app's, and only the app's are read.
-- `SettingsReader` checks all of it before anything is used: the keys and their kinds, the ranges above, that `version` is 2, that every path exists (restic, each exclude file, each path of a set; the folders of `applesOwnFolders` are the one exception), that restic can be run, that every set has a path, and that no two sets share a name. One mistake makes all of it wrong, and every mistake is listed.
+- `SettingsReader` checks all of it before anything is used: the keys and their kinds, the ranges above, that `version` is 2, that restic and each exclude file exist, that each path of a set exists (below), that restic can be run, that every set has a path, and that no two sets share a name. One mistake makes all of it wrong, and every mistake is listed.
+- **A set's folder that isn't there** is a mistake only in settings that are to be saved: in `settings check` and `settings write`, and in a change of the window for a folder that this change brings in. In saved settings it is none. The run of that set finds it (step 6b), and the other sets go on.
 - `PreferenceStore` is what the core knows of the preferences: read these keys, and save these values and remove those keys in one call. The real one is `AppPreferences`, over `CFPreferences`. `Locations()` has it, and a `Locations` for another home folder has to be given one, so that no test can reach the real preferences by leaving something out.
 - `settings write` compares each value with the saved one as property list text, in which 1 and true differ, and says each key that it changed or removed. So an installer can say what it put back.
+
+**Beside the settings** the app keeps four keys of its own there. `SettingsReader` doesn't know them, so they are no part of the settings, and nothing goes wrong without them. `SettingsEditor` reads them:
+
+| Key | What | Written by |
+|---|---|---|
+| `installerSettings` | the settings as an installer last handed them over | `settings write` |
+| `installerLists` | the text of each exclude file at that time, by its path | `settings write` |
+| `keysChangedHere` | the names of the secrets that were saved in the window since | `secrets set`, `repository set`. `secrets write` removes it |
+| `switchedOffServices` | the values of services that were switched off in the window | `settings change`. `settings write` removes it |
+
+`settings changes` compares the first three with what is saved now. The window says nothing about them.
 
 ## The secrets
 
@@ -293,6 +315,9 @@ Six items in the login keychain, each a generic password with the app's identifi
 | `pushover-token`, `pushover-user` | the application's token and the user key | with `pushover` |
 
 - An installer hands them to `secrets write` as one JSON object of names and texts. A name that isn't in it is removed from the keychain.
+- The settings window hands one or two of them to `secrets set` or `repository set`, and the others stay. A secret goes over the helper's stdin.
+- **The window shows them, and the helper gives them to nobody else.** `secrets show` prints them as JSON, but only when the process that started it is ResticBar: `Caller` asks macOS whether that process has the app's identifier and the very certificate that signed the helper, and whether its signature holds. Any other program gets exit code 43, and so does every caller of a build without a certificate. The app keeps them in memory while the window is open, and logs none. What stays open: a program of the owner's own account that starts the helper and then turns itself into ResticBar (`exec`) while another one reads the pipe. Such a program could also replace restic, which gets the address and the password anyway.
+- An item is deleted before it is saved anew. So these two read the old values first, and put them back when one can't be saved. If the keychain gives no answer to that read, nothing is saved. From the first save on the helper ignores the signals that would end it.
 - `SecretStore` is what the core knows of the keychain. The real one is `Keychain`, and only `Helper/main.swift` names it.
 - **macOS never asks the owner.** `Keychain` forbids it for the whole process when it is made. Each call has 20 seconds, on a thread of its own, and counts as refused after that: a helper that hangs would keep the lock on `state/run.lock`, launchd would start no second one, and nothing would say so.
 - What can go wrong is one of four, `SecretRefusal`: `missing` (-25300), `locked` (any other number while `SecKeychainGetStatus` says that the keychain isn't unlocked), `noAnswer`, and `refused` with macOS's number.
@@ -311,7 +336,14 @@ resticbar-helper jobs unload          unloads them
 resticbar-helper jobs status          for each job: its file, whether it is loaded, and what macOS says
 resticbar-helper settings check       checks the settings on its input, and that the keychain is open. Saves nothing
 resticbar-helper settings write       checks the settings on its input, and saves them
+resticbar-helper settings change      makes one change to the saved settings, as JSON on its input. For the settings window
+resticbar-helper settings changes     what was changed since an installer saved the settings, as JSON
 resticbar-helper secrets write        saves the passwords and keys on its input in the keychain
+resticbar-helper secrets set          saves one or more of the services' keys on its input. For the settings window
+resticbar-helper secrets status       which of the passwords and keys the keychain gives
+resticbar-helper secrets show         the passwords and keys, as JSON. For the settings window: only the app gets an answer
+resticbar-helper repository set       tries an address, a password or a host name, and saves them. For the settings window
+resticbar-helper sizes                measures the entries on its input. For the settings window
 resticbar-helper check-settings       says what is wrong with the saved settings, and which key the keychain doesn't give
 resticbar-helper checks               asks Healthchecks, and prints its answer as JSON. For the menu bar item
 resticbar-helper silence              one round of work on a pause's silence in Grafana. For the menu bar item
@@ -332,7 +364,30 @@ What the commands about settings and secrets print, one on a line. No line has a
 - `secrets write`: `saved: <name>`, `unchanged: <name>`, `removed: <name>`, `could not save <name>: <why>`. A secret that can't be read, or that differs, is deleted, saved anew and read back. A name the app doesn't know, an empty text, or a missing `repository` or `password` is a wrong call, and changes nothing;
 - `check-settings`: `settings: ok`, or each mistake, or `the keychain doesn't give <name>: <why>`.
 
-`settings check`, `settings write`, `secrets write`, `restore check` and `restore write` read their input, and end with the usage when that is a keyboard.
+- `settings change`: `changed: <key>` and `removed: <key>`, or `settings: unchanged`, or `changed: <the list's name>`, then the lines of `jobs write` and `jobs load` where jobs have to follow. Or each mistake;
+- `settings changes`: a JSON object with `settings` (each key that differs, with `installer` and `now`), `lists` (each list's name, with `added` and `removed`), `keys` (names of secrets) and `saved` (all settings as they are now). Or `no changes`, or `no installer has saved settings`. This is the one command that prints values of settings; no secret is among them;
+- `secrets set`: as `secrets write`, for the names it was given;
+- `secrets status`: `<name>: saved`, `<name>: missing` or `<name>: <why>` for each of the six. After one without an answer it stops;
+- `secrets show`: a JSON object of those that the keychain gives, for ResticBar alone. Else one line that says so;
+- `repository set`: `<n> backups under this name`, then `saved: <name>` for each secret and `saved`. Or one fixed sentence;
+- `sizes`: a line of JSON for each entry, as it is measured.
+
+The commands that read their input end with the usage when that is a keyboard: `settings check`, `settings write`, `settings change`, `secrets write`, `secrets set`, `repository set`, `sizes`, `restore check` and `restore write`.
+
+**One change at a time.** `settings write`, `settings change`, `secrets set`, `repository set` and the three `jobs` commands that change something hold the lock on `state/settings.lock`, and wait up to 70 seconds for it. So does `secrets write`. The `jobs` commands read the settings once they have it. `Changing` does the window's part:
+
+| Step of `settings change` | |
+|---|---|
+| 1 | Take `settings.lock`. For a schedule, folders, a set that is added or removed: also `run.lock`, without waiting, and look that no helper has a set's lock: one that has ended its backup still asks the repository, with the settings it knows. Held: exit 75, and nothing is changed. A run that starts meanwhile waits, and reads the settings anew when it is its turn |
+| 2 | Read the saved settings, put the change into them, and check them. A mistake: exit 41 |
+| 3 | Make a process group of its own, and ignore SIGINT, SIGTERM, SIGHUP and SIGPIPE from here on: the app that started this can quit |
+| 4 | Write the list, if one changes: into the state folder first, then renamed into its place, mode 0600. Then save the settings that differ, in one call |
+| 5 | A set whose folders changed loses its entry in `repository.json` and its `lastOk`: the backups there are of the old folders |
+| 6 | For a schedule, a set that is added or removed: `jobs write` and `jobs load`, also when the settings were the same already. So the same change sent again mends a job that wasn't loaded. A job file that can't be written: the old settings are saved again, exit 1. A job that launchd refuses: exit 45 |
+
+`repository set` holds the same two locks. It has restic list the backups under the host's name (`restic snapshots --json --no-lock`) with the new address and password, and saves only if that works. No backup can start meanwhile, so the try has an end whatever restic does: SIGINT after 30 seconds, SIGKILL 5 seconds later, and 5 seconds after that it isn't waited for any more. No backups there: exit 46, unless the input says `anyway`. SIGINT and SIGTERM end restic's try, and nothing is saved then. **What restic prints is never passed on:** for an address that it can't read, that is the whole address with its login. Another address or host forgets what is known of every set's backups, as in step 5.
+
+`sizes` walks each entry with `fts`, follows no link, stays on the home folder's disk, counts a hard link once and opens no file. It has macOS download nothing (`IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES`), and its reading has the priority `IOPOL_UTILITY`. `used` is the space taken on the disk, `claimed` the size that restic reads, `unreadable` how many files and folders this user can't read, files of protection class 6 among them, and `closedAtTimes` how many are of class 1 or 2, which macOS closes while the screen is locked. Apple's own files of these classes count for neither. A name has to be on the disk byte for byte: the disk also finds one in other letters or with its accents stored another way, and restic doesn't. An entry that can be at any depth isn't measured (`anywhere`); the others are `missing`, `elsewhere` or `measured`.
 
 A line of `jobs status` is `<label>: file there, loaded, macOS: enabled`. macOS's word is one of `enabled`, `requires approval` (the owner switched the job off in System Settings), `not registered`, `not found`, `unknown`.
 
@@ -349,9 +404,15 @@ Started in a terminal, the helper has the terminal's permissions, not the app's.
 | 40 | `run` without Full Disk Access |
 | 41 | the settings are wrong, or have no set of the name `run` was given |
 | 42 | the keychain doesn't give a secret that the command needs, or `secrets write` couldn't save one |
-| 43 | `restore` or `fetch` refused: it wouldn't be safe or right. A line says why |
-| 130 | `list`, `search`, `versions`, `compare`, `fetch` and `restore` when they were stopped, or when nobody reads what they print |
-| 64 | a wrong call. The usage is printed, or what is wrong with the input of `secrets write` or `restore` |
+| 43 | `restore` or `fetch` refused: it wouldn't be safe or right. A line says why. `secrets show` was started by another program than ResticBar |
+| 44 | `run` had nothing to back up: a folder of the set is gone, or the backup has no file in it |
+| 45 | `settings change` saved the settings, and launchd didn't load a job |
+| 46 | `repository set` found a repository without backups under this name, and saved nothing |
+| 64 | a wrong call. The usage is printed, or what is wrong with the input |
+| 75 | a backup is running, so `settings change` or `repository set` changed nothing |
+| 130 | `repository set` was stopped before it saved anything. `list`, `search`, `versions`, `compare`, `fetch` and `restore` when they were stopped, or when nobody reads what they print |
+
+`repository set` also exits with restic's 10 and 12.
 
 78 isn't used: launchd itself reports it for a job it couldn't start.
 
@@ -370,9 +431,10 @@ Each job file has:
 
 How the commands treat them:
 - `jobs write` makes the log folder and the state folder if they aren't there: launchd writes each job's own log file into the log folder before the helper runs. It replaces a job file only when its content would change. A job file with the app's label whose set is gone from the settings is unloaded and deleted.
-- `jobs load` loads what isn't loaded (`launchctl bootstrap gui/<uid> <file>`). A loaded job whose file changed is unloaded and loaded again, which stops a run in progress. An unchanged one is left alone. To tell the two apart, `jobs load` keeps `state/jobs.json`: for each label, the SHA-256 of the job file it loaded. A loaded job without an entry there counts as changed.
+- `jobs load` loads what isn't loaded (`launchctl bootstrap gui/<uid> <file>`). A loaded job whose file changed is unloaded and loaded again, which stops a run in progress. An unchanged one is left alone. It waits up to 65 seconds for a job to end before it loads it anew, since restic has 60 to stop. To tell a changed file from an unchanged one, `jobs load` keeps `state/jobs.json`: for each label, the SHA-256 of the job file it loaded. A loaded job without an entry there counts as changed.
 - `jobs unload` unloads every job of the settings that is loaded (`launchctl bootout gui/<uid>/<label>`).
 - No job has `RunAtLoad`: loading never starts a backup.
+- **Whether launchd has the settings' schedule** is in `JobState.hasSchedule`: the job file has it, and `jobs.json` doesn't have another file's hash for it. A job that launchd wouldn't take while the old one was still loaded gets a hash that no file has. `ScheduleWatch` calls it missing once it has been for 25 seconds of the Mac's waking time, and nothing counts while `settings.lock` is held.
 - launchd is asked through `/bin/launchctl`, and only its exit code is used.
 
 ## A run, step by step
@@ -388,12 +450,14 @@ How the commands treat them:
    - a pause has ended and its file is still there: tend the silence, and go on.
 4. **A run that died.** If `state/run-<set>.json` is there, its writer is gone, since this process holds the set's lock. Write it as the set's last result with the outcome `interrupted`, its start kept and its end the time it was found, note it in the log, and delete the file.
 5. **One at a time.** Write `state/run-<set>.json` with `waiting`. Take the lock on `state/run.lock`, trying five times a second for as long as another set holds it. Then write `running`: what comes before restic's backup is part of the run, and a set that is alone must not show as waiting.
-   **5b. The secrets.** Read the repository's address and its password from the keychain. If one isn't given, the outcome is `keychain-refused`, with why as its message: go to step 11. restic isn't started, and step 13 is left out.
+   **5b. The settings again.** Read them once more: a run can wait for hours, and they can have been changed meanwhile. From here on what would misdirect the run can't change, since the repository, the folders and the sets are changed under `run.lock`; the run keeps its copy of the rest. Wrong ones, or none for this set any more, end the run as in step 2.
+   **5c. The secrets.** Read the repository's address and its password from the keychain. If one isn't given, the outcome is `keychain-refused`, with why as its message: go to step 11. restic isn't started, and step 13 is left out.
 6. **Full Disk Access.** Try to list `~/Library/Safari`, which macOS protects. If that is refused, the outcome is `no-full-disk-access`: go to step 11, and restic isn't started for the backup. If the folder doesn't exist, go on.
+   **6b. The folders.** If one of the set's folders isn't there, the outcome is `no-files`, with its name as the message: go to step 11, and restic isn't started for the backup. This comes after step 6, since a protected folder can look as if it weren't there.
 7. **Awake.** If the Mac is on mains power, hold a power assertion named `ResticBar backup` that prevents idle sleep until the run ends. It doesn't prevent sleep when the lid closes.
 8. **Stale locks.** `restic unlock`. It removes only locks that restic itself counts as stale: older than 30 minutes, or made on this Mac by a process that is gone. What it prints goes to the log. If it fails, go on: the backup will say why.
 9. **The backup.** Start restic (below), read its output line by line, and write `state/run-<set>.json` with `running` and restic's last status, at most twice a second. For each item restic couldn't read, the helper asks macOS for its data protection class, and `ProtectedFiles` says whether it is one of Apple's own that macOS keeps closed.
-10. **The outcome.** Turn restic's exit code into an outcome (below). Exit code 3 is `ok` when every item that couldn't be read is one of those.
+10. **The outcome.** Turn restic's exit code into an outcome (below). Exit code 3 is `ok` when every item that couldn't be read is one of those. A backup that would be `ok` and has no file in it, by restic's summary, is `no-files`.
 11. **The result.** Write `state/last-<set>.json`, delete `state/run-<set>.json`, and let go of the lock on `state/run.lock`.
 12. **Alerts.** `AlertPolicy` decides whether this result is news, and if so adds a message for the owner (below). Then the Pushover messages that are still to be sent are sent, as in step 2b.
 13. **The newest backups.** Ask the repository for its newest backup of each set (`restic snapshots --json --latest 1`), and write `state/repository.json`. If that fails, the file keeps what it had, and notes when the asking failed. This runs after every outcome but `bad-settings`, `keychain-refused`, `cancelled` and `interrupted`, so also without Full Disk Access: asking the repository reads no protected folder.
@@ -408,7 +472,7 @@ Only the helper starts restic, and only `ResticCommand` builds its arguments.
 restic backup --json --repository-file /dev/fd/3 --password-file /dev/fd/4 --host <host>
        [--retry-lock <minutes>m] [--exclude-file <file>]… --iexclude <the state folder> [--exclude-cloud-files] <path>…
 restic unlock --repository-file /dev/fd/3 --password-file /dev/fd/4
-restic snapshots --json [--latest 1] --repository-file /dev/fd/3 --password-file /dev/fd/4 --host <host>
+restic snapshots --json [--latest 1 | --no-lock] --repository-file /dev/fd/3 --password-file /dev/fd/4 --host <host>
 restic --repository-file /dev/fd/3 --password-file /dev/fd/4 <the owner's own arguments…>
 
 restic ls --json --no-lock … [--recursive] <backup> <path>…
@@ -454,7 +518,12 @@ The backup and the commands under "Reading a backup" and "A restore" run with `R
 - A destination that isn't reached ends with exit code 1, after about 15 minutes of restic's own tries. Its message says what happened.
 - restic ended by a signal that the helper didn't send is `failed`, with the message "restic was ended by signal <number>".
 
-Outcomes that don't come from restic: `no-full-disk-access`, `keychain-refused` and `bad-settings` are failures. `interrupted` isn't.
+Outcomes that don't come from restic's exit code: `no-full-disk-access`, `keychain-refused`, `no-files` and `bad-settings` are failures. `interrupted` isn't.
+
+**A list of what is left out** is restic's to read, one pattern on each line. The window has to know what a line does, so `LeftOut` and `Pattern` do what restic 0.20 does (`internal/filter`): a line is trimmed; an empty one and one that starts with `#` say nothing; `$$` is a dollar sign; a pattern without a `/` at its start matches at any depth; each part of a path is matched as Go's `filepath.Match` does, and `**` stands for any number of folders, none too. `RealResticTests` holds that against the real restic, entry by entry. Refused are:
+- a line that restic can't read. It would end every run with an error;
+- a `$` that isn't doubled, which restic replaces from the environment, a `!`, which puts back what another line leaves out, a `#` at the start, a line break, and space at either end;
+- **a line that leaves nothing in a set that uses the list,** by nine made-up names with different first letters. restic takes the set's own folder in any case, ends well, and stores an empty backup. The same is looked at when a set's folders change.
 
 **Apple's own files that macOS keeps closed.** macOS closes some files to every program but the one that made them (data protection class 6), and others to everybody at times (class 1 and 2). restic can't read them, whatever its access, and ends with exit code 3. For class 1 and 2, Apple's guide says that on a Mac they close once the last user has logged out, and describes a locked screen only for the iPhone and iPad. On macOS 27.2 a file made in class 1 and one made in class 2 could no longer be opened once the screen was locked, and restic 0.20.0 ended with exit code 3 on a backup that had to read them, with the same words as for class 6. So "while the screen is locked" is what was seen, not what is documented. Class 6 isn't in Apple's guide: Siri's compiled speech models are of it, and Siri makes them again at every login ([an account of them](https://lapcatsoftware.com/articles/2025/2/4.html)). `ProtectedFiles` says that an item restic couldn't read is one of these when all four hold:
 
@@ -597,9 +666,10 @@ All in `~/Library/Application Support/ResticBar/state/`, all JSON, with times as
 
 `restoring/` holds what a restore sets aside, and its lists of moves ("A restore"). It is there after the first restore, and empty while none runs.
 
-Six more files are empty and exist to be locked with `flock`:
+Seven more files are empty and exist to be locked with `flock`:
 - `run-<set>.lock`: held by the helper for as long as it works on the set. The menu bar item asks whether it is held (`FileLock.isHeld`: it makes no file, and lets go at once if it gets the lock). Held with a `run-<set>.json`: the run is live. Not held: a `run-<set>.json` is left over from a killed run; it isn't shown, and the helper's next run records it as interrupted. Held without a `run-<set>.json`: the helper is at its very start, or has written its result and is still asking the repository.
-- `run.lock`: held by the one helper that may run restic now.
+- `run.lock`: held by the one helper that may run restic now, and by one that changes what a run goes by.
+- `settings.lock`: held by the one helper that saves settings or changes launchd's jobs.
 - `silence.lock`: held by the one process that is talking to Grafana about the pause's silences. Another one skips its turn.
 - `phone.lock`: held by the one helper that is sending to Pushover. Another one skips its turn.
 - `restore.lock`: held by the one helper that restores. Another one is refused.
@@ -609,7 +679,7 @@ Six more files are empty and exist to be locked with `flock`:
 
 SwiftUI's `MenuBarExtra` in its menu style, with three windows behind it: "Details", "Pause Backups" and "Backups". Everything it decides is in `ResticBarCore` and has tests; `App/` reads, draws and asks macOS.
 
-**What it starts:** `launchctl`, and the helper: `resticbar-helper snapshots` for the window with the backups, `checks` for what Healthchecks says, and `silence` for a pause's silence. Never restic. It talks to no service itself, since it can't read a key.
+**What it starts:** `launchctl`, and the helper: `resticbar-helper snapshots` for the window with the backups, `checks` for what Healthchecks says, `silence` for a pause's silence, and the commands of the settings window. Never restic. It talks to no service itself, since it can't read a key.
 
 **Reading.** `StatusModel` keeps a `StatusInputs`, read by `StatusReader`:
 - everything, on a queue of its own: at its start, every 30 seconds, when the menu opens, and after an action. That is the settings (read and checked as the helper does), each set's job (`launchctl print` for loaded, `SMAppService.statusForLegacyPlist(at:)` for macOS's word), and the state files;
@@ -626,7 +696,7 @@ SwiftUI's `MenuBarExtra` in its menu style, with three windows behind it: "Detai
 | The first line | a run that says `running`, with a status from restic: `Backing up <Title>: 42%`, and `, about 3 minutes left` when restic gives a time left above 0. Without a status yet: `Backing up <Title>: starting`. No run says `running` and at least one says `waiting`: `<Title> waits for its turn`, for the first of them in the settings' order. No live run, and a pause on: `Paused until <time>`, the time as `today 3:00 PM`, `tomorrow 3:00 PM`, the weekday for two to six days ahead, else the locale's own date, as below. No live run, no pause, and a helper alive for a set: `<Title>: finishing its last run`. Else no first line |
 | A set's line | `<Title>: <time>`. The time is the set's in `repository.json`. If `repository.json` has `askFailed`, and the set's `lastOk` in `last-<set>.json` is newer than `asked`: `lastOk`, followed by ` (this Mac's record)`. No time: `no backup yet`. A set that waits while another runs gets ` · waits for its turn` |
 | A time | the same day `today 3:00 PM`, the day before `yesterday 3:00 PM`, two to six days before the weekday, older `TimeText.full`: the locale's medium date with its short time, `Jan 5, 2026 at 3:00 PM` or `5 Jan 2026 at 15:00`. The words are English. The clock is the Mac's own: `TimeText.clock` makes it with the locale's own form for hour and minute, and the menu bar item passes the locale that follows System Settings, so 24-Hour Time gives `15:00` |
-| The problems, in this order | 1. The settings are wrong: `The settings are wrong`. It is then the only problem, and there are no lines for sets. 2. A set's job has macOS's word `requiresApproval`: one line for the app, `ResticBar's background activity is switched off in System Settings`. Its detail has the button for that page. 3. For each set whose job isn't loaded or has no file, unless rule 2 holds for it: `<Title> isn't scheduled`. 4. For each set of the settings with a failure on in `alerts.json`, but not one whose record's outcome is `bad-settings`: `<Title>: <the words below>`, which count only the items that count. 5. For each set that is overdue (below): `<Title>: a backup is overdue`. 6. `pause.json` has `trouble`: `The alert isn't silenced` when the file knows of no silence, standing, to end or unsure; else `The alert's silence isn't as it should be`. A note that is less than 30 seconds old is a request on its way and doesn't count as unsure, so the line doesn't change at every try while Grafana refuses. Its detail: the trouble's words, since when, and that the app tries again every 30 seconds while it runs and whenever a backup is started, and after a request without an answer first asks for two minutes whether the silence was made. 7. For each check that Healthchecks calls `down`: `Server: <name> is down`, with its last report in the detail. For each check the settings name that Healthchecks doesn't list: `Server: no check called <name>` |
+| The problems, in this order | 1. The settings are wrong: `The settings are wrong`. It is then the only problem, and there are no lines for sets. 2. A set's job has macOS's word `requiresApproval`: one line for the app, `ResticBar's background activity is switched off in System Settings`. Its detail has the button for that page. 3. For each set whose job isn't loaded or has no file, unless rule 2 holds for it: `<Title> isn't scheduled`. For each other set whose schedule launchd doesn't have, and hasn't had for a while ("The launchd jobs"): `<Title>: its schedule isn't loaded`. A click on either opens the settings window at that set. 4. For each set of the settings with a failure on in `alerts.json`, but not one whose record's outcome is `bad-settings`: `<Title>: <the words below>`, which count only the items that count. 5. For each set that is overdue (below): `<Title>: a backup is overdue`. 6. `pause.json` has `trouble`: `The alert isn't silenced` when the file knows of no silence, standing, to end or unsure; else `The alert's silence isn't as it should be`. A note that is less than 30 seconds old is a request on its way and doesn't count as unsure, so the line doesn't change at every try while Grafana refuses. Its detail: the trouble's words, since when, and that the app tries again every 30 seconds while it runs and whenever a backup is started, and after a request without an answer first asks for two minutes whether the silence was made. 7. For each check that Healthchecks calls `down`: `Server: <name> is down`, with its last report in the detail. For each check the settings name that Healthchecks doesn't list: `Server: no check called <name>` |
 | A problem's detail | in the window "Details", which a click on the problem opens: the whole of what is wrong, since when, the last try, and the unreadable items with their reasons. For wrong settings each mistake is an entry of `list`. An item of class 1, 2 or 6 says so: `protection class 6: only the program that made it can open it`, `protection class 1: closed at times, as while the screen is locked` |
 | The server's line | none without `healthchecks` in the settings, with wrong settings, or before the first answer. All named checks `up`: `Server: checks passed, <time>`. Else `Server: <n> of <m> checks passed`, and `, <time>` if one passed. The time is the newest report among the `up` ones. Its detail has one row for each check: the name, its state, and when it last reported. The words for the state: `passed`, `down`, `late` (inside its grace time), `paused`, `no report yet`, `unknown`, with `, running now` if it has started; a name that is missing has `not listed by Healthchecks`. Above the rows: when Healthchecks answered |
 | Apple's own files | for each set of the settings whose last finished run has items in `applesOwn`, whatever its outcome: `<Title>: 2 of Apple's own files weren't backed up`, or `1 of Apple's own files wasn't backed up`. Never a problem for the icon. Its detail: what these files are, when that run ended, and each item with restic's words and its class. None with wrong settings |
@@ -637,7 +707,7 @@ SwiftUI's `MenuBarExtra` in its menu style, with three windows behind it: "Detai
 
 **The icon** is drawn by the app (`App/MenuBarPicture.swift`), after the app's icon: a stack of backups, in one color that the menu bar chooses. The lowest bar is always there, and what stands on it is the state: the two older backups when idle, an arrow down onto the stack while backing up, a warning sign for a problem, two upright bars for a pause.
 
-**How the menu is drawn.** Each group of the menu stands between two separators, and a group without a line leaves its separator out: the problems; the first line with the action and the pause's row, which act on what it says; the sets' lines under the heading `Last Backup`, which is a line of text in a heading's font, with `Backups…`; the server's line, Apple's own files and the plain lines; `About ResticBar` and `Quit ResticBar`. A line with a detail is an item that ends in "…"; one without is text, which a menu shows grey. Only the problems have a symbol, and every one of them has: a group's items have icons all or none.
+**How the menu is drawn.** Each group of the menu stands between two separators, and a group without a line leaves its separator out: the problems; the first line with the action and the pause's row, which act on what it says; the sets' lines under the heading `Last Backup`, which is a line of text in a heading's font, with `Backups…`; the server's line, Apple's own files and the plain lines; `About ResticBar`, `Settings…` and `Quit ResticBar`. A line with a detail is an item that ends in "…"; one without is text, which a menu shows grey. Only the problems have a symbol, and every one of them has: a group's items have icons all or none.
 
 **An overdue backup,** in `Overdue` and `OverdueWatch`. Neither has a clock of its own.
 - **Due** is the later of two times. The first is the first start of the set's schedule after it counts from. The second is where it counts from plus the longest gap in the schedule: an hour for `{"minute": 0}`, a day for `{"hour": 12, "minute": 30}`. The second one is there because launchd may keep the old time zone after a flight. When the menu bar item has seen the zone change since, there is a third: the first start by the new zone once the gap is about over, since a flight west puts that start hours after a day has passed. And launchd may drop a start that falls into a running job.
@@ -648,7 +718,7 @@ SwiftUI's `MenuBarExtra` in its menu style, with three windows behind it: "Detai
 - One notification for as long as a set is late: a live run in between makes no second one.
 - Its detail: `Its last run ended <time>. The next was due <the schedule's start>.`, or `Its last run was cut off. …`, `The settings were wrong at its last run. …`, or `No backup of it has ended yet. The first was due <time>.`, and `Back Up Now starts it.` while the menu has that item to click. The notification has the same words with whole dates, since it can be read days later.
 
-**Details goes by an identifier.** The window holds the identifier of what was clicked and reads the current state with it (`MenuState.details(for:read:)`), so it changes with the state: `settings`, `switched-off`, `not-scheduled-<set>`, `failure-<set>`, `overdue-<set>`, `silence`, `server-<check>` for a check that is down or missing, `server`, `apples-own-<set>`, `notifications`.
+**Details goes by an identifier.** The window holds the identifier of what was clicked and reads the current state with it (`MenuState.details(for:read:)`), so it changes with the state: `settings`, `switched-off`, `not-scheduled-<set>`, `schedule-<set>`, `failure-<set>`, `overdue-<set>`, `silence`, `server-<check>` for a check that is down or missing, `server`, `apples-own-<set>`, `notifications`.
 
 | The window shows | When |
 |---|---|
@@ -700,6 +770,26 @@ Its text can be selected. Its facts, such as since when a backup fails, when Hea
 - **End Pause:** `Pause.end`; if that ended it, every set is started as by "Back Up Now", with the same look five seconds later; then the silence is tended.
 - **A pause that is over:** at every full read with right settings, `Pause.finishIfOver`; if that noticed it, every set is started the same way.
 - A set that has a live run, or whose helper is alive, isn't asked for when the sets are started.
+
+## The settings window
+
+SwiftUI's `Settings` scene with a `TabView` of three panes, each a grouped `Form`. What it shows and what it may save is `SettingsEditor`'s, in the core; `App/SettingsModel.swift` reads and starts the helper, and the panes and sheets draw.
+
+- **It saves nothing itself.** A change is one `SettingsChange`, as JSON on the stdin of `settings change`. While the owner types, `SettingsEditor.problems(with:)` checks the same change without saving, so that a mistake is said beside its field.
+- **It reads** when it opens or comes to the front, with every read of `StatusModel`, and after each of its own changes. So a backup that starts dims its buttons at once, and an installer's run shows within 30 seconds.
+- **`SettingsState`** is the settings, each list with its sets and entries, the services that are switched off and can be switched on again, and which keys were saved here since an installer handed over its own. With wrong settings it is what is wrong with them, and there are no panes.
+- **Passwords and keys** come from `secrets show` when the window comes to the front, and are forgotten when it closes. An `Input` with `secret` shows dots and an eye. `RepositoryAddress` takes the login out of a `rest:` address, the only kind that has one inside, and puts it back in; `RepositoryDraft` holds the repository's fields until they are saved, and hands over only what differs.
+- **A field counts when it is left,** when the window closes, and when the app quits, which waits up to 10 seconds for the helper. A click on a password's eye doesn't count as leaving it.
+- **A few values of one kind** are a `SavedList`, with + and − below it. A value counts when its row is left, a removal at once. What is saved meanwhile waits until nobody types: `ListDraft`, in the core.
+- **What is excluded** is a `LeftOutDraft` until its sheet is saved: one change for each list. A set without a list of its own gets the file with the first entry (`SettingsChange.excluded`), and the settings name it from then on.
+- **A pane** is as high as its content, up to what the screen has room for. Then it scrolls.
+- **What dims what:** a live run, or a helper that is alive, dims folders, schedules, the repository, adding and removing. `pause.json` dims Grafana for as long as it is there, also after the pause: it holds silences that are still to be ended in that Grafana. `settings change` refuses it then too.
+- **A sheet stays with its set,** whatever is selected behind it, and closes when an installer's run takes the set away.
+- **A service that isn't set up yet** is saved as a whole when it is switched on: `problems(with:)`, then `secrets set`, then `settings change`. If a key can't be saved, nothing else is. After that each of its fields counts by itself: a change names only what it changes, so two quick ones don't undo each other, and one that was switched off stays off.
+- **A try of a repository ends** with "Cancel", and when the window closes, also while it still waits for another save. What the helper is saving already is saved.
+- **After other folders, another name, address or password** the helper lists the newest backups there (`snapshots`), on a queue of its own. Until then the menu says `no backup yet`, but not after a new password alone: the backups are the same.
+- **The sizes** come from `sizes`, started when the list opens and stopped with SIGINT when it closes. "Save" doesn't wait for them.
+- **A click in the menu** on a set's missing schedule opens the window at that set. "Try Again" there sends the set's own schedule once more.
 
 ## Pause, and the silence in Grafana
 
@@ -761,7 +851,7 @@ Two rules carry it:
 | `ok` | no | nothing |
 | `cancelled`, `interrupted` | either | nothing |
 
-A failure is any outcome that the table under "restic" marks as one, and `no-full-disk-access`, `keychain-refused` and `bad-settings`. A run that ended with restic's exit code 3 and the outcome `ok` is an `ok` run here: it clears a failure that was on, and is no news otherwise. "Stored nothing" is any of them but `unreadable`. After wrong settings the message's title has the set's name, since the settings can't say its title.
+A failure is any outcome that the table under "restic" marks as one, and `no-full-disk-access`, `keychain-refused`, `no-files` and `bad-settings`. A run that ended with restic's exit code 3 and the outcome `ok` is an `ok` run here: it clears a failure that was on, and is no news otherwise. "Stored nothing" is any of them but `unreadable`. After wrong settings the message's title has the set's name, since the settings can't say its title.
 
 **The words,** in `ProblemText`, for the messages and for the menu:
 
@@ -772,7 +862,8 @@ A failure is any outcome that the table under "restic" marks as one, and `no-ful
 | `wrong-password` | `the repository's password is wrong` | `The repository's password is wrong. Nothing was backed up.` |
 | `no-repository` | `no repository at the address` | `There is no repository at the address. Nothing was backed up.` |
 | `failed` | `the backup failed` | the first line of restic's message, cut at 200 characters. Without one: `restic ended with exit code <n>.` |
-| `keychain-refused` | `no password from the keychain` | which of the two, and why: `The repository's password isn't in the Mac's keychain. An installer saves it there.`, `The Mac's keychain is locked, so the repository's password couldn't be read. Unlock it in Keychain Access, or log out and in again.`, `The Mac's keychain refused the repository's password (error <number>). That happens when ResticBar was replaced and its keys weren't saved again. Run the installer once more.`, or `The Mac's keychain didn't answer in 20 seconds, so the repository's password couldn't be read.` Each ends in `Nothing was backed up.` |
+| `keychain-refused` | `no password from the keychain` | which of the two, and why: `The repository's password isn't in the Mac's keychain. It can be typed in ResticBar's Settings.`, `The Mac's keychain is locked, so the repository's password couldn't be read. Unlock it in Keychain Access, or log out and in again.`, `The Mac's keychain refused the repository's password (error <number>). That happens when ResticBar was replaced and its keys weren't saved again. Run the installer once more, or type it anew in ResticBar's Settings.`, or `The Mac's keychain didn't answer in 20 seconds, so the repository's password couldn't be read.` Each ends in `Nothing was backed up.` |
+| `no-files` | `there was nothing to back up` | `The folder ~/Projects isn't there. Nothing was backed up.`, or `An empty backup was stored: everything in its folders is excluded, or they are empty.` |
 | `no-full-disk-access` | `no Full Disk Access` | `ResticBar has no Full Disk Access, so restic wasn't started. Grant it in System Settings > Privacy & Security > Full Disk Access.` |
 | `bad-settings` | not shown for a set: the menu has one line of its own for the settings | `The settings are wrong: <the first problem>`, and ` (and <n> more)` |
 
@@ -784,7 +875,7 @@ A message is two things:
 
 **The phone.** With `pushover` in the settings and any outcome but `bad-settings`, `AlertPolicy.record` also puts the message into `unsent` in `alerts.json`, in the same write. After wrong settings it doesn't: they say whether there is Pushover at all. So the good run after wrong settings sends "Backing up again" to a phone that never had the failure.
 
-- **The phone's copy has none of restic's own words.** It leaves the Mac for another company's servers and a lock screen, and restic's message for a destination that isn't reached holds the repository's address and its login name. For the outcome `failed` the phone gets `The backup failed. restic's own words are in ResticBar's menu on the Mac.`, and for `keychain-refused` `The Mac's keychain didn't give ResticBar the repository's address or password. Nothing was backed up. Why is in ResticBar's menu on the Mac.` Every other text is fixed words and a count, the same as on the Mac. What is wrong with the settings, which can hold a path, would be a fixed sentence too, should it ever be sent.
+- **The phone's copy has none of restic's own words.** It leaves the Mac for another company's servers and a lock screen, and restic's message for a destination that isn't reached holds the repository's address and its login name. For the outcome `failed` the phone gets `The backup failed. restic's own words are in ResticBar's menu on the Mac.`, and for `keychain-refused` `The Mac's keychain didn't give ResticBar the repository's address or password. Nothing was backed up. Why is in ResticBar's menu on the Mac.` For `no-files` it is a fixed sentence too, without the folder's name. Every other text is fixed words and a count, the same as on the Mac. What is wrong with the settings, which can hold a path, would be a fixed sentence too, should it ever be sent.
 - **After wrong settings, a failure of another kind is news once more,** on the Mac and on the phone: the owner had the settings fixed, and the phone never had the first failure.
 
 `PhoneMessages.sendPending` runs at every start of the helper (step 2b) and after every result (step 12):
@@ -828,6 +919,8 @@ All three are in the core and go through `WebTransport`, so a test passes a stan
   - `MenuState.make` rule by rule, `Actions` against a stand-in for launchd, `BackupList` against a recorded list, and that macOS has each symbol of the menu and the windows;
   - the three web clients, `PhoneMessages` and `Pause` against a stand-in for the network (`FakeWeb`, which answers by method and path and records every request): `Pause` step by step of its table and through the sequences where two things happen at once, and a whole run with a pause on, with a pause that is over, and with a message that waits for the phone;
   - `settings` and `secrets` against stand-ins for the preferences and the keychain (`FakePreferences`, `FakeSecrets`, both in memory), and a run with each way the keychain can refuse. **No test reaches the real ones,** and none can by leaving something out: neither is a default anywhere in the core;
+  - `SettingsEditor` for every kind of change, saved, refused, and what is said of it once an installer has saved settings; `ScheduleChoice` there and back; `LeftOut` line by line, and some fifty lines against the real restic;
+  - `Changing`: each command with a lock that is held, a save that fails, a launchd that refuses, a restic that doesn't answer, and that nothing it says holds a secret; `Sizes` over made-up folders with a sparse file, a hard link and files without permission;
   - `ChildProcess` with its pipes and signals, and the real restic with its address and password in the pipes, in a temporary folder with restic's cache in it. That one is skipped where restic isn't installed;
   - that after a whole run no key is in any file.
 - The commands for a restore window:
@@ -864,18 +957,16 @@ Each row is something the design assumes. Whoever builds on a row tests it first
 | A pause of days, and a restart of the Mac during one | the owner pauses for a trip | not known |
 | The helper, started by launchd, gets the class of a file in `~/Library` that it can't open | the app backs up a real home folder with such a file | not known |
 | The menu bar item follows the switch "24-Hour Time" while it runs. The tests use a locale that is built to have such hours | the owner flips the switch | the menu bar item reads the locale again when macOS says it changed |
-| A click on a real notification opens Details, with the menu bar item running, and with it quit, where the click starts it. Seen only with a made-up click inside the running app | the owner clicks one | the icon's menu, and Details from there |
 | After the Mac's time zone changed, launchd goes on starting a job by the old one, or by the new one: `Overdue` allows for both | someone flies with the Mac | not needed |
 | launchd drops a calendar start that falls into a run of the same job, or makes up for it after: `Overdue` allows for both | a run is still going at the set's next start | not needed |
 | The address of the Full Disk Access page opens the list of Privacy & Security on macOS 27.3, where Apple dropped the page's own | that macOS is installed | the button opens System Settings alone |
-| `SecKeychainGetStatus` says that the login keychain is unlocked when it is, and that it isn't when it is locked. The first is seen at an install; nobody locks their keychain for the second | an installer runs `settings check`; a keychain is locked | the message says "refused" in place of "locked", and `secrets write` doesn't look |
-| `CFPreferencesSetMultiple` and `CFPreferencesCopyMultiple` keep what is saved as `defaults` and `CFPreferencesCopyValue` do | an installer runs `settings write` and `check-settings` | one call for each key |
-| A helper that the menu bar item starts reads its items | the menu bar item asks Healthchecks | launchd starts it for that |
+| `SecKeychainGetStatus` says that a locked login keychain is locked. That an unlocked one is unlocked was seen | a keychain is locked | the message says "refused" in place of "locked", and `secrets write` doesn't look |
 | An item's modification date can be read without the item | Pushover refuses a message, and a key is saved anew | the message is tried again after a day |
-| An app with the hardened runtime keeps the Full Disk Access it was granted without it, and restic has it when `posix_spawn` starts it | the first backup after an install | the owner grants it again |
 | In the check at the end of a restore an error names the file by its whole path. Seen in restic's source alone | a disk fails while it is read | the file isn't told apart, and the comparison that follows any error finds it |
 | `versions` with 5 backups at a time takes little memory on a big repository, where a search of 35 at once took 1.7 GB | the commands are used on a real repository | another number |
 | A restore into a folder on another disk. Seen only with a stand-in for what a disk can do | someone restores to one | not known |
 | The signals and the input of the new commands, as `Helper/main.swift` wires them up | a version with them is installed | not known |
-| A helper reads its items while the screen is locked, and after a restart of the Mac | a backup at such a time | the message says why. Not known |
+| A helper reads its items after a restart of the Mac | the first backup after one | the message says why. Not known |
+| The installed helper takes the installed app for ResticBar, and nothing else. Seen only with two small programs signed with the same certificate | the settings window is opened after an install | the window says that a password can't be shown |
+| A job that is loaded anew while its backup runs ends within 65 seconds | an installer changes a schedule during a backup | `launchd refused to load`, and "Try Again" |
 | Full Disk Access granted afresh on macOS 27.3, where an app signed with a self-signed certificate goes through System Settings' longer steps ("Bypass System Protections") | that macOS is installed | not known |

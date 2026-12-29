@@ -28,7 +28,7 @@ final class InstallingTests: XCTestCase {
     private func writeSecrets(_ object: [String: Any]) throws -> Int32 {
         said = []
         home.secrets.forgetTheCalls()
-        return Installing.writeSecrets(json: try home.json(object), secrets: home.secrets) { self.said.append($0) }
+        return Installing.writeSecrets(json: try home.json(object), locations: home.locations, secrets: home.secrets) { self.said.append($0) }
     }
 
     // MARK: - the settings
@@ -169,7 +169,7 @@ final class InstallingTests: XCTestCase {
         XCTAssertEqual(try writeSecrets(["repository": "", "password": "p"]), 64)
         XCTAssertEqual(said, ["repository isn't text, or is empty"])
         said = []
-        XCTAssertEqual(Installing.writeSecrets(json: Data("{".utf8), secrets: home.secrets) { self.said.append($0) }, 64)
+        XCTAssertEqual(Installing.writeSecrets(json: Data("{".utf8), locations: home.locations, secrets: home.secrets) { self.said.append($0) }, 64)
         XCTAssertEqual(said, ["the secrets aren't a JSON object"])
         XCTAssertEqual(home.secrets[.password], "made-up-password-0")
     }

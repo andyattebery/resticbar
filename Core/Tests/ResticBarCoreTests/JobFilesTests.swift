@@ -147,6 +147,74 @@ final class JobFilesTests: XCTestCase {
         XCTAssertEqual(launchctl.calls, ["bootout \(label)", "bootstrap \(label)"])
     }
 
+    /// A job whose backup has to stop first goes only after a while, and the new one is loaded then.
+    func testAJobThatTakesItsTimeToEnd() throws {
+        let settings = try home.settings()
+        _ = jobs.write(settings: settings)
+        _ = jobs.load(settings: settings)
+        home.store.remove(home.store.jobsFile)
+        launchctl.lingers = 0.5
+        var began = Date()
+        XCTAssertEqual(jobs.load(settings: settings), ["loaded: \(label)"])
+        XCTAssertLessThan(Date().timeIntervalSince(began), 3)
+        // One that doesn't end at all isn't waited for forever.
+        home.store.remove(home.store.jobsFile)
+        launchctl.lingers = 60
+        began = Date()
+        let impatient = JobFiles(locations: home.locations, launchctl: launchctl, backgroundItems: background, helperPath: jobs.helperPath, patience: 0.5)
+        XCTAssertEqual(impatient.load(settings: settings), ["launchd refused to load \(label)"])
+        XCTAssertLessThan(Date().timeIntervalSince(began), 3)
+        XCTAssertGreaterThan(jobs.patience, 60)
+    }
+
+    func testAScheduleThatLaunchdDoesNotHave() throws {
+        let settings = try twoSets()
+        func without(_ settings: Settings) -> [String] {
+            JobState.read(settings: settings, locations: home.locations, launchctl: launchctl, backgroundItems: background).filter { !$0.hasSchedule }.map { $0.set }
+        }
+        // Without a file or a loaded job that is another problem.
+        XCTAssertEqual(without(settings), [])
+        _ = jobs.write(settings: settings)
+        XCTAssertEqual(without(settings), [])
+        _ = jobs.load(settings: settings)
+        XCTAssertEqual(without(settings), [])
+        var changed = settings
+        changed.sets[0].schedule = [Settings.ScheduleEntry(minute: 15)]
+        changed.sets[1].title = "Another title"
+        XCTAssertEqual(without(changed), ["home"])
+        // Written, and not loaded yet.
+        _ = jobs.write(settings: changed)
+        XCTAssertEqual(without(changed), ["home"])
+        // While something is being changed nothing is amiss.
+        let lock = try XCTUnwrap(FileLock.tryLock(at: home.store.settingsLockFile))
+        XCTAssertEqual(without(changed), [])
+        lock.unlock()
+        _ = jobs.load(settings: changed)
+        XCTAssertEqual(without(changed), [])
+        // One that no clock starts any more.
+        changed.sets[0].schedule = []
+        XCTAssertEqual(without(changed), ["home"])
+    }
+
+    /// Only what lasts is said, by the time that the Mac is awake.
+    func testAScheduleThatIsMissingForAWhile() throws {
+        let settings = try twoSets()
+        func inputs(_ missing: String...) -> StatusInputs {
+            StatusInputs(settings: .ok(settings), jobs: settings.sets.map {
+                JobState(set: $0.name, fileExists: true, loaded: true, background: .enabled, hasSchedule: !missing.contains($0.name))
+            })
+        }
+        let first = settings.sets[0].name, second = settings.sets[1].name
+        var watch = ScheduleWatch()
+        XCTAssertEqual(watch.look(inputs(first), uptime: 100), [])
+        XCTAssertEqual(watch.look(inputs(first, second), uptime: 124), [])
+        XCTAssertEqual(watch.look(inputs(first, second), uptime: 125), [first])
+        XCTAssertEqual(watch.look(inputs(second), uptime: 155), [second])
+        // Once it is right the count begins anew.
+        XCTAssertEqual(watch.look(inputs(first), uptime: 160), [])
+        XCTAssertLessThan(ScheduleWatch.patience, 30)
+    }
+
     func testLoadWithoutAJobFile() throws {
         XCTAssertEqual(jobs.load(settings: try home.settings()), ["no job file for home: run `jobs write` first"])
         XCTAssertTrue(launchctl.calls.isEmpty)

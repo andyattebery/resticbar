@@ -100,24 +100,7 @@ public final class BackupRun {
         defer { setLock.unlock() }
 
         // Settings.
-        let settings: Settings
-        switch SettingsReader.read(locations: environment.locations) {
-        case .wrong(let problems):
-            let now = environment.clock()
-            log.write(set: setName, "the settings are wrong: " + problems.joined(separator: "; "))
-            let result = finish(started: now, outcome: .badSettings, resticExitCode: nil, message: problems.joined(separator: "\n"))
-            // The settings can't say the set's title, so the message for the owner has its name.
-            tellTheOwner(result, title: setName)
-            return Outcome.exitBadSettings
-        case .ok(let read):
-            settings = read
-        }
-        guard let set = settings.set(named: setName) else {
-            log.write(set: setName, "the settings have no set of this name")
-            setLock.unlock()
-            store.remove(store.setLockFile(set: setName))
-            return Outcome.exitBadSettings
-        }
+        guard var (settings, set) = readSettings(setLock) else { return Outcome.exitBadSettings }
 
         // The phone: what is still to be sent. Before the pause, so a paused start sends it too.
         sendToThePhone(settings: settings)
@@ -163,7 +146,15 @@ public final class BackupRun {
             _ = finish(started: started, outcome: stop ?? .cancelled, resticExitCode: nil, message: "")
             return 0
         }
-        // It is this set's turn. What comes before restic's backup can take a while, and is part of the run.
+        // It is this set's turn, maybe after hours. The settings can have been changed meanwhile, the repository's address
+        // with them, and that can't happen from here on: whoever changes them holds this lock.
+        guard let now = readSettings(setLock) else {
+            store.remove(store.runFile(set: setName))
+            runLock.unlock()
+            return Outcome.exitBadSettings
+        }
+        (settings, set) = now
+        // What comes before restic's backup can take a while, and is part of the run.
         let running = RunState(set: setName, started: started, phase: .running, since: environment.clock(), progress: nil)
         writeRun(running)
 
@@ -193,6 +184,12 @@ public final class BackupRun {
                 outcome = .noFullDiskAccess
                 break
             }
+            // After the access: a protected folder can look as if it weren't there.
+            if let gone = set.paths.first(where: { !FileManager.default.fileExists(atPath: $0) }) {
+                outcome = .noFiles
+                message = ProblemText.missingFolder(environment.locations.shorten(gone))
+                break
+            }
             let awake = environment.power.isOnMains()
             if awake { environment.keepAwake.begin() }
             defer { if awake { environment.keepAwake.end() } }
@@ -213,6 +210,11 @@ public final class BackupRun {
                 outcome = Outcome(resticExitCode: code, unreadable: unreadable.count, applesOwn: applesOwn.count)
                 // A run that restic ended with a warning, and that is a good one all the same, has no message.
                 message = code != 0 && outcome == .ok ? "" : result.message
+                // restic takes a backup without a file for a good one.
+                if outcome == .ok, let summary, summary.totalFilesProcessed == 0 {
+                    outcome = .noFiles
+                    message = ProblemText.emptyBackup
+                }
             case .signal(let signal):
                 outcome = .failed
                 message = "restic was ended by signal \(signal)"
@@ -249,6 +251,25 @@ public final class BackupRun {
     }
 
     // MARK: - the steps
+
+    /// The settings and this run's set. nil when there is nothing to run: what is wrong is said and written then.
+    private func readSettings(_ setLock: FileLock) -> (Settings, Settings.BackupSet)? {
+        switch SettingsReader.read(locations: environment.locations) {
+        case .wrong(let problems):
+            let now = environment.clock()
+            log.write(set: setName, "the settings are wrong: " + problems.joined(separator: "; "))
+            let result = finish(started: now, outcome: .badSettings, resticExitCode: nil, message: problems.joined(separator: "\n"))
+            // The settings can't say the set's title, so the message for the owner has its name.
+            tellTheOwner(result, title: setName)
+            return nil
+        case .ok(let settings):
+            if let set = settings.set(named: setName) { return (settings, set) }
+            log.write(set: setName, "the settings have no set of this name")
+            setLock.unlock()
+            store.remove(store.setLockFile(set: setName))
+            return nil
+        }
+    }
 
     /// Marks a pause that has run out as ended, and asks launchd to start every other set. Only the one caller
     /// that notices does that, and gets true.

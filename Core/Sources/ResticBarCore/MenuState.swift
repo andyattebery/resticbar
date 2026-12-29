@@ -72,6 +72,8 @@ public struct MenuState: Equatable {
             /// The owner switched the app's background activity off in System Settings.
             case switchedOff
             case notScheduled
+            /// launchd has another schedule than the settings.
+            case scheduleNotLoaded
             case failure
             /// A start of the set's schedule has passed, and no run has ended since.
             case overdue
@@ -87,6 +89,9 @@ public struct MenuState: Equatable {
         public var detail: Detail
         /// The sets it is about, by name.
         public var sets: [String] = []
+
+        /// The set whose schedule can be loaded anew in the settings window. A click on the line opens it there.
+        public var setToSchedule: String? { [.notScheduled, .scheduleNotLoaded].contains(kind) ? sets.first : nil }
     }
 
     public struct SetLine: Equatable, Identifiable {
@@ -136,6 +141,10 @@ public struct MenuState: Equatable {
     /// nil while a pause is on and nothing runs: no backup can be started then.
     public var action: Action?
     public var pauseRow: PauseRow
+    /// A backup runs or waits, or a helper is still at work on one: the settings that a run goes by can't be changed.
+    public var isBusy = false
+    /// There is a pause file: Grafana has silences that the app has to end, so its settings can't be changed.
+    public var hasOpenSilence = false
     /// What stands behind the plain line about notifications, when that is one of `notes`.
     public var notificationsDetail: Detail?
     /// What the window "Details" shows for a problem that is gone, by its identifier, where it isn't simply over.
@@ -148,6 +157,7 @@ public struct MenuState: Equatable {
 
     public static let settingsText = "The settings are wrong"
     public static let switchedOffText = "ResticBar's background activity is switched off in System Settings"
+    static let tryAgainText = "Try Again in Settings, beside the backup's schedule, loads it."
     public static let notSilencedText = "The alert isn't silenced"
     public static let silenceNotRightText = "The alert's silence isn't as it should be"
     public static let phoneNote = "A message for the phone hasn't been sent yet"
@@ -242,7 +252,12 @@ public struct MenuState: Equatable {
                 problems.append(Problem(id: "not-scheduled-\(job.set)", kind: .notScheduled, text: text, detail: Detail(
                     title: text,
                     text: "This backup's launchd job isn't loaded, or its job file is gone, so nothing starts it on schedule. "
-                        + "An installer writes and loads the jobs with `resticbar-helper jobs write` and `jobs load`."), sets: [job.set]))
+                        + MenuState.tryAgainText), sets: [job.set]))
+            }
+            for job in inputs.jobs where !switchedOff.contains(job.set) && job.loaded && job.fileExists && inputs.behind.contains(job.set) {
+                let line = "its schedule isn't loaded"
+                problems.append(Problem(id: "schedule-\(job.set)", kind: .scheduleNotLoaded, text: "\(title(job.set)): \(line)", detail: Detail(
+                    title: sentence(line), text: "macOS still starts this backup by an earlier schedule. " + MenuState.tryAgainText), sets: [job.set]))
             }
             for set in sets {
                 guard let failure = inputs.alerts.sets[set.name], failure.result.outcome != .badSettings else { continue }
@@ -250,7 +265,7 @@ public struct MenuState: Equatable {
                 let result = failure.result
                 problems.append(Problem(id: "failure-\(set.name)", kind: .failure, text: "\(set.title): \(line)", detail: Detail(
                     title: sentence(line), since: failure.since, lastTried: result.ended,
-                    text: result.message.isEmpty || result.outcome == .keychainRefused ? ProblemText.message(for: result) : result.message,
+                    text: result.message.isEmpty || [.keychainRefused, .noFiles].contains(result.outcome) ? ProblemText.message(for: result) : result.message,
                     unreadable: result.unreadable.items, more: max(0, result.unreadable.count - result.unreadable.items.count),
                     button: result.outcome == .noFullDiskAccess ? .fullDiskAccess : nil), sets: [set.name]))
             }
@@ -348,6 +363,7 @@ public struct MenuState: Equatable {
                 + "or overdue backup still shows in the icon and in the menu.", button: .notifications)
         return MenuState(icon: icon, headline: headline, setLines: setLines, problems: problems, serverLine: serverLine,
                          applesOwnLines: applesOwnLines, notes: notes, action: action, pauseRow: pauseRow,
+                         isBusy: !runs.isEmpty || !inputs.finishing.isEmpty, hasOpenSilence: inputs.pause != nil,
                          notificationsDetail: notificationsDetail, instead: instead)
     }
 
@@ -402,7 +418,7 @@ public struct MenuState: Equatable {
 
     /// The identifiers of the problems a set can have.
     private static func setIDs(_ set: String) -> [String] {
-        ["failure-\(set)", "overdue-\(set)", "not-scheduled-\(set)"]
+        ["failure-\(set)", "overdue-\(set)", "not-scheduled-\(set)", "schedule-\(set)"]
     }
 
     /// What a click on a notification about a set opens: its failure, else its overdue backup, else what the

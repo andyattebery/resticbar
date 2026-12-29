@@ -45,5 +45,10 @@ struct ResticBarApp: App {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .commandsRemoved()
+
+        // SwiftUI's own: it adds "Settings…" with Command-comma to the app's menu.
+        SwiftUI.Settings {
+            SettingsWindow(status: model, model: model.settings)
+        }
     }
 }

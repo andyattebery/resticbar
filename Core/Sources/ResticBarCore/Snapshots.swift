@@ -66,6 +66,23 @@ public enum Snapshots {
         try? store.write(state, to: store.repositoryFile)
     }
 
+    /// Forgets what is known of these sets' backups, which are of other folders, another name or another repository now. The menu
+    /// says "no backup yet" until the repository was asked again.
+    static func forget(sets: [String], store: StateStore) {
+        guard !sets.isEmpty else { return }
+        let lock = FileLock.lock(at: store.sharedLockFile, patience: AlertPolicy.lockPatience)
+        defer { lock?.unlock() }
+        if var state = store.read(RepositoryState.self, from: store.repositoryFile) {
+            sets.forEach { state.sets[$0] = nil }
+            try? store.write(state, to: store.repositoryFile)
+        }
+        for set in sets {
+            guard var last = store.read(LastResult.self, from: store.lastFile(set: set)), last.lastOk != nil else { continue }
+            last.lastOk = nil
+            try? store.write(last, to: store.lastFile(set: set))
+        }
+    }
+
     /// restic writes times like 2026-01-05T15:00:02.123456789-06:00. The fraction is dropped.
     static func date(_ text: String) -> Date? {
         var plain = text

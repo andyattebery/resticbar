@@ -38,6 +38,22 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 let locations = Locations()
 // From here on macOS asks nobody for the keychain's password on behalf of this process.
 let secrets = Keychain()
+let jobs = JobFiles(locations: locations, launchctl: SystemLaunchctl(), backgroundItems: SystemBackgroundItems(),
+                    helperPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+
+/// What saves settings or loads jobs does it alone. Whatever keeps at it for more than a minute isn't waited for.
+func alone(_ body: () -> Int32) -> Int32 {
+    if let code = Changing.alone(locations: locations, body) { return code }
+    say("another program is changing ResticBar's settings")
+    return 1
+}
+
+/// Something is saved from here on. The app that started this can quit, and then neither its signal nor a line that nobody
+/// reads any more may end it half-way: a secret is deleted before it is saved anew, and a job unloaded before it is loaded.
+func letNothingStopIt() {
+    setpgid(0, 0)
+    for number in [SIGINT, SIGTERM, SIGHUP, SIGPIPE] { signal(number, SIG_IGN) }
+}
 
 switch arguments.first {
 case "run":
@@ -70,13 +86,42 @@ case "settings":
     guard arguments.count == 2 else { wrongCall() }
     switch arguments[1] {
     case "check": exit(Installing.checkSettings(json: input(), locations: locations, secrets: secrets, say: say))
-    case "write": exit(Installing.writeSettings(json: input(), locations: locations, say: say))
+    case "write":
+        let json = input()
+        exit(alone { Installing.writeSettings(json: json, locations: locations, say: say) })
+    case "change": exit(Changing.change(json: input(), locations: locations, jobs: jobs, beforeSaving: letNothingStopIt, say: say))
+    case "changes": exit(Changing.changes(locations: locations, say: say))
     default: wrongCall()
     }
 
 case "secrets":
-    guard arguments == ["secrets", "write"] else { wrongCall() }
-    exit(Installing.writeSecrets(json: input(), secrets: secrets, say: say))
+    guard arguments.count == 2 else { wrongCall() }
+    switch arguments[1] {
+    case "write":
+        let json = input()
+        exit(alone { Installing.writeSecrets(json: json, locations: locations, secrets: secrets, say: say) })
+    case "set": exit(Changing.setSecrets(json: input(), locations: locations, secrets: secrets, beforeSaving: letNothingStopIt, say: say))
+    case "status": exit(Changing.secretsStatus(secrets: secrets, say: say))
+    case "show": exit(Changing.showSecrets(secrets: secrets, toTheApp: Caller.isTheApp(), say: say))
+    default: wrongCall()
+    }
+
+case "repository":
+    guard arguments == ["repository", "set"] else { wrongCall() }
+    let new = input()
+    // Until something is saved, a signal ends restic's try and nothing else.
+    let trial = Changing.Trial()
+    for number in [SIGINT, SIGTERM] { signal(number, SIG_IGN) }
+    let sources = [SIGINT, SIGTERM].map { DispatchSource.makeSignalSource(signal: $0, queue: DispatchQueue(label: "signals")) }
+    sources.forEach { source in
+        source.setEventHandler { trial.stop() }
+        source.resume()
+    }
+    exit(Changing.setRepository(json: new, locations: locations, secrets: secrets, trial: trial, beforeSaving: letNothingStopIt, say: say))
+
+case "sizes":
+    guard arguments.count == 1 else { wrongCall() }
+    exit(Sizes.measure(json: input(), home: locations.home.path, say: say))
 
 case "check-settings":
     guard arguments.count == 1 else { wrongCall() }
@@ -113,14 +158,12 @@ case "version":
 
 case "jobs":
     guard arguments.count == 2 else { wrongCall() }
-    let helper = Bundle.main.executablePath ?? CommandLine.arguments[0]
-    let jobs = JobFiles(locations: locations, launchctl: SystemLaunchctl(), backgroundItems: SystemBackgroundItems(), helperPath: helper)
-    let settings = settingsOrExit(locations)
+    // The settings are read once nobody changes them any more: with older ones a set that was just added would lose its job.
     switch arguments[1] {
-    case "write": jobs.write(settings: settings).forEach(say)
-    case "load": jobs.load(settings: settings).forEach(say)
-    case "unload": jobs.unload(settings: settings).forEach(say)
-    case "status": jobs.status(settings: settings).forEach(say)
+    case "write": exit(alone { jobs.write(settings: settingsOrExit(locations)).forEach(say); return 0 })
+    case "load": exit(alone { jobs.load(settings: settingsOrExit(locations)).forEach(say); return 0 })
+    case "unload": exit(alone { jobs.unload(settings: settingsOrExit(locations)).forEach(say); return 0 })
+    case "status": jobs.status(settings: settingsOrExit(locations)).forEach(say)
     default: wrongCall()
     }
 

@@ -12,7 +12,14 @@ public enum Commands {
         resticbar-helper jobs status          for each job: its file, whether it is loaded, and what macOS says
         resticbar-helper settings check       checks the settings on its input, as JSON, and saves nothing
         resticbar-helper settings write       checks the settings on its input, as JSON, and saves them
+        resticbar-helper settings change      makes one change to the saved settings, as JSON on its input. For the settings window
+        resticbar-helper settings changes     what was changed since an installer saved the settings, as JSON
         resticbar-helper secrets write        saves the passwords and keys on its input, as JSON, in the keychain
+        resticbar-helper secrets set          saves one or more of the services' keys on its input. For the settings window
+        resticbar-helper secrets status       which of the passwords and keys the keychain gives
+        resticbar-helper secrets show         the passwords and keys, as JSON. For the settings window: only the app gets an answer
+        resticbar-helper repository set       tries an address, a password or a host name on its input, and saves them. For the settings window
+        resticbar-helper sizes                measures the entries on its input, as a JSON list. For the settings window
         resticbar-helper check-settings       says what is wrong with the saved settings, and which key the keychain doesn't give
         resticbar-helper checks               asks Healthchecks for the server's checks, and prints them as JSON
         resticbar-helper silence              one round of work on the silence of a pause

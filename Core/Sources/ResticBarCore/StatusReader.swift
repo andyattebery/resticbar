@@ -21,13 +21,16 @@ public struct StatusInputs: Equatable {
     public var server: ServerResults?
     /// The sets whose next backup was due and hasn't come. The menu bar item keeps count of the time and puts them here.
     public var late: [LateBackup]
+    /// The sets whose schedule launchd doesn't have, and hasn't had for a while. `ScheduleWatch` finds them.
+    public var behind: [String]
     /// Plain lines from the menu bar item itself. They are shown as they are and are never a problem.
     public var notes: [String]
 
     public init(settings: SettingsResult, liveRuns: [RunState] = [], finishing: [String] = [],
                 lastResults: [String: LastResult] = [:], jobs: [JobState] = [], repository: RepositoryState? = nil,
                 alerts: AlertsState = AlertsState(), pause: PauseState? = nil, server: ServerResults? = nil,
-                late: [LateBackup] = [], notes: [String] = []) {
+                late: [LateBackup] = [], behind: [String] = [], notes: [String] = []) {
+        self.behind = behind
         self.late = late
         self.pause = pause
         self.server = server

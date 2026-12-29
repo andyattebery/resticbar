@@ -32,6 +32,8 @@ public struct Locations {
 
     public func launchdLog(forSet name: String) -> URL { logFolder.appendingPathComponent("launchd-\(name).log") }
     public func jobFile(forSet name: String) -> URL { launchAgentsFolder.appendingPathComponent(Locations.label(forSet: name) + ".plist") }
+    /// The list of what is left out that a set gets when it is added in the app.
+    public func listFile(forSet name: String) -> URL { supportFolder.appendingPathComponent("excluded-" + name) }
     public static func label(forSet name: String) -> String { jobLabelPrefix + name }
 
     /// "~" and "~/…" become the home folder. Anything else stays as it is.
@@ -39,5 +41,11 @@ public struct Locations {
         if path == "~" { return home.path }
         if path.hasPrefix("~/") { return home.path + String(path.dropFirst(1)) }
         return path
+    }
+
+    /// The other way round: a path in the home folder begins with "~".
+    public func shorten(_ path: String) -> String {
+        if path == home.path { return "~" }
+        return path.hasPrefix(home.path + "/") ? "~" + path.dropFirst(home.path.count) : path
     }
 }

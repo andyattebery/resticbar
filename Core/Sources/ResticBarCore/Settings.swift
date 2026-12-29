@@ -8,7 +8,7 @@ public struct Settings: Equatable {
         public var lockWaitMinutes: Int
     }
 
-    public struct ScheduleEntry: Equatable {
+    public struct ScheduleEntry: Equatable, Codable {
         public var minute: Int?
         public var hour: Int?
         public var day: Int?
@@ -80,29 +80,47 @@ public enum SettingsReader {
     static let keys = ["version", "restic", "repository", "sets", "pauseChoicesDays", "openAtLogin", "applesOwnFolders",
                        "healthchecks", "grafana", "pushover"]
 
+    /// Which of the sets' folders have to be there.
+    enum Folders {
+        /// None: a folder that is gone fails its own set's next run, and no other set's.
+        case none
+        /// Every one: these settings are to be saved.
+        case all
+        /// Every one but these, as full paths: they were saved before.
+        case new(besides: Set<String>)
+    }
+
     /// The saved settings.
     public static func read(locations: Locations) -> SettingsResult {
         let saved = locations.preferences.read(keys)
         guard !saved.isEmpty else { return .wrong(["there are no settings: an installer saves them"]) }
-        return check(saved, locations: locations)
+        return check(saved, locations: locations, folders: .none)
     }
 
     /// Settings that aren't saved yet, or a list of what is wrong with them.
-    static func check(_ top: [String: Any], locations: Locations) -> SettingsResult {
-        var check = Checker(locations: locations)
+    static func check(_ top: [String: Any], locations: Locations, folders: Folders = .all) -> SettingsResult {
+        var check = Checker(locations: locations, folders: folders)
         let settings = check.settings(top)
         if let settings, check.problems.isEmpty { return .ok(settings) }
         return .wrong(check.problems)
+    }
+
+    /// Settings as far as they can be read, whatever is wrong with them: for a record of what an installer saved once.
+    static func asFarAsReadable(_ top: [String: Any], locations: Locations) -> Settings? {
+        var check = Checker(locations: locations, folders: .none)
+        return check.settings(top)
     }
 }
 
 /// Reads the values by hand, so that every mistake is found, not only the first.
 private struct Checker {
     let locations: Locations
+    let folders: SettingsReader.Folders
     var problems: [String] = []
 
-    init(locations: Locations) {
+    init(locations: Locations, folders: SettingsReader.Folders) {
         self.locations = locations
+        self.folders = folders
     }
 
     mutating func settings(_ top: [String: Any]) -> Settings? {
@@ -202,7 +220,7 @@ private struct Checker {
             problems.append("the name of \(place) isn't small letters, digits and hyphens")
         }
         let title = string(dict, "title", in: place)
-        let paths = paths(dict, "paths", in: place)
+        let paths = paths(dict, "paths", in: place, folders: true)
         if let paths, paths.isEmpty { problems.append("\(place) has no path") }
         let excludeFiles = self.paths(dict, "excludeFiles", in: place)
         let skip = bool(dict, "skipCloudOnlyFiles", in: place)
@@ -359,7 +377,7 @@ private struct Checker {
         return existing(text, key: key, in: place)
     }
 
-    private mutating func paths(_ dict: [String: Any], _ key: String, in place: String) -> [String]? {
+    private mutating func paths(_ dict: [String: Any], _ key: String, in place: String, folders: Bool = false) -> [String]? {
         guard let list = array(dict, key, in: place) else { return nil }
         var result: [String] = []
         for entry in list {
@@ -367,9 +385,18 @@ private struct Checker {
                 problems.append("\"\(key)\" in \(place) isn't a list of paths")
                 return nil
             }
-            result.append(existing(text, key: key, in: place))
+            result.append(folders && mayBeGone(text) ? locations.expand(text) : existing(text, key: key, in: place))
         }
         return result
+    }
+
+    /// Whether a set's folder needn't be there.
+    private func mayBeGone(_ text: String) -> Bool {
+        switch folders {
+        case .none: return true
+        case .all: return false
+        case .new(let saved): return saved.contains(locations.expand(text))
+        }
     }
 
     private mutating func existing(_ text: String, key: String, in place: String) -> String {

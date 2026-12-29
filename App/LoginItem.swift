@@ -4,6 +4,8 @@ import ServiceManagement
 /// Whether the menu bar item opens at login, kept as the settings say.
 final class LoginItem {
     private var lastNote: String?
+    /// Whether the settings say yes and the owner switched it off in System Settings.
+    private(set) var isSwitchedOff = false
 
     /// Registers or unregisters the app, and returns a line for the menu if that failed.
     /// It asks macOS, so it isn't for the main thread.
@@ -30,6 +32,7 @@ final class LoginItem {
             }
         }
         lastNote = note
+        isSwitchedOff = openAtLogin && service.status == .requiresApproval
         return note
     }
 

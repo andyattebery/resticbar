@@ -11,6 +11,8 @@ public enum Outcome: String, Codable, Equatable {
     /// The keychain didn't give the repository's address or its password.
     case keychainRefused = "keychain-refused"
     case badSettings = "bad-settings"
+    /// There was nothing to back up: a folder of the set isn't there, or no file is left in the backup.
+    case noFiles = "no-files"
     case interrupted
 
     /// restic's exit code as an outcome. An exit code that isn't known is a failure, as restic's documentation asks.
@@ -36,7 +38,7 @@ public enum Outcome: String, Codable, Equatable {
     public var isFailure: Bool {
         switch self {
         case .ok, .cancelled, .interrupted: return false
-        case .unreadable, .noRepository, .locked, .wrongPassword, .failed, .noFullDiskAccess, .keychainRefused, .badSettings: return true
+        case .unreadable, .noRepository, .locked, .wrongPassword, .failed, .noFullDiskAccess, .keychainRefused, .badSettings, .noFiles: return true
         }
     }
 
@@ -45,9 +47,16 @@ public enum Outcome: String, Codable, Equatable {
     public static let exitKeychain: Int32 = 42
     /// A restore, or a file that was asked for, that wouldn't be safe or right.
     public static let exitRefused: Int32 = 43
+    public static let exitNoFiles: Int32 = 44
+    /// The settings are saved, and launchd didn't load a job.
+    public static let exitJobNotLoaded: Int32 = 45
+    /// The repository opens, and has no backups under this Mac's name. Nothing was saved.
+    public static let exitNoBackupsThere: Int32 = 46
     public static let exitUsage: Int32 = 64
-    /// restic's own for a run that was stopped with SIGINT.
-    static let exitCancelled: Int32 = 130
+    /// restic's own for a run that was stopped with SIGINT, and of any command that was stopped before it saved or wrote anything.
+    public static let exitCancelled: Int32 = 130
+    /// A backup is running or about to, so nothing was changed.
+    public static let exitBusy: Int32 = 75
 
     /// What `resticbar-helper run` exits with. `resticExitCode` is nil when restic didn't run or a signal ended it.
     public func helperExitCode(resticExitCode: Int32?) -> Int32 {
@@ -56,6 +65,7 @@ public enum Outcome: String, Codable, Equatable {
         case .noFullDiskAccess: return Outcome.exitNoFullDiskAccess
         case .badSettings: return Outcome.exitBadSettings
         case .keychainRefused: return Outcome.exitKeychain
+        case .noFiles: return Outcome.exitNoFiles
         case .unreadable, .noRepository, .locked, .wrongPassword, .failed:
             if let code = resticExitCode, code != 0 { return code }
             return 1

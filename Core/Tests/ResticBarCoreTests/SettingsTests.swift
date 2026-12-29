@@ -190,9 +190,22 @@ final class SettingsTests: XCTestCase {
                        ["\"skipCloudOnlyFiles\" in the set \"home\" isn't true or false"])
     }
 
+    /// A folder that is gone is no mistake in saved settings: it fails its own set's run and no other. In settings that are
+    /// to be saved it is one, but for a folder that was saved before.
+    func testAFolderThatDoesNotExist() throws {
+        var object = home.settingsObject()
+        changeSet(&object) { $0["paths"] = ["~/data", "~/nowhere"] }
+        try home.writeSettings(object)
+        XCTAssertEqual(try home.settings().sets[0].paths, [home.dataFolder.path, home.root.path + "/nowhere"])
+        let gone = SettingsResult.wrong(["\"paths\" in the set \"home\" names a path that doesn't exist: ~/nowhere"])
+        XCTAssertEqual(SettingsReader.check(object, locations: home.locations), gone)
+        XCTAssertEqual(SettingsReader.check(object, locations: home.locations, folders: .new(besides: [home.dataFolder.path])), gone)
+        guard case .ok = SettingsReader.check(object, locations: home.locations, folders: .new(besides: [home.root.path + "/nowhere"])) else {
+            return XCTFail("a folder that was saved before may be gone")
+        }
+    }
+
     func testAPathThatDoesNotExist() throws {
-        XCTAssertEqual(try problems { object in changeSet(&object) { $0["paths"] = ["~/nowhere"] } },
-                       ["\"paths\" in the set \"home\" names a path that doesn't exist: ~/nowhere"])
         XCTAssertEqual(try problems { object in changeSet(&object) { $0["excludeFiles"] = ["~/no-excludes"] } },
                        ["\"excludeFiles\" in the set \"home\" names a path that doesn't exist: ~/no-excludes"])
         XCTAssertEqual(try problems { $0["restic"] = "/no/such/restic" },

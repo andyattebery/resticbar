@@ -148,6 +148,6 @@ final class CommandsTests: XCTestCase {
     }
 
     func testVersion() {
-        XCTAssertEqual(Commands.version(), "resticbar-helper 0.3.0")
+        XCTAssertEqual(Commands.version(), "resticbar-helper 0.4.0")
     }
 }

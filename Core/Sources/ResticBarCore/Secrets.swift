@@ -11,7 +11,7 @@ public enum Secret: String, CaseIterable {
     case pushoverUser = "pushover-user"
 
     /// Without these two there is no backup.
-    static let ofTheRepository: [Secret] = [.repository, .password]
+    public static let ofTheRepository: [Secret] = [.repository, .password]
 
     /// What the settings need.
     static func needed(by settings: Settings) -> [Secret] {
@@ -85,12 +85,12 @@ public struct SecretsMissing: Error, Equatable {
     public var message: String {
         let name = secret == .repository ? "the repository's address" : "the repository's password"
         switch why {
-        case .missing: return "\(name.prefix(1).uppercased() + name.dropFirst()) isn't in the Mac's keychain. An installer saves it there."
+        case .missing: return "\(name.prefix(1).uppercased() + name.dropFirst()) isn't in the Mac's keychain. It can be typed in ResticBar's Settings."
         case .locked: return "The Mac's keychain is locked, so \(name) couldn't be read. Unlock it in Keychain Access, or log out and in again."
         case .noAnswer: return "The Mac's keychain didn't answer in \(Int(Keychain.patience)) seconds, so \(name) couldn't be read."
         case .refused(let status):
             return "The Mac's keychain refused \(name) (error \(status)). That happens when ResticBar was replaced and its keys weren't "
-                + "saved again. Run the installer once more."
+                + "saved again. Run the installer once more, or type it anew in ResticBar's Settings."
         }
     }
 }

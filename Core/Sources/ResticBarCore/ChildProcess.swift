@@ -43,31 +43,55 @@ public final class ChildProcess {
 
     /// Runs the program to its end, and hands each line of its stdout and stderr to the caller as it comes.
     /// The two handlers are called from two threads, never at the same time as each other.
-    public func run(onStdout: @escaping (String) -> Void, onStderr: @escaping (String) -> Void) -> End {
-        run(readStdout: { descriptor, lock in ChildProcess.readLines(from: descriptor) { line in lock.withLock { onStdout(line) } } }, onStderr: onStderr)
+    /// `input` is what it finds on its stdin. Without it there is nothing.
+    public func run(input: String? = nil, onStdout: @escaping (String) -> Void, onStderr: @escaping (String) -> Void) -> End {
+        run(input: input, readStdout: { descriptor, lock in ChildProcess.readLines(from: descriptor) { line in lock.withLock { onStdout(line) } } }, onStderr: onStderr)
     }
 
     /// The same for a program whose stdout isn't lines: its bytes come in pieces, as they are read.
     public func run(onStdoutBytes: @escaping (UnsafeRawBufferPointer) -> Void, onStderr: @escaping (String) -> Void) -> End {
-        run(readStdout: { descriptor, lock in ChildProcess.readPieces(from: descriptor) { piece in lock.withLock { onStdoutBytes(piece) } } },
+        run(input: nil, readStdout: { descriptor, lock in ChildProcess.readPieces(from: descriptor) { piece in lock.withLock { onStdoutBytes(piece) } } },
             onStderr: onStderr)
     }
 
-    private func run(readStdout: @escaping (Int32, NSLock) -> Void, onStderr: @escaping (String) -> Void) -> End {
-        guard let out = Channel() else { return .notStarted(ChildProcess.words(errno)) }
+    private func run(input: String?, readStdout: @escaping (Int32, NSLock) -> Void, onStderr: @escaping (String) -> Void) -> End {
+        var given: Channel?
+        if input != nil {
+            guard let channel = Channel() else { return .notStarted(ChildProcess.words(errno)) }
+            given = channel
+        }
+        guard let out = Channel() else {
+            let error = errno
+            given?.closeBoth()
+            return .notStarted(ChildProcess.words(error))
+        }
         guard let err = Channel() else {
             let error = errno
             out.closeBoth()
+            given?.closeBoth()
             return .notStarted(ChildProcess.words(error))
         }
         let failure = start { actions in
-            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+            if let given {
+                posix_spawn_file_actions_adddup2(&actions, given.readEnd, STDIN_FILENO)
+            } else {
+                posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+            }
             posix_spawn_file_actions_adddup2(&actions, out.writeEnd, STDOUT_FILENO)
             posix_spawn_file_actions_adddup2(&actions, err.writeEnd, STDERR_FILENO)
         }
         // The helper's own ends for writing have to be closed, or the readers never see the end.
         close(out.writeEnd)
         close(err.writeEnd)
+        if let given, let input {
+            close(given.readEnd)
+            // From a thread of its own: a pipe takes only so much before it is read. A child that is gone is no reason to end.
+            _ = fcntl(given.writeEnd, F_SETNOSIGPIPE, 1)
+            Thread.detachNewThread {
+                FileHandle(fileDescriptor: given.writeEnd, closeOnDealloc: false).writeAll(input)
+                close(given.writeEnd)
+            }
+        }
         let handlerLock = NSLock()
         let readers = DispatchGroup()
         let readStderr = { (descriptor: Int32, lock: NSLock) in
@@ -101,6 +125,13 @@ public final class ChildProcess {
         defer { lock.unlock() }
         interruptWanted = true
         if pid > 0 { kill(pid, SIGINT) }
+    }
+
+    /// Sends SIGKILL, which no program can ignore. For one that doesn't stop when it is asked to.
+    public func endAtOnce() {
+        lock.lock()
+        defer { lock.unlock() }
+        if pid > 0 { kill(pid, SIGKILL) }
     }
 
     // MARK: - the start
@@ -239,5 +270,12 @@ public final class ChildProcess {
         if !begun.isEmpty {
             body(String(decoding: begun, as: UTF8.self))
         }
+    }
+}
+
+private extension FileHandle {
+    /// As much as the other end takes.
+    func writeAll(_ text: String) {
+        try? write(contentsOf: Data(text.utf8))
     }
 }

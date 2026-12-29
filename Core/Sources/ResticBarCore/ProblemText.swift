@@ -13,6 +13,7 @@ public enum ProblemText {
         case .noFullDiskAccess: return "no Full Disk Access"
         case .keychainRefused: return "no password from the keychain"
         case .badSettings: return "the settings were wrong"
+        case .noFiles: return "there was nothing to back up"
         case .failed, .ok, .cancelled, .interrupted: return "the backup failed"
         }
     }
@@ -32,6 +33,9 @@ public enum ProblemText {
         case .keychainRefused:
             // Which of the two it was, and why, in the run's own words.
             return result.message + " Nothing was backed up."
+        case .noFiles:
+            // With a backup in the repository it is one without a file.
+            return result.message + (result.stored == nil ? " Nothing was backed up." : "")
         case .badSettings:
             let problems = result.message.split(separator: "\n", omittingEmptySubsequences: true)
             let first = problems.first.map(String.init) ?? "they can't be read"
@@ -46,6 +50,10 @@ public enum ProblemText {
     }
 
     public static let maxMessageLength = 200
+
+    /// Why there was nothing to back up. `folder` has "~" for the home folder.
+    public static func missingFolder(_ folder: String) -> String { "The folder \(folder) isn't there." }
+    public static let emptyBackup = "An empty backup was stored: everything in its folders is excluded, or they are empty."
 
     /// What the menu says about Apple's own files that macOS kept closed, after "<title>: ".
     public static func applesOwnLine(count: Int) -> String {
@@ -83,6 +91,9 @@ public enum ProblemText {
             return "The Mac's keychain didn't give ResticBar the repository's address or password. Nothing was backed up. Why is in ResticBar's menu on the Mac."
         case .badSettings:
             return "The settings are wrong. What is wrong is in ResticBar's menu on the Mac."
+        case .noFiles:
+            // The folder's name stays on the Mac.
+            return "There was nothing to back up: a folder is missing, empty or excluded as a whole. Which one is in ResticBar's menu on the Mac."
         case .unreadable, .locked, .wrongPassword, .noRepository, .noFullDiskAccess:
             return message(for: result)
         }
