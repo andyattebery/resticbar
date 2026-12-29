@@ -409,10 +409,10 @@ extension View {
     /// it opens. In a pane, which scrolls itself, a list grows with its rows.
     func asHighAsItsRows(_ rows: Int) -> some View { frame(height: CGFloat(max(1, rows)) * ListRow.height) }
 
-    /// In a sheet it scrolls when it has too many, and has a border.
-    func asHighAsItsRowsInASheet(_ rows: Int, withAProblem: Int = 0) -> some View {
+    /// In a sheet it scrolls when it has too many, and has a border. `headings`: it is a table with a row of them.
+    func asHighAsItsRowsInASheet(_ rows: Int, withAProblem: Int = 0, headings: Bool = false) -> some View {
         let all = CGFloat(max(1, rows)) * ListRow.height + CGFloat(withAProblem) * ListRow.problemHeight
-        return frame(height: min(all, CGFloat(ListRow.mostInASheet) * ListRow.height) + 2)
+        return frame(height: min(all, CGFloat(ListRow.mostInASheet) * ListRow.height) + (headings ? ListRow.headingHeight : 0) + 2)
     }
 }
 
@@ -498,6 +498,8 @@ extension ListRow {
     static let height: CGFloat = 24
     /// What the reason below a refused entry adds.
     static let problemHeight: CGFloat = 18
+    /// A table's row of headings.
+    static let headingHeight: CGFloat = 28
     /// How many a sheet shows before its list scrolls.
     static let mostInASheet = 10
 }

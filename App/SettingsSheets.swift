@@ -293,22 +293,49 @@ private struct ExcludedList: View {
     @FocusState private var edited: Int?
     /// A new entry whose field isn't there yet.
     @State private var new: Int?
+    @State private var sorting = [KeyPathComparator(\Shown.row.text)]
+    /// The rows as they were sorted last.
+    @State private var sorted: [Int] = []
+
+    /// A row as the table wants it.
+    private struct Shown: Identifiable {
+        let row: LeftOutDraft.Row
+        let used: Int
+        var id: Int { row.id }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.subheadline.bold()).foregroundStyle(.secondary)
             ScrollViewReader { scroller in
-                List(selection: $selection) {
-                    ForEach(rows) { row($0) }
+                Table(shown, selection: $selection, sortOrder: $sorting) {
+                    TableColumn("Entry", value: \.row.text) { entry($0.row) }
+                        .width(min: 200, ideal: 440)
+                    // The biggest first at the first click.
+                    TableColumn("Size", sortUsing: KeyPathComparator(\Shown.used, order: .reverse)) { size(of: $0.row) }
+                        .width(min: 90, ideal: 180, max: 260)
+                        .alignment(.trailing)
                 }
-                .listStyle(.bordered)
-                .asHighAsItsRowsInASheet(rows.count, withAProblem: rows.filter { problem(of: $0) != nil }.count)
+                .tableStyle(.bordered)
+                .alternatingRowBackgrounds(.disabled)
+                .asHighAsItsRowsInASheet(rows.count, withAProblem: rows.filter { problem(of: $0) != nil }.count, headings: true)
                 .accessibilityLabel(title)
                 .onDeleteCommand { remove() }
                 .onChange(of: selection) { _, new in if new.count == 1, let id = new.first { scroller.scrollTo(id) } }
-                .onChange(of: edited) { old, _ in
+                .onChange(of: sorting, initial: true) {
+                    edited = nil
+                    sort()
+                    show(selection.count == 1 ? selection.first : sorted.first, in: scroller)
+                }
+                .onChange(of: sizes.sizes) { if order.column == .size, edited == nil { sort() } }
+                .onChange(of: edited) { old, new in
                     // What was typed is an entry now.
                     if old != nil { sizes.measure(draft.rows.filter { problems[$0.id] == nil }.map(draft.line)) }
+                    // Not while something is typed: the row would jump away.
+                    if new == nil {
+                        sort()
+                        if selection.count == 1 { show(selection.first, in: scroller) }
+                    }
                 }
             }
             ListButtons(canRemove: !selection.isEmpty, removeWhat: "Remove the entry from \(title)", remove: remove) {
@@ -340,30 +367,44 @@ private struct ExcludedList: View {
     /// Not while a new entry is still empty.
     private func problem(of row: LeftOutDraft.Row) -> String? { row.text.isEmpty && edited == row.id ? nil : problems[row.id] }
 
-    private func row(_ row: LeftOutDraft.Row) -> some View {
+    private var shown: [Shown] { draft.rows(in: list, by: sorted).map { Shown(row: $0, used: sizes.size(of: draft.line(of: $0))?.used ?? 0) } }
+
+    /// What the headings say. The table's own comparators only tell which one was clicked.
+    private var order: EntryOrder {
+        guard let first = sorting.first else { return EntryOrder() }
+        return EntryOrder(column: first.keyPath == \Shown.used ? .size : .entry, isAscending: first.order == .forward)
+    }
+
+    private func sort() { sorted = order.sorted(rows) { sizes.size(of: draft.line(of: $0)) } }
+
+    /// Once the rows are in their new places.
+    private func show(_ row: Int?, in scroller: ScrollViewProxy) {
+        DispatchQueue.main.async { if let row { scroller.scrollTo(row) } }
+    }
+
+    private func entry(_ row: LeftOutDraft.Row) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                TextField("Entry", text: Binding(get: { row.text }, set: { draft.change(row.id, to: $0) }), prompt: Text("~/Folder, or a name like *.tmp"))
-                    .labelsHidden()
-                    .focused($edited, equals: row.id)
-                    // Both ends of a long path say something, and the pointer over it shows the whole.
-                    .truncationMode(.middle)
-                    .help(row.text)
-                Spacer()
-                let line = draft.line(of: row)
-                if let size = sizes.size(of: line) {
-                    Text(size.words).foregroundStyle(.secondary).monospacedDigit()
-                } else if sizes.isWaiting(for: line) {
-                    ProgressView().controlSize(.mini).accessibilityLabel("Measuring")
-                }
-            }
-            if let problem = problem(of: row) { Problem(text: problem).font(.callout) }
+            TextField("Entry", text: Binding(get: { row.text }, set: { draft.change(row.id, to: $0) }), prompt: Text("~/Folder, or a name like *.tmp"))
+                .labelsHidden()
+                .focused($edited, equals: row.id)
+                // Both ends of a long path say something, and the pointer over it shows the whole.
+                .truncationMode(.middle)
+                .help(row.text)
+            if let problem = problem(of: row) { Problem(text: problem).font(.callout).lineLimit(1).help(problem) }
         }
-        .id(row.id)
         .onAppear {
             guard new == row.id else { return }
             new = nil
             DispatchQueue.main.async { edited = row.id }
+        }
+    }
+
+    @ViewBuilder private func size(of row: LeftOutDraft.Row) -> some View {
+        let line = draft.line(of: row)
+        if let size = sizes.size(of: line) {
+            Text(size.words).foregroundStyle(.secondary).monospacedDigit()
+        } else if sizes.isWaiting(for: line) {
+            ProgressView().controlSize(.mini).accessibilityLabel("Measuring")
         }
     }
 
