@@ -434,6 +434,8 @@ public enum Changing {
     private enum Found {
         case backups(Int)
         case none(Int32)
+        /// The server wants another login.
+        case refused
         case noAnswer(TimeInterval)
         case stopped
 
@@ -443,6 +445,7 @@ public enum Changing {
             case .none(10): return "There is no repository at this address."
             case .none(12): return "The repository's password is wrong."
             case .none(let code): return "restic couldn't open the repository (exit code \(code))."
+            case .refused: return "The server refused the user name or the server password."
             case .noAnswer(let seconds): return "The repository didn't answer in \(Int(seconds)) seconds."
             case .stopped: return "stopped"
             }
@@ -452,7 +455,7 @@ public enum Changing {
             switch self {
             case .backups: return 0
             case .none(let code): return [10, 12].contains(code) ? code : 1
-            case .noAnswer: return 1
+            case .refused, .noAnswer: return 1
             case .stopped: return Outcome.exitCancelled
             }
         }
@@ -462,8 +465,16 @@ public enum Changing {
     private final class Answer {
         private let lock = NSLock()
         private var value: (end: ChildProcess.End, output: Data)?
+        private var refused = false
         func give(_ end: ChildProcess.End, _ output: Data) { lock.withLock { value = (end, output) } }
         var given: (end: ChildProcess.End, output: Data)? { lock.withLock { value } }
+
+        /// restic's words are only looked through and never passed on: they can hold an address.
+        func read(_ line: String) {
+            guard line.contains("unexpected HTTP response (401)") || line.contains("unexpected HTTP response (403)") else { return }
+            lock.withLock { refused = true }
+        }
+        var isRefused: Bool { lock.withLock { refused } }
     }
 
     /// Opens the repository and counts this Mac's backups in it. While it does no backup can start, so it has an end whatever
@@ -475,7 +486,7 @@ public enum Changing {
         let answer = Answer()
         Thread.detachNewThread {
             var output = Data()
-            let end = child.run(onStdout: { output.append(Data(($0 + "\n").utf8)) }, onStderr: { _ in })
+            let end = child.run(onStdout: { output.append(Data(($0 + "\n").utf8)) }, onStderr: answer.read)
             answer.give(end, output)
             done.signal()
         }
@@ -500,6 +511,7 @@ public enum Changing {
             guard let list = try? Snapshots.parse(output) else { return .none(0) }
             return .backups(list.count)
         case _ where told != nil: return .noAnswer(patience)
+        case .exit(1) where answer.isRefused: return .refused
         case .exit(let code): return .none(code)
         case .signal, .notStarted: return .none(1)
         }

@@ -144,4 +144,26 @@ final class LeftOutDraftTests: XCTestCase {
         draft.change(3, to: "~/other")
         XCTAssertEqual(draft.takenOff.count, 5)
     }
+
+    /// It can't be saved, so what it means doesn't count.
+    func testARefusedEntryCoversNothing() {
+        var draft = draft("containers", values(shared: ["/data/alex/a"]))
+        draft.add("~/*", to: draft.lists.last!)
+        XCTAssertEqual(draft.problems.count, 1)
+        draft.remove([0])
+        XCTAssertEqual(draft.takenOff, ["/data/alex/a"])
+    }
+
+    /// What only Containers excludes comes into Home's next backup.
+    func testAnEntryOfOneBackupCoversNothingForTheOthers() {
+        var draft = draft("containers", values(shared: ["/data/alex/a/b", "/data/alex/c"]))
+        draft.add("~/a", to: draft.lists.last!)
+        draft.add("~/c", to: draft.lists.last!)
+        draft.remove([0, 1])
+        XCTAssertEqual(draft.takenOff, ["/data/alex/a/b", "/data/alex/c"])
+        // The other way round it does: every backup excludes it.
+        var home = self.draft("home", values(shared: ["/data/alex/a"], own: ["/data/alex/a/b"]))
+        home.remove([1])
+        XCTAssertEqual(home.takenOff, [])
+    }
 }

@@ -83,6 +83,7 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 
 **restic**
 - With `--json` into a pipe and `RESTIC_PROGRESS_FPS=1`, restic prints one status line a second.
+- restic counts the bytes before it reads them. When files grow meanwhile, `percent_done` passes 1, and `seconds_remaining` becomes a number around 30,000,000,000: it is worked out with numbers that can't go below zero.
 - `--exclude` and `--iexclude` with a folder's full path leave that folder and what is in it out of the backup, and nothing else. A `[` in the path has to be escaped: unescaped, the pattern missed the folder. A line `!<a folder above it>` in an exclude file put the folder back in spite of `--exclude`, and not in spite of `--iexclude`.
 - `restic unlock` removes the lock of a restic that was killed, and leaves the lock of one that is alive.
 - While another restic holds an exclusive lock, a backup with `--retry-lock` waits, and goes on when the lock is released. If the lock stays, it ends with exit code 11 when the wait is over.
@@ -369,7 +370,7 @@ What the commands about settings and secrets print, one on a line. No line has a
 - `secrets set`: as `secrets write`, for the names it was given;
 - `secrets status`: `<name>: saved`, `<name>: missing` or `<name>: <why>` for each of the six. After one without an answer it stops;
 - `secrets show`: a JSON object of those that the keychain gives, for ResticBar alone. Else one line that says so;
-- `repository set`: `<n> backups under this name`, then `saved: <name>` for each secret and `saved`. Or one fixed sentence;
+- `repository set`: `<n> backups under this name`, then `saved: <name>` for each secret and `saved`. Or one fixed sentence, also for a server that refuses the login (401 or 403, which restic names only in its text, with exit code 1);
 - `sizes`: a line of JSON for each entry, as it is measured.
 
 The commands that read their input end with the usage when that is a keyboard: `settings check`, `settings write`, `settings change`, `secrets write`, `secrets set`, `repository set`, `sizes`, `restore check` and `restore write`.
@@ -496,7 +497,7 @@ The backup and the commands under "Reading a backup" and "A restore" run with `R
 **The state folder is left out of every backup,** whatever the settings' lists say: the helper rewrites `run-<set>.json` there twice a second during the run, and a file that vanishes while restic reads its folder makes the run end with exit code 3. It is given with `--iexclude`, not `--exclude`: restic puts the patterns of `--exclude` and of the exclude files into one list, where a later line that starts with `!` takes an earlier exclude back, and keeps those of `--iexclude` apart. `--iexclude` ignores the letters' case, as the Mac's own file system does. The pattern is the folder's full path with `\`, `*`, `?` and `[` each escaped by a `\`, code point by code point (`ResticCommand.literalPattern`), so it names that folder with what is in it and nothing else. restic tests a pattern against the path as it walks it and resolves no link, so the pattern matches when a set's path reaches the folder by the same route as the app's own home folder, which is the case for `~`. Nothing says so when it matches nothing.
 
 **Its output,** read by `ResticOutput`.
-- On stdout, one JSON object in each line: `status` lines while it runs (`percent_done`, `seconds_remaining`, `bytes_done`, `total_bytes`, `files_done`, `total_files`, `error_count`) and one `summary` at the end (`snapshot_id`, `files_new`, `files_changed`, `data_added`, `total_files_processed`, `total_bytes_processed`, `total_duration`). restic leaves a field out when it holds 0, so a missing number counts as 0.
+- On stdout, one JSON object in each line: `status` lines while it runs (`percent_done`, `seconds_remaining`, `bytes_done`, `total_bytes`, `files_done`, `total_files`, `error_count`) and one `summary` at the end (`snapshot_id`, `files_new`, `files_changed`, `data_added`, `total_files_processed`, `total_bytes_processed`, `total_duration`). restic leaves a field out when it holds 0, so a missing number counts as 0. When more is done than the total, `seconds_remaining` is passed over, and the menu shows 99% at most while a backup runs.
 - On stderr: an `error` line for each item it couldn't read (`item`, and the reason under `error.message`), and as its last line after anything but a good run one `exit_error` line (`code`, `message`). That includes exit code 3, where the summary with a snapshot id comes all the same.
 - A line that isn't JSON goes to the log. With `--json`, restic prints no line while it waits for a lock. While it can't reach the destination it prints one such line for each try.
 - JSON of another kind, and fields this app doesn't use, are passed over.

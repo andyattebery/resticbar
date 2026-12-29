@@ -105,12 +105,17 @@ public struct LeftOutDraft: Equatable {
     }
 
     /// The entries that were taken off, as restic read them: what they meant is in the next backup. One whose place another
-    /// entry still leaves out isn't among them.
+    /// entry still leaves out isn't among them. That one has to count for the same backups, and it has to be right: a refused
+    /// entry isn't saved.
     public var takenOff: [String] {
-        let now = rows.map(line)
+        let refused = problems
+        let now = rows.filter { refused[$0.id] == nil }.map { row in (line: line(of: row), sets: lists.first { $0.file == row.list }?.sets ?? []) }
         var gone: [String] = []
-        for line in lists.flatMap({ $0.entries }) where !now.hasSame(line) && !gone.hasSame(line) && !now.contains(where: { LeftOut.covers($0, line) }) {
-            gone.append(line)
+        for list in lists {
+            for line in list.entries where !gone.hasSame(line) {
+                let isLeftOut = now.contains { Set(list.sets).isSubset(of: $0.sets) && ($0.line.isSame(line) || LeftOut.covers($0.line, line)) }
+                if !isLeftOut { gone.append(line) }
+            }
         }
         return gone
     }

@@ -277,6 +277,20 @@ final class ChangingTests: XCTestCase {
         XCTAssertEqual(home.calls().last, "INT")
     }
 
+    /// What restic 0.20.0 prints for a wrong user name or server password. Its own words don't come out here either.
+    func testAServerThatRefusesTheLogin() throws {
+        try home.fake("snapshots.stdout", "")
+        try home.fake("snapshots.exit", "1")
+        for (answer, words) in [("401): 401 Unauthorized", "The server refused the user name or the server password."), ("403): 403 Forbidden", "The server refused the user name or the server password."),
+                                ("500): 500 Internal Server Error", "restic couldn't open the repository (exit code 1).")] {
+            try home.fake("snapshots.stderr", "Stat(<config/>) failed: unexpected HTTP response (\(answer)\n"
+                + #"{"message_type":"exit_error","code":1,"message":"Fatal: unable to open config file: unexpected HTTP response (\#(answer)\nrest:http://user:***@backup.example.com/"}"# + "\n")
+            XCTAssertEqual(try repository(.init(address: "new-address")), 1)
+            XCTAssertEqual(said, [words])
+        }
+        XCTAssertEqual(pair, ["made-up-address-0", "made-up-password-0"])
+    }
+
     /// No backup can start while a repository is tried. So the try has an end also when restic takes no notice of the signal, and
     /// when what restic started keeps its output open.
     func testAResticThatDoesNotStop() throws {

@@ -137,6 +137,11 @@ final class MenuStateTests: XCTestCase {
 
     func testBackingUpWithoutATimeLeft() {
         var inputs = idle()
+        // Files grew since restic counted them. It isn't done.
+        inputs.liveRuns = [run("home", .running, percent: 1.671, seconds: nil)]
+        XCTAssertEqual(make(inputs).headline, "Backing up Home: 99%")
+        inputs.liveRuns = [run("home", .running, percent: 1, seconds: nil)]
+        XCTAssertEqual(make(inputs).headline, "Backing up Home: 99%")
         inputs.liveRuns = [run("home", .running, percent: 0.999, seconds: nil)]
         XCTAssertEqual(make(inputs).headline, "Backing up Home: 99%")
         inputs.liveRuns = [run("home", .running, percent: 0.5, seconds: 0)]

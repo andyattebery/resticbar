@@ -13,7 +13,7 @@ struct FolderList: View {
     var body: some View {
         VStack(spacing: 8) {
             ScrollViewReader { scroller in
-                List(folders, id: \.self, selection: $selection) { Text(folderName($0)) }
+                List(folders, id: \.self, selection: $selection) { Text(folderName($0)).truncationMode(.middle).help($0) }
                     .listStyle(.bordered)
                     .asHighAsItsRowsInASheet(folders.count)
                     .accessibilityLabel("Folders")
@@ -244,13 +244,13 @@ struct LeftOutSheet: View {
 
     var body: some View {
         let problems = draft.problems
-        SettingsSheetFrame(title: "Excluded from \(set.title)", width: 600, problem: refused, isSaving: isSaving, canSave: problems.isEmpty && !draft.changes.isEmpty, cancel: { dismiss() }, save: save) {
+        SettingsSheetFrame(title: "Excluded from \(set.title)", width: 680, problem: refused, isSaving: isSaving, canSave: problems.isEmpty && !draft.changes.isEmpty, cancel: { dismiss() }, save: save) {
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(draft.lists) { list in
                     ExcludedList(title: draft.heading(of: list), list: list, folder: set.paths.first, problems: problems,
                                  draft: $draft, refused: $refused, sizes: sizes)
                 }
-                Text(below).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(below).foregroundStyle(draft.takenOff.isEmpty ? .secondary : .primary).fixedSize(horizontal: false, vertical: true)
             }
             .padding(20)
         }
@@ -346,6 +346,9 @@ private struct ExcludedList: View {
                 TextField("Entry", text: Binding(get: { row.text }, set: { draft.change(row.id, to: $0) }), prompt: Text("~/Folder, or a name like *.tmp"))
                     .labelsHidden()
                     .focused($edited, equals: row.id)
+                    // Both ends of a long path say something, and the pointer over it shows the whole.
+                    .truncationMode(.middle)
+                    .help(row.text)
                 Spacer()
                 let line = draft.line(of: row)
                 if let size = sizes.size(of: line) {

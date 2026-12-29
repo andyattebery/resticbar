@@ -183,7 +183,8 @@ public struct MenuState: Equatable {
         var headline: String?
         if let running = runs.first(where: { $0.phase == .running }) {
             if let progress = running.progress {
-                headline = "Backing up \(title(running.set)): \(TimeText.percent(progress.percentDone))%"
+                // It isn't done while it runs, though restic says 100% and more when files have grown since it counted them.
+                headline = "Backing up \(title(running.set)): \(min(99, TimeText.percent(progress.percentDone)))%"
                 if let seconds = progress.secondsRemaining, seconds > 0 {
                     headline! += ", " + TimeText.timeLeft(seconds: seconds)
                 }

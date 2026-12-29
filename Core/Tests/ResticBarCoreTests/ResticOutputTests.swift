@@ -105,6 +105,16 @@ final class ResticOutputTests: XCTestCase {
         XCTAssertEqual(ResticOutput.readable(line: "successfully removed 1 locks"), "successfully removed 1 locks")
     }
 
+    /// Two real lines of restic 0.20.0, from a backup of a file that grew meanwhile.
+    func testTheTimeLeftOfABackupWhoseFilesGrew() {
+        func seconds(_ line: String) -> Int? {
+            guard case .status(let status) = ResticOutput.parse(line: line) else { return -1 }
+            return status.secondsRemaining
+        }
+        XCTAssertEqual(seconds(#"{"message_type":"status","seconds_remaining":2,"percent_done":0.05043747670375248,"total_bytes":1659666432,"bytes_done":83709387}"#), 2)
+        XCTAssertNil(seconds(#"{"message_type":"status","seconds_remaining":33279260109,"percent_done":1.0354001285241394,"total_bytes":1659666432,"bytes_done":1718418837}"#))
+    }
+
     /// restic leaves out a field that holds 0.
     func testMissingNumbersCountAsZero() {
         XCTAssertEqual(ResticOutput.parse(line: #"{"message_type":"status","percent_done":0.5,"total_files":3}"#),

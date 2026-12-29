@@ -94,7 +94,7 @@ A menu bar item with a menu, and windows behind it:
 
 - It is a Mac menu: a click on an item closes it, "Pause For" has a submenu, and a line that can't be clicked is grey. An item that ends in "…" opens a window.
 - Its order: a problem first, when there is one; then what goes on now, with what stops or starts it; then the last backups, with the list of all of them; then what is only to know.
-- While a backup runs: which set, the percentage and the time left, as restic reports them. A set that waits for another says so on its own line.
+- While a backup runs: which set, the percentage, up to 99, and the time left, as restic reports them. When files have grown since restic counted them, it has no time left to show. A set that waits for another says so on its own line.
 - For each set, under the heading "Last Backup": when that was. The time is the repository's own: the newest backup it lists for the set. The app asks after every run. If the repository couldn't be asked then, and the Mac has had a good backup since the repository last answered, the line shows the Mac's own record and says so.
 - Times and dates follow the Mac's own format: `today 3:00 PM`, or `today 15:00` where 24-Hour Time is switched on in System Settings, and `Dec 31, 2025 at 8:34 AM` or `31 Dec 2025 at 08:34` for a day more than six days away. The words around them are English. That holds for the menu, the window with the details and the messages. The window that lists the backups has a fixed form, `2026-01-05 15:04`.
 - "Back Up Now" stands in place of "Cancel Backup" while no set runs or waits. It backs up every set, one after the other.

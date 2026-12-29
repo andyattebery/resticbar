@@ -69,11 +69,14 @@ public enum ResticOutput {
         }
         switch type {
         case "status":
+            let done = int(json["bytes_done"]), total = int(json["total_bytes"])
             return .status(ResticStatus(
                 percentDone: double(json["percent_done"]),
-                secondsRemaining: json["seconds_remaining"].map { int($0) },
-                bytesDone: int(json["bytes_done"]),
-                totalBytes: int(json["total_bytes"]),
+                // restic counts the total before it reads. Once files that grew since have taken it past that, its time left is a
+                // number below zero that became a giant one.
+                secondsRemaining: done > total ? nil : json["seconds_remaining"].map { int($0) },
+                bytesDone: done,
+                totalBytes: total,
                 filesDone: int(json["files_done"]),
                 totalFiles: int(json["total_files"]),
                 errorCount: int(json["error_count"])))
