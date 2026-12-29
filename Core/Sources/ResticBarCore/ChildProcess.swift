@@ -2,6 +2,9 @@ import Foundation
 
 /// A program the helper starts and waits for. The helper never replaces itself with it:
 /// macOS keeps checking the helper, and the child inherits its access.
+///
+/// It is started with posix_spawn: Foundation's `Process` can hand over no descriptors beside input and output, and restic
+/// gets the repository's address and password in two more.
 public final class ChildProcess {
     public enum End: Equatable {
         case exit(Int32)
@@ -11,64 +14,76 @@ public final class ChildProcess {
         case notStarted(String)
     }
 
-    private let process = Process()
+    private let executable: String
+    private let arguments: [String]
+    private let environment: [String: String]
+    private let access: RepositoryAccess?
+
     private let lock = NSLock()
-    private var started = false
+    /// 0 before the start, and again once the end was collected: macOS may give the number to another program then.
+    private var pid: pid_t = 0
     private var interruptWanted = false
 
-    public convenience init(command: ResticCommand, environment: [String: String]? = nil) {
-        self.init(executable: command.executable, arguments: command.arguments, environment: environment)
+    /// restic, with the repository's address and password.
+    public convenience init(command: ResticCommand, access: RepositoryAccess, environment: [String: String]? = nil) {
+        self.init(executable: command.executable, arguments: command.arguments, environment: environment, access: access)
     }
 
     /// Any program with its arguments. The menu bar item starts the helper this way.
-    public init(executable: String, arguments: [String], environment: [String: String]? = nil) {
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if let environment {
-            process.environment = environment
-        }
+    public convenience init(executable: String, arguments: [String], environment: [String: String]? = nil) {
+        self.init(executable: executable, arguments: arguments, environment: environment, access: nil)
+    }
+
+    private init(executable: String, arguments: [String], environment: [String: String]?, access: RepositoryAccess?) {
+        self.executable = executable
+        self.arguments = arguments
+        self.environment = environment ?? ProcessInfo.processInfo.environment
+        self.access = access
     }
 
     /// Runs the program to its end, and hands each line of its stdout and stderr to the caller as it comes.
     /// The two handlers are called from two threads, never at the same time as each other.
     public func run(onStdout: @escaping (String) -> Void, onStderr: @escaping (String) -> Void) -> End {
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = outPipe
-        process.standardError = errPipe
+        guard let out = Channel() else { return .notStarted(ChildProcess.words(errno)) }
+        guard let err = Channel() else {
+            let error = errno
+            out.closeBoth()
+            return .notStarted(ChildProcess.words(error))
+        }
+        let failure = start { actions in
+            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+            posix_spawn_file_actions_adddup2(&actions, out.writeEnd, STDOUT_FILENO)
+            posix_spawn_file_actions_adddup2(&actions, err.writeEnd, STDERR_FILENO)
+        }
+        // The helper's own ends for writing have to be closed, or the readers never see the end.
+        close(out.writeEnd)
+        close(err.writeEnd)
         let handlerLock = NSLock()
         let readers = DispatchGroup()
-        for (pipe, handler) in [(outPipe, onStdout), (errPipe, onStderr)] {
+        for (channel, handler) in [(out, onStdout), (err, onStderr)] {
             readers.enter()
             Thread.detachNewThread {
-                ChildProcess.readLines(from: pipe.fileHandleForReading) { line in
+                ChildProcess.readLines(from: channel.readEnd) { line in
                     handlerLock.lock()
                     handler(line)
                     handlerLock.unlock()
                 }
+                close(channel.readEnd)
                 readers.leave()
             }
         }
-        if let failure = start() {
-            try? outPipe.fileHandleForWriting.close()
-            try? errPipe.fileHandleForWriting.close()
-            readers.wait()
-            return failure
-        }
-        // The helper's own ends of the pipes have to be closed, or the readers never see the end.
-        try? outPipe.fileHandleForWriting.close()
-        try? errPipe.fileHandleForWriting.close()
-        process.waitUntilExit()
+        let end = failure ?? collect()
         readers.wait()
-        return end()
+        return end
     }
 
     /// Runs the program with the caller's own input and output, as in a terminal.
     public func runInherited() -> End {
-        if let failure = start() { return failure }
-        process.waitUntilExit()
-        return end()
+        start { actions in
+            for descriptor in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] {
+                posix_spawn_file_actions_addinherit_np(&actions, descriptor)
+            }
+        } ?? collect()
     }
 
     /// Sends SIGINT. If the program hasn't started yet, it gets the signal as soon as it has.
@@ -76,36 +91,127 @@ public final class ChildProcess {
         lock.lock()
         defer { lock.unlock() }
         interruptWanted = true
-        if started, process.isRunning {
-            process.interrupt()
-        }
+        if pid > 0 { kill(pid, SIGINT) }
     }
 
-    private func start() -> End? {
+    // MARK: - the start
+
+    /// Starts the program. `standard` says what its input and output are. nil: it runs.
+    private func start(standard: (inout posix_spawn_file_actions_t?) -> Void) -> End? {
+        var pipes: [Int32] = []
+        defer { pipes.forEach { close($0) } }
+        if let access {
+            for text in [access.address, access.password] {
+                guard let pipe = ChildProcess.filledPipe(text) else { return .notStarted("the pipe for the repository's address or password couldn't be made") }
+                pipes.append(pipe)
+            }
+        }
+
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        standard(&actions)
+        if access != nil {
+            posix_spawn_file_actions_adddup2(&actions, pipes[0], ResticCommand.addressDescriptor)
+            posix_spawn_file_actions_adddup2(&actions, pipes[1], ResticCommand.passwordDescriptor)
+        }
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        // The child has the descriptors named above and no others. It also starts without what its starter does with
+        // signals: the helper ignores SIGINT, and a dispatch queue's threads block nearly all of them, and a child that
+        // inherits either can't be cancelled.
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        var signals = sigset_t()
+        sigemptyset(&signals)
+        posix_spawnattr_setsigmask(&attributes, &signals)
+        for signal in [SIGINT, SIGTERM, SIGPIPE] { sigaddset(&signals, signal) }
+        posix_spawnattr_setsigdefault(&attributes, &signals)
+
+        let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
+        let envp: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+
         lock.lock()
         defer { lock.unlock() }
-        do {
-            try process.run()
-        } catch {
-            return .notStarted(error.localizedDescription)
-        }
-        started = true
-        if interruptWanted {
-            process.interrupt()
-        }
+        var started: pid_t = 0
+        let error = posix_spawn(&started, executable, &actions, &attributes, argv, envp)
+        guard error == 0 else { return .notStarted(ChildProcess.words(error)) }
+        pid = started
+        if interruptWanted { kill(pid, SIGINT) }
         return nil
     }
 
-    private func end() -> End {
-        process.terminationReason == .uncaughtSignal ? .signal(process.terminationStatus) : .exit(process.terminationStatus)
+    /// A pipe that holds the text and is closed for writing: whoever reads it finds the text and then the end.
+    private static func filledPipe(_ text: String) -> Int32? {
+        guard let channel = Channel() else { return nil }
+        let bytes = Array(text.utf8)
+        // A pipe takes this much at once without a reader. An address or a password is far below it.
+        guard bytes.count <= 4096, write(channel.writeEnd, bytes, bytes.count) == bytes.count else {
+            channel.closeBoth()
+            return nil
+        }
+        close(channel.writeEnd)
+        return channel.readEnd
     }
 
-    private static func readLines(from handle: FileHandle, _ body: (String) -> Void) {
+    /// A pipe whose two numbers are 10 or more, so that neither is one of those the child gets. No other program that is
+    /// started meanwhile keeps an end open.
+    private struct Channel {
+        let readEnd: Int32
+        let writeEnd: Int32
+
+        init?() {
+            var ends: [Int32] = [-1, -1]
+            guard pipe(&ends) == 0 else { return nil }
+            let high = ends.map { fcntl($0, F_DUPFD_CLOEXEC, 10) }
+            let error = errno
+            ends.forEach { close($0) }
+            guard !high.contains(-1) else {
+                for end in high where end != -1 { close(end) }
+                errno = error
+                return nil
+            }
+            readEnd = high[0]
+            writeEnd = high[1]
+        }
+
+        func closeBoth() {
+            close(readEnd)
+            close(writeEnd)
+        }
+    }
+
+    // MARK: - the end
+
+    /// Waits for the end. It is looked at first and collected under the lock: until then the number is still the child's,
+    /// so that `interrupt` never reaches another program.
+    private func collect() -> End {
+        let child = pid
+        var information = siginfo_t()
+        while waitid(P_PID, id_t(child), &information, WEXITED | WNOWAIT) == -1, errno == EINTR {}
+        lock.lock()
+        defer { lock.unlock() }
+        defer { pid = 0 }
+        var status: Int32 = 0
+        while waitpid(child, &status, 0) == -1 {
+            guard errno == EINTR else { return .notStarted("its end couldn't be learned: \(ChildProcess.words(errno))") }
+        }
+        let signal = status & 0x7f
+        return signal == 0 ? .exit((status >> 8) & 0xff) : .signal(signal)
+    }
+
+    private static func words(_ error: Int32) -> String { String(cString: strerror(error)) }
+
+    private static func readLines(from descriptor: Int32, _ body: (String) -> Void) {
         var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 65536)
         while true {
-            let chunk = handle.availableData
-            if chunk.isEmpty { break }
-            buffer.append(chunk)
+            let count = read(descriptor, &chunk, chunk.count)
+            if count == -1, errno == EINTR { continue }
+            if count <= 0 { break }
+            buffer.append(contentsOf: chunk[0..<count])
             while let newline = buffer.firstIndex(of: 0x0A) {
                 let line = buffer.subdata(in: buffer.startIndex..<newline)
                 buffer.removeSubrange(buffer.startIndex...newline)

@@ -3,6 +3,7 @@
 # beside it. The restic command is the first argument that is backup, unlock or snapshots; any other call
 # counts as "other". For that command:
 #   calls.log         every call appends its arguments here, one line for each call
+#   given.log         every call appends what came in descriptors 3 and 4, the repository's address and its password
 #   <command>.stdout  printed to stdout
 #   <command>.stderr  printed to stderr
 #   <command>.hold    if it exists: only the first line of <command>.stdout is printed, then the stand-in
@@ -17,6 +18,8 @@ for a in "$@"; do
   esac
 done
 echo "$*" >> "$DIR/calls.log"
+if [ -e /dev/fd/3 ] || [ -e /dev/fd/4 ]; then echo "$(cat /dev/fd/3) $(cat /dev/fd/4)" >> "$DIR/given.log"
+else echo nothing >> "$DIR/given.log"; fi
 [ -f "$DIR/$CMD.stderr" ] && cat "$DIR/$CMD.stderr" >&2
 if [ -f "$DIR/$CMD.hold" ]; then
   [ -f "$DIR/$CMD.stdout" ] && head -1 "$DIR/$CMD.stdout"

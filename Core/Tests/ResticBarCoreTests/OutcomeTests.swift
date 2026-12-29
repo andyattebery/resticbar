@@ -13,7 +13,7 @@ final class OutcomeTests: XCTestCase {
     }
 
     func testWhichOutcomesAreFailures() {
-        let failures: [Outcome] = [.unreadable, .noRepository, .locked, .wrongPassword, .failed, .noFullDiskAccess, .badSettings]
+        let failures: [Outcome] = [.unreadable, .noRepository, .locked, .wrongPassword, .failed, .noFullDiskAccess, .keychainRefused, .badSettings]
         let others: [Outcome] = [.ok, .cancelled, .interrupted]
         XCTAssertTrue(failures.allSatisfy { $0.isFailure })
         XCTAssertTrue(others.allSatisfy { !$0.isFailure })
@@ -30,6 +30,7 @@ final class OutcomeTests: XCTestCase {
         XCTAssertEqual(Outcome.failed.helperExitCode(resticExitCode: 99), 99)
         XCTAssertEqual(Outcome.failed.helperExitCode(resticExitCode: nil), 1)
         XCTAssertEqual(Outcome.noFullDiskAccess.helperExitCode(resticExitCode: nil), 40)
+        XCTAssertEqual(Outcome.keychainRefused.helperExitCode(resticExitCode: nil), 42)
         XCTAssertEqual(Outcome.badSettings.helperExitCode(resticExitCode: nil), 41)
     }
 
@@ -37,6 +38,7 @@ final class OutcomeTests: XCTestCase {
         XCTAssertEqual(Outcome.noRepository.rawValue, "no-repository")
         XCTAssertEqual(Outcome.wrongPassword.rawValue, "wrong-password")
         XCTAssertEqual(Outcome.noFullDiskAccess.rawValue, "no-full-disk-access")
+        XCTAssertEqual(Outcome.keychainRefused.rawValue, "keychain-refused")
         XCTAssertEqual(Outcome.badSettings.rawValue, "bad-settings")
     }
 

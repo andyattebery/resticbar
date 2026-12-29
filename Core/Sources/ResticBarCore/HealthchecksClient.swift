@@ -1,8 +1,8 @@
 import Foundation
 
 /// One check on a Healthchecks server, as the settings name it.
-public struct ServerCheck: Equatable {
-    public enum Status: String, Equatable {
+public struct ServerCheck: Codable, Equatable {
+    public enum Status: String, Codable, Equatable {
         case up
         case down
         /// Its report is late, and still inside its grace time.
@@ -32,7 +32,7 @@ public struct ServerCheck: Equatable {
 }
 
 /// The results of the server's own jobs, as Healthchecks last gave them.
-public struct ServerResults: Equatable {
+public struct ServerResults: Codable, Equatable {
     /// When Healthchecks last answered.
     public var asked: Date?
     /// Since when it hasn't. A good answer removes it.
@@ -50,6 +50,32 @@ public struct ServerResults: Equatable {
         self.checks = checks
         self.missing = missing
     }
+
+    /// An asking that failed.
+    public static func failed(_ text: String, now: Date) -> ServerResults { ServerResults(askFailed: now, failedText: text) }
+
+    /// This asking after the one `before`. One that failed keeps what was known, and since when there is no answer.
+    public func following(_ before: ServerResults?) -> ServerResults {
+        guard asked == nil, var kept = before else { return self }
+        kept.askFailed = kept.askFailed ?? askFailed
+        kept.failedText = failedText
+        return kept
+    }
+
+    /// As the helper hands it to the menu bar item, on one line.
+    public func json() -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)) ?? Data()
+    }
+
+    public init?(json: Data) {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let read = try? decoder.decode(ServerResults.self, from: json) else { return nil }
+        self = read
+    }
 }
 
 /// Reads the checks from Healthchecks with its read-only key.
@@ -66,32 +92,32 @@ public struct HealthchecksClient {
     }
 
     private let settings: Settings.Healthchecks
+    private let secrets: SecretStore
     private let transport: WebTransport
 
-    public init(settings: Settings.Healthchecks, transport: WebTransport) {
+    public init(settings: Settings.Healthchecks, secrets: SecretStore, transport: WebTransport) {
         self.settings = settings
+        self.secrets = secrets
         self.transport = transport
     }
 
-    /// Asks once. An asking that fails keeps what was known `before`, and notes since when there is no answer.
-    public func ask(now: Date, before: ServerResults?) -> ServerResults {
-        func failed(_ text: String) -> ServerResults {
-            var results = before ?? ServerResults()
-            results.askFailed = results.askFailed ?? now
-            results.failedText = text
-            return results
+    /// Asks once.
+    public func ask(now: Date) -> ServerResults {
+        let key: String
+        switch secrets.read(.healthchecksKey) {
+        case .success(let read): key = read
+        case .failure(let why): return .failed("no key for Healthchecks: \(why.words)", now: now)
         }
-        guard let key = Web.key(fromFile: settings.apiKeyFile) else { return failed("the Healthchecks key file is empty or can't be read") }
         // The last slash is part of the address: without it Healthchecks answers with a redirect.
         let request = WebRequest(method: "GET", url: Web.address(settings.url, "/api/v3/checks/"), headers: ["X-Api-Key": key])
         switch transport.send(request) {
         case .failure(let failure):
-            return failed("Healthchecks wasn't reached: \(failure.text)")
+            return .failed("Healthchecks wasn't reached: \(failure.text)", now: now)
         case .success(let answer):
             guard answer.status == 200,
                   let object = try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any],
                   let list = object["checks"] as? [[String: Any]] else {
-                return failed(Web.words(for: answer, from: "Healthchecks", hiding: [key]))
+                return .failed(Web.words(for: answer, from: "Healthchecks", hiding: [key]), now: now)
             }
             var checks: [ServerCheck] = []
             var missing: [String] = []

@@ -1,13 +1,14 @@
 import Foundation
 
-/// One call of restic. This is the only place that builds restic's arguments.
+/// One call of restic. This is the only place that builds restic's arguments. It holds no secret: restic reads the
+/// repository's address and its password from two pipes, which `ChildProcess` fills.
 public struct ResticCommand: Equatable {
     public let executable: String
     public let arguments: [String]
 
     /// The backup of one set. `stateFolder` is the app's own state folder, which every backup leaves out.
     public static func backup(settings: Settings, set: Settings.BackupSet, stateFolder: String) -> ResticCommand {
-        var arguments = ["backup", "--json"] + repositoryArguments(settings)
+        var arguments = ["backup", "--json"] + repositoryArguments
         arguments += ["--host", settings.repository.host]
         if settings.repository.lockWaitMinutes > 0 {
             arguments += ["--retry-lock", "\(settings.repository.lockWaitMinutes)m"]
@@ -41,7 +42,7 @@ public struct ResticCommand: Equatable {
 
     /// Removes the locks that restic itself counts as stale.
     public static func unlock(settings: Settings) -> ResticCommand {
-        ResticCommand(executable: settings.restic, arguments: ["unlock"] + repositoryArguments(settings))
+        ResticCommand(executable: settings.restic, arguments: ["unlock"] + repositoryArguments)
     }
 
     /// The backups the repository has under the settings' host name: all of them, or the newest of each set of paths.
@@ -50,14 +51,14 @@ public struct ResticCommand: Equatable {
         if latestOnly {
             arguments += ["--latest", "1"]
         }
-        arguments += repositoryArguments(settings)
+        arguments += repositoryArguments
         arguments += ["--host", settings.repository.host]
         return ResticCommand(executable: settings.restic, arguments: arguments)
     }
 
-    /// Any restic command of the owner's, with the repository and the password from the settings in front.
+    /// Any restic command of the owner's, with the repository and the password in front.
     public static func passthrough(settings: Settings, arguments: [String]) -> ResticCommand {
-        ResticCommand(executable: settings.restic, arguments: repositoryArguments(settings) + arguments)
+        ResticCommand(executable: settings.restic, arguments: repositoryArguments + arguments)
     }
 
     /// restic's environment: the caller's own, with about one status line a second asked for.
@@ -67,7 +68,8 @@ public struct ResticCommand: Equatable {
         return environment
     }
 
-    private static func repositoryArguments(_ settings: Settings) -> [String] {
-        ["--repository-file", settings.repository.addressFile, "--password-file", settings.repository.passwordFile]
-    }
+    /// The descriptors that `ChildProcess` hands the address and the password over in.
+    static let addressDescriptor: Int32 = 3
+    static let passwordDescriptor: Int32 = 4
+    private static let repositoryArguments = ["--repository-file", "/dev/fd/\(addressDescriptor)", "--password-file", "/dev/fd/\(passwordDescriptor)"]
 }

@@ -17,21 +17,25 @@ public struct GrafanaClient {
     static let notFound = "silences.notFound"
 
     private let settings: Settings.Grafana
+    private let secrets: SecretStore
     private let transport: WebTransport
 
-    public init(settings: Settings.Grafana, transport: WebTransport) {
+    public init(settings: Settings.Grafana, secrets: SecretStore, transport: WebTransport) {
         self.settings = settings
+        self.secrets = secrets
         self.transport = transport
     }
 
     private var base: URL { Web.address(settings.url, "/api/alertmanager/grafana/api/v2") }
 
     /// The token, for taking it out of anything that is said about an answer.
-    private var token: String { Web.key(fromFile: settings.tokenFile) ?? "" }
+    private var token: String { (try? secrets.read(.grafanaToken).get()) ?? "" }
 
     private func request(_ method: String, _ path: String, body: Data? = nil) -> Result<WebAnswer, WebFailure> {
-        guard let token = Web.key(fromFile: settings.tokenFile) else {
-            return .failure(WebFailure("the Grafana token file is empty or can't be read"))
+        let token: String
+        switch secrets.read(.grafanaToken) {
+        case .success(let read): token = read
+        case .failure(let why): return .failure(WebFailure("no token for Grafana: \(why.words)"))
         }
         var headers = ["Authorization": "Bearer \(token)"]
         if body != nil { headers["Content-Type"] = "application/json" }

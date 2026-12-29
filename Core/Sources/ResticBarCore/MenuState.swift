@@ -146,11 +146,12 @@ public struct MenuState: Equatable {
                                            applesOwnLines: [], notes: [],
                                            action: .backUpNow(enabled: false), pauseRow: .none)
 
-    public static let settingsText = "The settings file is wrong"
+    public static let settingsText = "The settings are wrong"
     public static let switchedOffText = "ResticBar's background activity is switched off in System Settings"
     public static let notSilencedText = "The alert isn't silenced"
     public static let silenceNotRightText = "The alert's silence isn't as it should be"
     public static let phoneNote = "A message for the phone hasn't been sent yet"
+    public static let silenceNotTendedNote = "The alert's silence couldn't be looked after"
     public static let notificationsOffText = "Notifications are switched off for ResticBar"
 
     /// How much of macOS's own words a line of the menu has room for: a long line makes the whole menu wide.
@@ -249,7 +250,7 @@ public struct MenuState: Equatable {
                 let result = failure.result
                 problems.append(Problem(id: "failure-\(set.name)", kind: .failure, text: "\(set.title): \(line)", detail: Detail(
                     title: sentence(line), since: failure.since, lastTried: result.ended,
-                    text: result.message.isEmpty ? ProblemText.message(for: result) : result.message,
+                    text: result.message.isEmpty || result.outcome == .keychainRefused ? ProblemText.message(for: result) : result.message,
                     unreadable: result.unreadable.items, more: max(0, result.unreadable.count - result.unreadable.items.count),
                     button: result.outcome == .noFullDiskAccess ? .fullDiskAccess : nil), sets: [set.name]))
             }
@@ -328,7 +329,7 @@ public struct MenuState: Equatable {
         // A set that no clock starts: said plainly, and never a problem. "<Title> isn't scheduled" is the problem
         // line for a set that launchd has no job for.
         var notes = sets.filter { $0.schedule.isEmpty }.map { "\($0.title) has no schedule: nothing starts it by itself" } + inputs.notes
-        if case .ok(let settings) = inputs.settings, settings.pushover != nil, !inputs.alerts.unsent.isEmpty {
+        if case .ok(let settings) = inputs.settings, settings.pushover, !inputs.alerts.unsent.isEmpty {
             notes.append(phoneNote)
         }
         if settingsRight, let since = inputs.server?.askFailed {
@@ -381,10 +382,10 @@ public struct MenuState: Equatable {
     /// The window's title: what it is about. It goes by the identifier, so it stays when the matter itself is over.
     public func windowTitle(for id: String?, read: Bool) -> String {
         guard read else { return "ResticBar" }
-        if problems.contains(where: { $0.kind == .settings }) { return "Settings File" }
+        if problems.contains(where: { $0.kind == .settings }) { return "Settings" }
         guard let id else { return "ResticBar" }
         switch id {
-        case "settings": return "Settings File"
+        case "settings": return "Settings"
         case "switched-off": return "Background Activity"
         case "silence": return "Alert Silence"
         case MenuState.notificationsID: return "Notifications"

@@ -210,11 +210,30 @@ public enum Pause {
         TimeText.stamp(time, zone: TimeZone(identifier: "UTC")!) + " UTC"
     }
 
+    /// Whether a round of `tend` would ask Grafana something or change the file. The menu bar item looks here before it has
+    /// the helper do a round: through a pause of days whose silence stands there is nothing to do.
+    public static func needsTending(_ state: PauseState, grafana: Settings.Grafana?, now: Date) -> Bool {
+        if state.isOverAndUnnoticed(now) { return false }
+        guard let grafana else {
+            // Without Grafana a round asks nothing. It drops what has passed, and deletes the file of a pause that has ended,
+            // unless the file is the record of a silence that is still ahead.
+            if state.trouble != nil || state.old.contains(where: { $0.endsAt <= now }) || state.unsure.contains(where: { $0.endsAt <= now }) { return true }
+            guard state.ended != nil else { return false }
+            if let silence = state.silence, silence.endsAt <= now { return true }
+            let tooLong = (state.silence?.endsAt ?? now) > now && !state.silenceIsRight(margin: 0) && state.ended != state.ends
+            return state.old.isEmpty && state.unsure.isEmpty && !tooLong
+        }
+        // After its end the file is only there because something is left to do.
+        if state.ended != nil || state.trouble != nil || !state.old.isEmpty || !state.unsure.isEmpty { return true }
+        let margin = TimeInterval(grafana.silenceMarginMinutes) * 60
+        return state.wantedEnd(margin: margin) > now && !state.silenceIsRight(margin: margin)
+    }
+
     /// The work on the pause's silences: one round. It settles the silences it isn't sure of, makes the
     /// one that should stand, ends the ones that are left over, and deletes pause.json when nothing is
     /// left to do. Only one process does this at a time. `say` gets a line for the log.
-    public static func tend(grafana: Settings.Grafana?, host: String, store: StateStore, transport: WebTransport, now: Date,
-                            lockPatience: TimeInterval = AlertPolicy.lockPatience, say: (String) -> Void) {
+    public static func tend(grafana: Settings.Grafana?, secrets: SecretStore, host: String, store: StateStore, transport: WebTransport,
+                            now: Date, lockPatience: TimeInterval = AlertPolicy.lockPatience, say: (String) -> Void) {
         guard let silenceLock = FileLock.tryLock(at: store.silenceLockFile) else { return }
         defer { silenceLock.unlock() }
         guard let first = read(store: store) else { return }
@@ -236,7 +255,7 @@ public enum Pause {
             return
         }
 
-        let client = GrafanaClient(settings: grafana, transport: transport)
+        let client = GrafanaClient(settings: grafana, secrets: secrets, transport: transport)
         let margin = TimeInterval(grafana.silenceMarginMinutes) * 60
         let pause = first.started
         var failure: String?

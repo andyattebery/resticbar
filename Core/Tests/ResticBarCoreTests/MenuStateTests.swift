@@ -215,12 +215,12 @@ final class MenuStateTests: XCTestCase {
         let menu = make(inputs)
         XCTAssertEqual(menu.icon, .problem)
         XCTAssertTrue(menu.setLines.isEmpty)
-        XCTAssertEqual(menu.problems.map { $0.text }, ["The settings file is wrong"])
+        XCTAssertEqual(menu.problems.map { $0.text }, ["The settings are wrong"])
         XCTAssertEqual(menu.problems[0].kind, .settings)
         XCTAssertEqual(menu.problems[0].detail.text, "No backup runs until these are corrected.")
         XCTAssertEqual(menu.problems[0].detail.list, ["first mistake", "second mistake"])
         XCTAssertEqual(menu.action, .backUpNow(enabled: false))
-        XCTAssertEqual(menu.logLine, "menu: problem | ! The settings file is wrong | Back Up Now (can't be clicked)")
+        XCTAssertEqual(menu.logLine, "menu: problem | ! The settings are wrong | Back Up Now (can't be clicked)")
     }
 
     func testWrongSettingsWhileABackupRuns() {
@@ -292,6 +292,7 @@ final class MenuStateTests: XCTestCase {
             (.locked, 0, "Home: the repository stayed locked"), (.wrongPassword, 0, "Home: the repository's password is wrong"),
             (.noRepository, 0, "Home: no repository at the address"), (.failed, 0, "Home: the backup failed"),
             (.noFullDiskAccess, 0, "Home: no Full Disk Access"),
+            (.keychainRefused, 0, "Home: no password from the keychain"),
         ]
         for (outcome, unreadable, text) in rows {
             var inputs = idle()
@@ -304,6 +305,17 @@ final class MenuStateTests: XCTestCase {
             // The one failure that is put right in System Settings.
             XCTAssertEqual(menu.problems[0].detail.button, outcome == .noFullDiskAccess ? .fullDiskAccess : nil)
         }
+    }
+
+    /// The run's own message says which secret and why. Details has it with what that means.
+    func testTheDetailOfAKeychainThatRefuses() {
+        let result = madeUpResult(outcome: .keychainRefused, message: "The repository's password isn't in the Mac's keychain. An installer saves it there.")
+        var inputs = idle()
+        inputs.alerts.sets["home"] = AlertsState.Failure(since: result.ended, reported: .nothingStored, result: result)
+        let detail = make(inputs).problems[0].detail
+        XCTAssertEqual(detail.title, "No password from the keychain")
+        XCTAssertEqual(detail.text, "The repository's password isn't in the Mac's keychain. An installer saves it there. Nothing was backed up.")
+        XCTAssertNil(detail.button)
     }
 
     func testAFailuresDetail() {
@@ -609,7 +621,7 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(make(inputs).notes, ["Notifications are switched off for ResticBar"])
 
         var settings = madeUpSettings()
-        settings.pushover = Settings.Pushover(tokenFile: "/s/t", userKeyFile: "/s/u")
+        settings.pushover = true
         inputs.settings = .ok(settings)
         XCTAssertEqual(make(inputs).notes, ["Notifications are switched off for ResticBar", "A message for the phone hasn't been sent yet"])
         XCTAssertEqual(make(inputs).icon, .idle)
@@ -954,7 +966,7 @@ final class MenuStateTests: XCTestCase {
     func testTheWindowsTitle() {
         let titles = [
             "failure-home": "Home Backup", "overdue-containers": "Containers Backup", "not-scheduled-home": "Home Backup", "apples-own-home": "Home Backup",
-            "server": "Server Checks", "server-restore-test": "Server Checks", "settings": "Settings File", "switched-off": "Background Activity",
+            "server": "Server Checks", "server-restore-test": "Server Checks", "settings": "Settings", "switched-off": "Background Activity",
             "silence": "Alert Silence", "notifications": "Notifications", "failure-old-set": "Backup",
         ]
         // It goes by what the window was opened with, also when that is over.
@@ -964,7 +976,7 @@ final class MenuStateTests: XCTestCase {
         }
         XCTAssertEqual(make(idle()).windowTitle(for: nil, read: true), "ResticBar")
         // Wrong settings are shown whatever it was opened with.
-        XCTAssertEqual(make(StatusInputs(settings: .wrong(["x"]))).windowTitle(for: "failure-home", read: true), "Settings File")
+        XCTAssertEqual(make(StatusInputs(settings: .wrong(["x"]))).windowTitle(for: "failure-home", read: true), "Settings")
     }
 
     /// A window without rows is as big as its text, and one that says that all is over has a sign of its own.

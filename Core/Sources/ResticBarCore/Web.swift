@@ -43,8 +43,8 @@ public protocol WebTransport {
     func send(_ request: WebRequest) -> Result<WebAnswer, WebFailure>
 }
 
-/// The real network. It blocks its caller until the answer: the menu bar item calls it only on a queue
-/// of its own, and the helper on its main thread, which has nothing else to do then.
+/// The real network. It blocks its caller until the answer: only the helper uses it, on its main thread, which has
+/// nothing else to do then.
 public final class SystemWebTransport: NSObject, WebTransport, URLSessionTaskDelegate {
     public static let requestTimeout: TimeInterval = 15
     public static let exchangeTimeout: TimeInterval = 20
@@ -111,13 +111,6 @@ public final class SystemWebTransport: NSObject, WebTransport, URLSessionTaskDel
 
 /// What the three clients share.
 public enum Web {
-    /// A key from its file, without the white space around it. nil for an empty or unreadable file.
-    public static func key(fromFile path: String) -> String? {
-        guard let data = FileManager.default.contents(atPath: path), let text = String(data: data, encoding: .utf8) else { return nil }
-        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return key.isEmpty ? nil : key
-    }
-
     private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     /// Fields as `application/x-www-form-urlencoded`.

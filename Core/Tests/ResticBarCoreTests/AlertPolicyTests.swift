@@ -181,7 +181,7 @@ final class AlertPolicyTests: XCTestCase {
         let result = madeUpResult(outcome: .badSettings, ended: clock, message: "first\nsecond")
         let message = AlertPolicy.record(result: result, title: "home", store: home.store, now: clock, zone: utc, locale: british)
         XCTAssertEqual(message?.title, "Backup failed: home")
-        XCTAssertEqual(message?.text, "The settings file is wrong: first (and 1 more)")
+        XCTAssertEqual(message?.text, "The settings are wrong: first (and 1 more)")
         XCTAssertEqual(alerts().sets["home"]?.reported, .nothingStored)
     }
 
@@ -265,8 +265,8 @@ final class AlertPolicyTests: XCTestCase {
     func testNoTextForThePhoneHoldsAPath() {
         // After wrong settings nothing is sent today. Should that change, the phone still gets no path.
         let wrong = madeUpResult(outcome: .badSettings, message: "\"restic\" names a path that doesn't exist: ~/bin/restic\nsecond")
-        XCTAssertEqual(ProblemText.phoneMessage(for: wrong), "The settings file is wrong. What is wrong is in ResticBar's menu on the Mac.")
-        for outcome in [Outcome.unreadable, .locked, .wrongPassword, .noRepository, .noFullDiskAccess, .failed, .badSettings] {
+        XCTAssertEqual(ProblemText.phoneMessage(for: wrong), "The settings are wrong. What is wrong is in ResticBar's menu on the Mac.")
+        for outcome in [Outcome.unreadable, .locked, .wrongPassword, .noRepository, .noFullDiskAccess, .keychainRefused, .failed, .badSettings] {
             let text = ProblemText.phoneMessage(for: madeUpResult(outcome: outcome, message: "open /data/secret-name.txt: refused", unreadable: 3))
             XCTAssertFalse(text.contains("/data") || text.contains("secret-name"), outcome.rawValue)
         }

@@ -11,7 +11,8 @@ public enum ProblemText {
         case .wrongPassword: return "the repository's password is wrong"
         case .noRepository: return "no repository at the address"
         case .noFullDiskAccess: return "no Full Disk Access"
-        case .badSettings: return "the settings file was wrong"
+        case .keychainRefused: return "no password from the keychain"
+        case .badSettings: return "the settings were wrong"
         case .failed, .ok, .cancelled, .interrupted: return "the backup failed"
         }
     }
@@ -28,10 +29,13 @@ public enum ProblemText {
         case .noRepository: return "There is no repository at the address. Nothing was backed up."
         case .noFullDiskAccess:
             return "ResticBar has no Full Disk Access, so restic wasn't started. Grant it in System Settings > Privacy & Security > Full Disk Access."
+        case .keychainRefused:
+            // Which of the two it was, and why, in the run's own words.
+            return result.message + " Nothing was backed up."
         case .badSettings:
             let problems = result.message.split(separator: "\n", omittingEmptySubsequences: true)
-            let first = problems.first.map(String.init) ?? "it can't be read"
-            return "The settings file is wrong: \(first)" + (problems.count > 1 ? " (and \(problems.count - 1) more)" : "")
+            let first = problems.first.map(String.init) ?? "they can't be read"
+            return "The settings are wrong: \(first)" + (problems.count > 1 ? " (and \(problems.count - 1) more)" : "")
         case .failed, .ok, .cancelled, .interrupted:
             if let first = result.message.split(separator: "\n", omittingEmptySubsequences: true).first {
                 return String(first.prefix(maxMessageLength))
@@ -75,8 +79,10 @@ public enum ProblemText {
         switch result.outcome {
         case .failed, .ok, .cancelled, .interrupted:
             return "The backup failed. restic's own words are in ResticBar's menu on the Mac."
+        case .keychainRefused:
+            return "The Mac's keychain didn't give ResticBar the repository's address or password. Nothing was backed up. Why is in ResticBar's menu on the Mac."
         case .badSettings:
-            return "The settings file is wrong. What is wrong is in ResticBar's menu on the Mac."
+            return "The settings are wrong. What is wrong is in ResticBar's menu on the Mac."
         case .unreadable, .locked, .wrongPassword, .noRepository, .noFullDiskAccess:
             return message(for: result)
         }

@@ -35,7 +35,7 @@ final class SettingsTests: XCTestCase {
         object["repository"] = repository
     }
 
-    /// The example in docs/ARCHITECTURE.md is right, once the files it names exist.
+    /// The example in docs/ARCHITECTURE.md is right, once the paths it names exist.
     func testTheDocumentsExampleIsRight() throws {
         let document = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -44,24 +44,18 @@ final class SettingsTests: XCTestCase {
         let start = try XCTUnwrap(text.range(of: "```json\n"))
         let end = try XCTUnwrap(text.range(of: "\n```", range: start.upperBound..<text.endIndex))
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text[start.upperBound..<end.lowerBound].utf8)) as? [String: Any])
+        // The example shows every key there is.
+        XCTAssertEqual(Set(object.keys), Set(SettingsReader.keys))
         // The example's restic is a real program's place. Here it is the stand-in.
         object["restic"] = home.restic
-        let manager = FileManager.default
-        let secrets = home.locations.supportFolder.appendingPathComponent("secrets")
-        try manager.createDirectory(at: secrets, withIntermediateDirectories: true)
-        for name in ["repository", "password", "healthchecks-key", "grafana-token", "pushover-token", "pushover-user"] {
-            try Data("x".utf8).write(to: secrets.appendingPathComponent(name))
-        }
         try Data().write(to: home.locations.supportFolder.appendingPathComponent("excludes"))
-        try manager.createDirectory(at: home.root.appendingPathComponent("Library/Containers"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: home.root.appendingPathComponent("Library/Containers"), withIntermediateDirectories: true)
         try home.writeSettings(object)
 
         guard case .ok(let settings) = SettingsReader.read(locations: home.locations) else {
             return XCTFail("\(SettingsReader.read(locations: home.locations))")
         }
-        XCTAssertEqual(settings.repository.host, "example-mac")
-        XCTAssertEqual(settings.repository.lockWaitMinutes, 360)
-        XCTAssertEqual(settings.repository.passwordFile, secrets.appendingPathComponent("password").path)
+        XCTAssertEqual(settings.repository, Settings.Repository(host: "example-mac", lockWaitMinutes: 360))
         XCTAssertEqual(settings.sets.map { $0.name }, ["home", "containers"])
         XCTAssertEqual(settings.sets[0].paths, [home.root.path])
         XCTAssertEqual(settings.sets[0].schedule, [Settings.ScheduleEntry(minute: 0)])
@@ -73,38 +67,42 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.healthchecks?.checks, ["nightly-prune", "restore-test", "full-read"])
         XCTAssertEqual(settings.grafana?.silenceMarginMinutes, 120)
         XCTAssertEqual(settings.grafana?.matchers.first?.name, "__alert_rule_uid__")
-        XCTAssertNotNil(settings.pushover)
+        XCTAssertTrue(settings.pushover)
+        XCTAssertEqual(Secret.needed(by: settings), Secret.allCases)
     }
 
     func testTheServicesAndTwoDefaultsCanBeLeftOut() throws {
         let settings = try home.settings()
         XCTAssertNil(settings.healthchecks)
         XCTAssertNil(settings.grafana)
-        XCTAssertNil(settings.pushover)
+        XCTAssertFalse(settings.pushover)
+        XCTAssertEqual(Secret.needed(by: settings), [.repository, .password])
         XCTAssertEqual(settings.pauseChoicesDays, [1, 3, 7])
         XCTAssertTrue(settings.openAtLogin)
         XCTAssertEqual(settings.set(named: "home")?.paths, [home.dataFolder.path])
         XCTAssertNil(settings.set(named: "other"))
     }
 
-    func testNoFile() throws {
-        try FileManager.default.removeItem(at: home.locations.settingsFile)
-        guard case .wrong(let problems) = SettingsReader.read(locations: home.locations) else { return XCTFail() }
-        XCTAssertEqual(problems.count, 1)
-        XCTAssertTrue(problems[0].hasPrefix("no settings file"))
-    }
-
-    func testNotJSON() throws {
-        try Data("{ not json".utf8).write(to: home.locations.settingsFile)
-        XCTAssertEqual(SettingsReader.read(locations: home.locations), .wrong(["the settings file isn't a JSON object"]))
+    func testNoSettingsAtAll() {
+        home.preferences.values = [:]
+        XCTAssertEqual(SettingsReader.read(locations: home.locations), .wrong(["there are no settings: an installer saves them"]))
+        // What AppKit keeps for the app isn't a setting.
+        home.preferences.values = ["NSWindow Frame details": "0 0 620 440"]
+        XCTAssertEqual(SettingsReader.read(locations: home.locations), .wrong(["there are no settings: an installer saves them"]))
     }
 
     func testAnotherVersion() throws {
-        XCTAssertEqual(try problems { $0["version"] = 2 }, ["\"version\" is 2, and this app reads version 1"])
+        XCTAssertEqual(try problems { $0["version"] = 1 }, ["\"version\" is 1, and this app reads version 2"])
     }
 
-    func testAnUnknownKey() throws {
-        XCTAssertEqual(try problems { $0["colour"] = "blue" }, ["the settings has a key this app doesn't know: \"colour\""])
+    /// In the preferences AppKit's keys stand beside the app's. So an unknown one is no mistake there, and one inside a
+    /// setting is.
+    func testAnUnknownKeyInThePreferences() throws {
+        let settings = try home.settings()
+        home.preferences.values["NSWindow Frame details"] = "0 0 620 440"
+        XCTAssertEqual(try home.settings(), settings)
+        XCTAssertEqual(try problems { object in changeRepository(&object) { $0["colour"] = "blue" } },
+                       ["\"repository\" has a key this app doesn't know: \"colour\""])
     }
 
     /// A misspelt key is an unknown key and a missing one.
@@ -123,7 +121,7 @@ final class SettingsTests: XCTestCase {
             let found = try problems { object in changeSet(&object) { $0[key] = nil } }
             XCTAssertTrue(found.contains { $0.hasSuffix("has no \"\(key)\"") }, "\(key): \(found)")
         }
-        for key in ["addressFile", "passwordFile", "host", "lockWaitMinutes"] {
+        for key in ["host", "lockWaitMinutes"] {
             let found = try problems { object in changeRepository(&object) { $0[key] = nil } }
             XCTAssertEqual(found, ["\"repository\" has no \"\(key)\""])
         }
@@ -193,8 +191,6 @@ final class SettingsTests: XCTestCase {
     }
 
     func testAPathThatDoesNotExist() throws {
-        XCTAssertEqual(try problems { object in changeRepository(&object) { $0["passwordFile"] = "~/secrets/none" } },
-                       ["\"passwordFile\" in \"repository\" names a path that doesn't exist: ~/secrets/none"])
         XCTAssertEqual(try problems { object in changeSet(&object) { $0["paths"] = ["~/nowhere"] } },
                        ["\"paths\" in the set \"home\" names a path that doesn't exist: ~/nowhere"])
         XCTAssertEqual(try problems { object in changeSet(&object) { $0["excludeFiles"] = ["~/no-excludes"] } },
@@ -208,19 +204,17 @@ final class SettingsTests: XCTestCase {
                        ["\"restic\" isn't a program that can be run: \(home.root.path)/excludes"])
     }
 
-    func testAServicesAddressAndKeyFile() throws {
+    func testAServiceWithAWrongAddressAndPushoverThatIsNeitherOnNorOff() throws {
         let found = try problems {
-            $0["healthchecks"] = ["url": "ftp://example.com", "apiKeyFile": "~/secrets/none", "checks": ["a"]]
+            $0["healthchecks"] = ["url": "ftp://example.com", "checks": ["a"]]
         }
-        XCTAssertEqual(found, ["\"url\" in \"healthchecks\" isn't an https address without a query or fragment",
-                               "\"apiKeyFile\" in \"healthchecks\" names a path that doesn't exist: ~/secrets/none"])
-        let pushover = try problems { $0["pushover"] = ["tokenFile": "~/secrets/password"] }
-        XCTAssertEqual(pushover, ["\"pushover\" has no \"userKeyFile\""])
+        XCTAssertEqual(found, ["\"url\" in \"healthchecks\" isn't an https address without a query or fragment"])
+        XCTAssertEqual(try problems { $0["pushover"] = ["tokenFile": "~/x"] }, ["\"pushover\" in the settings isn't true or false"])
     }
 
     func testTwoMistakesComeBackAsTwo() throws {
         let found = try problems { object in
-            object["version"] = 3
+            object["version"] = 1
             changeRepository(&object) { $0["host"] = nil }
         }
         XCTAssertEqual(found.count, 2)

@@ -19,7 +19,7 @@ final class GrafanaClientTests: XCTestCase {
     }
 
     private func client() throws -> GrafanaClient {
-        GrafanaClient(settings: try XCTUnwrap(try home.settings().grafana), transport: web)
+        GrafanaClient(settings: try XCTUnwrap(try home.settings().grafana), secrets: home.secrets, transport: web)
     }
 
     /// The identifier of the silence in the recordings, which changes with every recording.
@@ -59,13 +59,14 @@ final class GrafanaClientTests: XCTestCase {
         XCTAssertFalse(failure.text.contains("made-up-grafana-token"))
     }
 
-    func testNoAnswerAndAnEmptyTokenFile() throws {
+    func testNoAnswerAndNoToken() throws {
         web.noAnswer("POST", "\(api)/silences")
         guard case .failure(let failure) = try client().makeSilence(from: Date(), to: Date(), comment: "c") else { return XCTFail() }
         XCTAssertEqual(failure.text, "Grafana wasn't reached: no answer in time")
         let client = try client()
-        try home.key("grafana-token", "")
-        guard case .failure = client.makeSilence(from: Date(), to: Date(), comment: "c") else { return XCTFail() }
+        home.secrets.isLocked = true
+        guard case .failure(let locked) = client.makeSilence(from: Date(), to: Date(), comment: "c") else { return XCTFail() }
+        XCTAssertEqual(locked, WebFailure("no token for Grafana: the keychain is locked"))
         XCTAssertEqual(web.requests.count, 1)
     }
 

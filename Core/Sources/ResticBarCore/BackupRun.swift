@@ -3,6 +3,8 @@ import Foundation
 /// What a run needs from outside itself, so that a test can stand in for each part.
 public struct RunEnvironment {
     public var locations: Locations
+    /// The keychain. It has no default: a test that forgets its stand-in must not reach the real one.
+    public var secrets: SecretStore
     public var power: PowerSource
     public var keepAwake: KeepAwake
     public var clock: () -> Date
@@ -22,7 +24,7 @@ public struct RunEnvironment {
     /// A file's data protection class, read without opening it.
     public var protectionClass: (String) -> Int?
 
-    public init(locations: Locations = Locations(), power: PowerSource = SystemPowerSource(),
+    public init(locations: Locations, secrets: SecretStore, power: PowerSource = SystemPowerSource(),
                 keepAwake: KeepAwake = SystemKeepAwake(), clock: @escaping () -> Date = Date.init,
                 baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
                 setLockPatience: TimeInterval = 2, timeZone: TimeZone = .current, locale: Locale = .current,
@@ -32,6 +34,7 @@ public struct RunEnvironment {
         self.web = web
         self.launchctl = launchctl
         self.locations = locations
+        self.secrets = secrets
         self.power = power
         self.keepAwake = keepAwake
         self.clock = clock
@@ -170,45 +173,59 @@ public final class BackupRun {
         var unreadable = LastResult.Unreadable(count: 0, items: [])
         var applesOwn = LastResult.Unreadable(count: 0, items: [])
         var summary: ResticSummary?
+        // The repository's address and password. Only now: a run can wait for hours for its turn.
+        var access: RepositoryAccess?
 
-        if FullDiskAccess.isRefused(folder: environment.locations.protectedFolder) {
-            // Without Full Disk Access restic isn't started: it would store a backup with most files missing.
-            log.write(set: setName, "no Full Disk Access: restic isn't started")
-            outcome = .noFullDiskAccess
-        } else {
+        switch RepositoryAccess.read(from: environment.secrets) {
+        case .failure(let missing):
+            // A keychain can take its time, and a stop that was asked for meanwhile is what ended the run.
+            if let stop {
+                outcome = stop
+            } else {
+                outcome = .keychainRefused
+                message = missing.message
+            }
+        case .success(let read):
+            access = read
+            if FullDiskAccess.isRefused(folder: environment.locations.protectedFolder) {
+                // Without Full Disk Access restic isn't started: it would store a backup with most files missing.
+                log.write(set: setName, "no Full Disk Access: restic isn't started")
+                outcome = .noFullDiskAccess
+                break
+            }
             let awake = environment.power.isOnMains()
             if awake { environment.keepAwake.begin() }
             defer { if awake { environment.keepAwake.end() } }
 
-            removeStaleLocks(settings: settings)
+            removeStaleLocks(settings: settings, access: read)
 
             if let stop {
                 outcome = stop
-            } else {
-                let result = backUp(settings: settings, set: set, state: running)
-                unreadable = result.unreadable
-                applesOwn = result.applesOwn
-                summary = result.summary
-                switch result.end {
-                case .exit(let code):
-                    exitCode = code
-                    outcome = Outcome(resticExitCode: code, unreadable: unreadable.count, applesOwn: applesOwn.count)
-                    // A run that restic ended with a warning, and that is a good one all the same, has no message.
-                    message = code != 0 && outcome == .ok ? "" : result.message
-                case .signal(let signal):
-                    outcome = .failed
-                    message = "restic was ended by signal \(signal)"
-                case .notStarted(let why):
-                    outcome = .failed
-                    message = "restic could not be started: \(why)"
-                }
-                // A stop that was asked for is a cancel, whatever restic's last word was. A backup that had
-                // already ended well stays what it is.
-                if let stop, outcome != .ok {
-                    outcome = stop
-                    exitCode = nil
-                    message = ""
-                }
+                break
+            }
+            let result = backUp(settings: settings, access: read, set: set, state: running)
+            unreadable = result.unreadable
+            applesOwn = result.applesOwn
+            summary = result.summary
+            switch result.end {
+            case .exit(let code):
+                exitCode = code
+                outcome = Outcome(resticExitCode: code, unreadable: unreadable.count, applesOwn: applesOwn.count)
+                // A run that restic ended with a warning, and that is a good one all the same, has no message.
+                message = code != 0 && outcome == .ok ? "" : result.message
+            case .signal(let signal):
+                outcome = .failed
+                message = "restic was ended by signal \(signal)"
+            case .notStarted(let why):
+                outcome = .failed
+                message = "restic could not be started: \(why)"
+            }
+            // A stop that was asked for is a cancel, whatever restic's last word was. A backup that had
+            // already ended well stays what it is.
+            if let stop, outcome != .ok {
+                outcome = stop
+                exitCode = nil
+                message = ""
             }
         }
 
@@ -221,12 +238,12 @@ public final class BackupRun {
         runLock.unlock()
 
         // Whether the result is news for the owner, and for the phone.
-        tellTheOwner(result, title: set.title, forThePhone: settings.pushover != nil)
+        tellTheOwner(result, title: set.title, forThePhone: settings.pushover)
         sendToThePhone(settings: settings)
 
         // The newest backups, as the repository lists them. Asking reads no protected folder.
-        if outcome != .cancelled, outcome != .interrupted {
-            askRepository(settings: settings)
+        if outcome != .cancelled, outcome != .interrupted, let access {
+            askRepository(settings: settings, access: access)
         }
         return outcome.helperExitCode(resticExitCode: exitCode)
     }
@@ -246,8 +263,8 @@ public final class BackupRun {
         return true
     }
 
-    private func removeStaleLocks(settings: Settings) {
-        let unlock = ChildProcess(command: .unlock(settings: settings), environment: environment.baseEnvironment)
+    private func removeStaleLocks(settings: Settings, access: RepositoryAccess) {
+        let unlock = ChildProcess(command: .unlock(settings: settings), access: access, environment: environment.baseEnvironment)
         setChild(unlock)
         let note: (String) -> Void = { self.log.write(set: self.setName, "restic unlock: " + ResticOutput.readable(line: $0)) }
         let end = unlock.run(onStdout: note, onStderr: note)
@@ -265,7 +282,7 @@ public final class BackupRun {
         var summary: ResticSummary?
     }
 
-    private func backUp(settings: Settings, set: Settings.BackupSet, state running: RunState) -> BackupResult {
+    private func backUp(settings: Settings, access: RepositoryAccess, set: Settings.BackupSet, state running: RunState) -> BackupResult {
         var state = running
         var lastWrite = Date.distantPast
         var unreadable = LastResult.Unreadable(count: 0, items: [])
@@ -320,7 +337,7 @@ public final class BackupRun {
 
         log.write(set: setName, "restic backup starts")
         let backup = ChildProcess(command: .backup(settings: settings, set: set, stateFolder: store.folder.path),
-                                  environment: ResticCommand.environment(base: environment.baseEnvironment))
+                                  access: access, environment: ResticCommand.environment(base: environment.baseEnvironment))
         setChild(backup)
         let end = backup.run(onStdout: handle, onStderr: handle)
         setChild(nil)
@@ -328,27 +345,27 @@ public final class BackupRun {
                             summary: summary)
     }
 
-    /// After wrong settings nothing goes to the phone: the Pushover keys are named in the settings.
+    /// After wrong settings nothing goes to the phone: they say whether there is Pushover at all.
     private func tellTheOwner(_ result: LastResult, title: String, forThePhone: Bool = false) {
         AlertPolicy.record(result: result, title: title, store: store, now: environment.clock(), zone: environment.timeZone,
                            locale: environment.locale, forThePhone: forThePhone, complain: { self.log.write(set: self.setName, $0) })
     }
 
     private func sendToThePhone(settings: Settings) {
-        let client = settings.pushover.map { PushoverClient(settings: $0, transport: environment.web) }
+        let client = settings.pushover ? PushoverClient(secrets: environment.secrets, transport: environment.web) : nil
         PhoneMessages.sendPending(client: client, store: store, now: environment.clock(),
                                   say: { self.log.write(set: self.setName, $0) })
     }
 
     private func tendTheSilence(settings: Settings) {
-        Pause.tend(grafana: settings.grafana, host: settings.repository.host, store: store, transport: environment.web,
+        Pause.tend(grafana: settings.grafana, secrets: environment.secrets, host: settings.repository.host, store: store, transport: environment.web,
                    now: environment.clock(), say: { self.log.write(set: self.setName, $0) })
     }
 
-    private func askRepository(settings: Settings) {
+    private func askRepository(settings: Settings, access: RepositoryAccess) {
         let began = environment.clock()
         var output = Data()
-        let ask = ChildProcess(command: .snapshots(settings: settings, latestOnly: true),
+        let ask = ChildProcess(command: .snapshots(settings: settings, latestOnly: true), access: access,
                                environment: environment.baseEnvironment)
         let end = ask.run(onStdout: { output.append(Data(($0 + "\n").utf8)) },
                           onStderr: { self.log.write(set: self.setName, "restic snapshots: " + ResticOutput.readable(line: $0)) })

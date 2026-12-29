@@ -1,0 +1,129 @@
+import Foundation
+
+/// What an installer hands over: the settings and the secrets, each as one JSON object. Both are checked whole before
+/// anything is saved, and what is said names keys and never a value.
+public enum Installing {
+    // MARK: - the settings
+
+    /// Checks settings that aren't saved yet, and that the secrets could be saved now. It saves nothing: an installer asks
+    /// this before it takes anything away.
+    public static func checkSettings(json: Data, locations: Locations, secrets: SecretStore, say: (String) -> Void) -> Int32 {
+        guard checked(json, locations: locations, say: say) != nil else { return Outcome.exitBadSettings }
+        if secrets.isLocked {
+            say(SecretRefusal.locked.words)
+            return Outcome.exitKeychain
+        }
+        say("settings: ok")
+        return 0
+    }
+
+    /// Saves settings that are right, and says each key that this changed or removed. Whoever saves last wins, so this is
+    /// how an installer can say what it put back.
+    public static func writeSettings(json: Data, locations: Locations, say: (String) -> Void) -> Int32 {
+        guard let new = checked(json, locations: locations, say: say) else { return Outcome.exitBadSettings }
+        let saved = locations.preferences.read(SettingsReader.keys)
+        let changed = new.filter { key, value in saved[key].map(text) != text(value) }
+        let gone = saved.keys.filter { new[$0] == nil }.sorted()
+        guard !changed.isEmpty || !gone.isEmpty else {
+            say("settings: unchanged")
+            return 0
+        }
+        guard locations.preferences.write(changed, removing: gone) else {
+            say("the settings couldn't be saved")
+            return 1
+        }
+        changed.keys.sorted().forEach { say("changed: \($0)") }
+        gone.forEach { say("removed: \($0)") }
+        return 0
+    }
+
+    /// The settings as they are to be saved, or nil with every mistake said.
+    private static func checked(_ json: Data, locations: Locations, say: (String) -> Void) -> [String: Any]? {
+        guard let top = object(json) else {
+            say("the settings aren't a JSON object")
+            return nil
+        }
+        if case .wrong(let problems) = SettingsReader.check(top, locations: locations) {
+            problems.forEach(say)
+            return nil
+        }
+        return top
+    }
+
+    /// A value as the text of a property list. As values 1 and true are equal, and only one of them is right.
+    private static func text(_ value: Any) -> Data {
+        // Right settings hold only what a property list can hold.
+        (try? PropertyListSerialization.data(fromPropertyList: ["value": value], format: .xml, options: 0)) ?? Data()
+    }
+
+    // MARK: - the secrets
+
+    /// Saves the secrets, and removes those that aren't handed over. An item that this build can't read is saved anew: that
+    /// is how a new build takes over from the one before.
+    public static func writeSecrets(json: Data, secrets: SecretStore, say: (String) -> Void) -> Int32 {
+        guard let top = object(json) else {
+            say("the secrets aren't a JSON object")
+            return Outcome.exitUsage
+        }
+        var values: [Secret: String] = [:]
+        var mistakes: [String] = []
+        for (name, value) in top.sorted(by: { $0.key < $1.key }) {
+            let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let secret = Secret(rawValue: name), !text.isEmpty {
+                values[secret] = text
+            } else {
+                mistakes.append(Secret(rawValue: name) == nil ? "a name this app doesn't know: \(name)" : "\(name) isn't text, or is empty")
+            }
+        }
+        // One whose text is wrong was said already.
+        mistakes += Secret.ofTheRepository.filter { top[$0.rawValue] == nil }.map { "\($0.rawValue) is missing" }
+        guard mistakes.isEmpty else {
+            mistakes.forEach(say)
+            return Outcome.exitUsage
+        }
+        // Before anything is touched: an item that was deleted couldn't be saved again.
+        guard !secrets.isLocked else {
+            say(SecretRefusal.locked.words)
+            return Outcome.exitKeychain
+        }
+
+        var failed = false
+        for secret in Secret.allCases {
+            let refusal: SecretRefusal?
+            if let value = values[secret] {
+                if case .success(value) = secrets.read(secret) {
+                    say("unchanged: \(secret.rawValue)")
+                    continue
+                }
+                refusal = save(value, as: secret, in: secrets)
+                say(refusal.map { "could not save \(secret.rawValue): \($0.words)" } ?? "saved: \(secret.rawValue)")
+            } else {
+                switch secrets.remove(secret) {
+                case .success(let wasThere):
+                    if wasThere { say("removed: \(secret.rawValue)") }
+                    refusal = nil
+                case .failure(let why):
+                    refusal = why
+                    say("could not remove \(secret.rawValue): \(why.words)")
+                }
+            }
+            if refusal != nil { failed = true }
+            // The next one would wait as long again.
+            if refusal == .noAnswer { break }
+        }
+        return failed ? Outcome.exitKeychain : 0
+    }
+
+    /// Saves it and reads it back: only an item that this build can read is any use.
+    private static func save(_ value: String, as secret: Secret, in secrets: SecretStore) -> SecretRefusal? {
+        if let refusal = secrets.save(value, as: secret) { return refusal }
+        switch secrets.read(secret) {
+        case .success(let read): return read == value ? nil : .missing
+        case .failure(let why): return why
+        }
+    }
+
+    private static func object(_ json: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
+    }
+}

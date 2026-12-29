@@ -16,17 +16,6 @@ final class WebTests: XCTestCase {
         XCTAssertEqual(Web.address(URL(string: "https://example.com/grafana/")!, "/api/x").absoluteString, "https://example.com/grafana/api/x")
     }
 
-    func testAKeyIsReadWithoutTheWhiteSpaceAroundIt() throws {
-        let home = try TestHome()
-        defer { home.remove() }
-        let file = home.root.appendingPathComponent("secrets/key").path
-        try Data("  made-up-key\n\n".utf8).write(to: URL(fileURLWithPath: file))
-        XCTAssertEqual(Web.key(fromFile: file), "made-up-key")
-        try Data("\n".utf8).write(to: URL(fileURLWithPath: file))
-        XCTAssertNil(Web.key(fromFile: file))
-        XCTAssertNil(Web.key(fromFile: file + "-not-there"))
-    }
-
     func testTheWordsForAnAnswer() {
         XCTAssertEqual(Web.words(for: WebAnswer(status: 500), from: "Grafana"), "Grafana answered 500")
         XCTAssertEqual(Web.words(for: WebAnswer(status: 401, body: Data(#"{"message":"Invalid API key"}"#.utf8)), from: "Grafana"),

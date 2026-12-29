@@ -10,10 +10,11 @@ final class GrafanaLiveTests: XCTestCase {
               let url = URL(string: address) else {
             throw XCTSkip("no Grafana to test against: scripts/record-grafana-fixtures.sh starts one")
         }
-        let settings = Settings.Grafana(url: url, tokenFile: tokenFile,
-                                        matchers: [Settings.Matcher(name: "resticbar_live_test", value: "made-up", isRegex: false, isEqual: true)],
+        let secrets = FakeSecrets()
+        secrets[.grafanaToken] = try String(contentsOfFile: tokenFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let settings = Settings.Grafana(url: url, matchers: [Settings.Matcher(name: "resticbar_live_test", value: "made-up", isRegex: false, isEqual: true)],
                                         silenceMarginMinutes: 2)
-        let client = GrafanaClient(settings: settings, transport: SystemWebTransport())
+        let client = GrafanaClient(settings: settings, secrets: secrets, transport: SystemWebTransport())
         let comment = "A live test of ResticBar \(UUID().uuidString)"
         let now = Date()
 

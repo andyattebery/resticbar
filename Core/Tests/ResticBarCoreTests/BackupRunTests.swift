@@ -32,7 +32,7 @@ final class BackupRunTests: XCTestCase {
 
     private func makeRun(_ set: String = "home") -> BackupRun {
         let fixed = clock
-        return BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
+        return BackupRun(setName: set, environment: RunEnvironment(locations: home.locations, secrets: home.secrets, power: power, keepAwake: awake,
                                                                   clock: { fixed ?? Date() }, setLockPatience: 0.3,
                                                                   timeZone: TimeZone(identifier: "UTC")!, locale: Locale(identifier: "en_GB"),
                                                                   web: web, launchctl: launchctl,
@@ -239,12 +239,12 @@ final class BackupRunTests: XCTestCase {
 
     func testWrongSettings() throws {
         var object = home.settingsObject()
-        object["colour"] = "blue"
+        object["version"] = 1
         try home.writeSettings(object)
         XCTAssertEqual(makeRun().run(), 41)
         let result = try XCTUnwrap(last())
         XCTAssertEqual(result.outcome, .badSettings)
-        XCTAssertTrue(result.message.contains("\"colour\""))
+        XCTAssertTrue(result.message.contains("\"version\""))
         XCTAssertTrue(home.calls().isEmpty)
         XCTAssertNil(repository())
     }
@@ -261,6 +261,84 @@ final class BackupRunTests: XCTestCase {
     func testANameThatIsNotASetsName() throws {
         XCTAssertEqual(makeRun("../x").run(), 64)
         XCTAssertFalse(exists(home.locations.stateFolder))
+    }
+
+    /// Each way the keychain can fail to give the address or the password: restic isn't started at all, and the owner is told why.
+    func testAKeychainThatDoesNotGiveTheRepositorysSecrets() throws {
+        let cases: [(name: String, change: (FakeSecrets) -> Void, words: String)] = [
+            ("missing", { $0[.password] = nil }, "The repository's password isn't in the Mac's keychain. An installer saves it there."),
+            ("no address", { $0[.repository] = nil }, "The repository's address isn't in the Mac's keychain. An installer saves it there."),
+            ("locked", { $0.isLocked = true }, "The Mac's keychain is locked, so the repository's address couldn't be read. "
+                + "Unlock it in Keychain Access, or log out and in again."),
+            ("another build", { $0.build = 2 }, "The Mac's keychain refused the repository's address (error -25293). That happens when ResticBar "
+                + "was replaced and its keys weren't saved again. Run the installer once more."),
+            ("no answer", { $0.silent = [.password] }, "The Mac's keychain didn't answer in 20 seconds, so the repository's password couldn't be read."),
+        ]
+        for (name, change, words) in cases {
+            home.remove()
+            home = try TestHome()
+            try goodBackup()
+            change(home.secrets)
+            XCTAssertEqual(makeRun().run(), 42, name)
+            let result = try XCTUnwrap(last(), name)
+            XCTAssertEqual(result.outcome, .keychainRefused, name)
+            XCTAssertEqual(result.message, words, name)
+            XCTAssertNil(result.resticExitCode, name)
+            XCTAssertTrue(home.calls().isEmpty, name)
+            XCTAssertNil(repository(), name)
+            XCTAssertEqual(messages().map { $0.title }, ["Backup failed: Home"], name)
+            XCTAssertEqual(messages().first?.text, words + " Nothing was backed up.", name)
+            XCTAssertEqual(alerts()?.sets["home"]?.reported, .nothingStored, name)
+            XCTAssertFalse(FileLock.isHeld(at: home.store.runLockFile), name)
+        }
+    }
+
+    /// At a restart macOS ends the run while the keychain still thinks. That is no failure of the keychain's.
+    func testAStopWhileTheKeychainIsAskedIsAStop() throws {
+        for (cutOff, outcome) in [(false, Outcome.cancelled), (true, .interrupted)] {
+            home.remove()
+            home = try TestHome()
+            home.secrets.silent = [.repository]
+            let run = makeRun()
+            home.secrets.onRead = { run.cancel(cutOff: cutOff) }
+            XCTAssertEqual(run.run(), 0)
+            XCTAssertEqual(last()?.outcome, outcome)
+            XCTAssertEqual(last()?.message, "")
+            XCTAssertTrue(messages().isEmpty)
+            XCTAssertNil(alerts())
+        }
+    }
+
+    /// Pushover's keys are in the same keychain: the message waits, and the next run that gets them sends it.
+    func testAKeychainThatRefusesEverythingIsToldToThePhoneLater() throws {
+        try home.writeSettings(try home.settingsWithServices())
+        try goodBackup()
+        home.secrets.build = 2
+        XCTAssertEqual(makeRun().run(), 42)
+        XCTAssertEqual(makeRun().run(), 42)
+        XCTAssertTrue(web.requests.isEmpty)
+        XCTAssertEqual(messages().count, 1)
+        XCTAssertEqual(unsent(), ["Backup failed: Home"])
+        XCTAssertTrue(home.log().contains("home phone: not sent, no key for Pushover: the keychain refused it (error -25293)"))
+
+        // An installer saves them anew. This start sends what waited, and the good run after it.
+        home.secrets.build = 1
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        try web.answer("POST", pushover, fixture: "pushover-sent")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backing up again: Home"])
+        XCTAssertEqual(FakeWeb.fields(web.requests[0])["message"], "The Mac's keychain didn't give ResticBar the repository's address or "
+                       + "password. Nothing was backed up. Why is in ResticBar's menu on the Mac.")
+        XCTAssertEqual(unsent(), [])
+    }
+
+    /// restic gets both in every call, and neither in its arguments.
+    func testResticGetsTheAddressAndThePasswordInEachCall() throws {
+        try goodBackup()
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(commands(), ["unlock", "backup", "snapshots"])
+        XCTAssertEqual(home.given(), Array(repeating: "made-up-address-0 made-up-password-0", count: 3))
+        XCTAssertFalse(home.calls().joined().contains("made-up"))
     }
 
     // MARK: - cancel, waiting, and runs that died
@@ -365,7 +443,7 @@ final class BackupRunTests: XCTestCase {
         try home.store.makeFolder()
         let other = try XCTUnwrap(FileLock.tryLock(at: home.store.setLockFile(set: "home")))
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { other.unlock() }
-        let run = BackupRun(setName: "home", environment: RunEnvironment(locations: home.locations, power: power, keepAwake: awake,
+        let run = BackupRun(setName: "home", environment: RunEnvironment(locations: home.locations, secrets: home.secrets, power: power, keepAwake: awake,
                                                                          setLockPatience: 2, locale: Locale(identifier: "en_GB"),
                                                                          web: web, launchctl: launchctl))
         XCTAssertEqual(run.run(), 0)
@@ -468,12 +546,12 @@ final class BackupRunTests: XCTestCase {
 
     func testWrongSettingsAreNewsUnderTheSetsName() throws {
         var object = home.settingsObject()
-        object["colour"] = "blue"
+        object["version"] = 1
         try home.writeSettings(object)
         XCTAssertEqual(makeRun().run(), 41)
         XCTAssertEqual(messages().count, 1)
         XCTAssertEqual(messages().first?.title, "Backup failed: home")
-        XCTAssertTrue(try XCTUnwrap(messages().first?.text).contains("\"colour\""))
+        XCTAssertTrue(try XCTUnwrap(messages().first?.text).contains("\"version\""))
         XCTAssertEqual(alerts()?.sets["home"]?.result.outcome, .badSettings)
     }
 
@@ -566,10 +644,9 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun("home").run(), 11)
         XCTAssertEqual(titlesSent().count, 1)
 
-        // Somebody writes the token's file anew. Until then nothing would be sent again.
-        try home.key("pushover-token", "made-up-token-123\n")
-        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)],
-                                              ofItemAtPath: home.root.appendingPathComponent("secrets/pushover-token").path)
+        // Somebody saves the token anew. Until then nothing would be sent again.
+        home.secrets.clock = Date().addingTimeInterval(5)
+        home.secrets[.pushoverToken] = "made-up-token-123"
         // The other set starts: before anything else it sends what waits. Its own failure follows.
         try web.answer("POST", pushover, fixture: "pushover-sent")
         try web.answer("POST", pushover, fixture: "pushover-sent")
@@ -595,7 +672,7 @@ final class BackupRunTests: XCTestCase {
 
     func testWrongSettingsDoNotReachThePhone() throws {
         var object = try home.settingsWithServices()
-        object["colour"] = "blue"
+        object["version"] = 1
         try home.writeSettings(object)
         XCTAssertEqual(makeRun().run(), Outcome.exitBadSettings)
         XCTAssertEqual(messages().map { $0.kind }, [.failure])
@@ -603,7 +680,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(unsent(), [])
     }
 
-    func testNoKeyIsInAnyFileButItsOwn() throws {
+    func testNoSecretIsInAnyFile() throws {
         try home.writeSettings(try home.settingsWithServices())
         try home.fake("backup.stderr", fixture: "backup-locked.stderr")
         try home.fake("backup.exit", "11")
@@ -617,18 +694,21 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun().run(), 11)
         XCTAssertEqual(unsent(), ["Backup failed: Home"])
 
-        let keys = ["made-up-token-123", "made-up-user-456", "made-up-grafana-token", "made-up-read-key"]
+        let keys = Secret.allCases.compactMap { home.secrets[$0] }
+        XCTAssertEqual(keys.count, 6)
+        // restic was given its two. The stand-in's own record of that is the one file they are in.
+        XCTAssertEqual(Set(home.given()), ["made-up-address-0 made-up-password-0"])
         var searched = 0
         let files = try XCTUnwrap(FileManager.default.enumerator(at: home.root, includingPropertiesForKeys: [.isRegularFileKey]))
         for case let file as URL in files where (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-            guard file.deletingLastPathComponent().lastPathComponent != "secrets" else { continue }
+            guard file.lastPathComponent != "given.log" else { continue }
             let text = String(decoding: try Data(contentsOf: file), as: UTF8.self)
             searched += 1
             for key in keys {
                 XCTAssertFalse(text.contains(key), "\(file.lastPathComponent) holds \(key)")
             }
         }
-        // The search had something to read: the log, the state files and the settings among them.
+        // The search had something to read: the log and the state files among them.
         XCTAssertGreaterThan(searched, 6)
         XCTAssertTrue(home.log().contains("phone: not sent, Pushover answered 400: token <key> of <key> is invalid"))
         XCTAssertTrue(home.log().contains("the silence in Grafana"))

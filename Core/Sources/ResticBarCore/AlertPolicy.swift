@@ -24,7 +24,7 @@ public struct AlertsState: Codable, Equatable {
     public var sets: [String: Failure]
     /// The messages for the phone that are still to be sent, oldest first.
     public var unsent: [OwnerMessage]
-    /// When Pushover last refused a message. Nothing is sent until a key file is newer than this, or a day has passed.
+    /// When Pushover last refused a message. Nothing is sent until one of its keys is newer than this, or a day has passed.
     public var refused: Date?
 
     public init(sets: [String: Failure] = [:], unsent: [OwnerMessage] = [], refused: Date? = nil) {

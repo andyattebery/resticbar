@@ -8,6 +8,8 @@ public enum Outcome: String, Codable, Equatable {
     case cancelled
     case failed
     case noFullDiskAccess = "no-full-disk-access"
+    /// The keychain didn't give the repository's address or its password.
+    case keychainRefused = "keychain-refused"
     case badSettings = "bad-settings"
     case interrupted
 
@@ -34,12 +36,13 @@ public enum Outcome: String, Codable, Equatable {
     public var isFailure: Bool {
         switch self {
         case .ok, .cancelled, .interrupted: return false
-        case .unreadable, .noRepository, .locked, .wrongPassword, .failed, .noFullDiskAccess, .badSettings: return true
+        case .unreadable, .noRepository, .locked, .wrongPassword, .failed, .noFullDiskAccess, .keychainRefused, .badSettings: return true
         }
     }
 
     public static let exitNoFullDiskAccess: Int32 = 40
     public static let exitBadSettings: Int32 = 41
+    public static let exitKeychain: Int32 = 42
     public static let exitUsage: Int32 = 64
 
     /// What `resticbar-helper run` exits with. `resticExitCode` is nil when restic didn't run or a signal ended it.
@@ -48,6 +51,7 @@ public enum Outcome: String, Codable, Equatable {
         case .ok, .cancelled, .interrupted: return 0
         case .noFullDiskAccess: return Outcome.exitNoFullDiskAccess
         case .badSettings: return Outcome.exitBadSettings
+        case .keychainRefused: return Outcome.exitKeychain
         case .unreadable, .noRepository, .locked, .wrongPassword, .failed:
             if let code = resticExitCode, code != 0 { return code }
             return 1

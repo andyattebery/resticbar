@@ -1,22 +1,30 @@
 import Foundation
 
-/// Where the app's files are on the Mac. Everything hangs off the user's home folder,
-/// so a test passes a temporary folder in its place.
+/// Where the app's files and settings are on the Mac. The files hang off the user's home folder.
 public struct Locations {
     public static let bundleIdentifier = "io.github.andyattebery.resticbar"
     public static let jobLabelPrefix = "io.github.andyattebery.resticbar.backup."
 
     public let home: URL
+    /// Where the settings are.
+    let preferences: PreferenceStore
     /// The folder whose listing shows whether the process has Full Disk Access.
     public var protectedFolder: URL
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    /// This Mac's own: the user's home folder and the app's real preferences.
+    public init() {
+        self.init(home: FileManager.default.homeDirectoryForCurrentUser, preferences: AppPreferences())
+    }
+
+    /// For a test: a temporary folder, and a stand-in for the preferences. Neither can be left out, or a test could reach
+    /// the real settings by forgetting one.
+    init(home: URL, preferences: PreferenceStore) {
         self.home = home
+        self.preferences = preferences
         self.protectedFolder = home.appendingPathComponent("Library/Safari", isDirectory: true)
     }
 
     public var supportFolder: URL { home.appendingPathComponent("Library/Application Support/ResticBar", isDirectory: true) }
-    public var settingsFile: URL { supportFolder.appendingPathComponent("settings.json") }
     public var stateFolder: URL { supportFolder.appendingPathComponent("state", isDirectory: true) }
     public var logFolder: URL { home.appendingPathComponent("Library/Logs/ResticBar", isDirectory: true) }
     public var logFile: URL { logFolder.appendingPathComponent("resticbar.log") }

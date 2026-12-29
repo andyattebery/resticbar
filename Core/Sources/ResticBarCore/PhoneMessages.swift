@@ -5,7 +5,7 @@ public enum PhoneMessages {
     /// A message that has waited this long is dropped: it is no news any more.
     public static let maxAge: TimeInterval = 7 * 86400
     /// After Pushover refused a message, the same request "will not work" again. So nothing is sent until
-    /// a key file was written anew, or this long has passed.
+    /// one of its keys was saved anew, or this long has passed.
     public static let waitAfterRefusal: TimeInterval = 86400
 
     /// Sends what is still to be sent, the newest message of each set, and returns how many were sent.
@@ -72,10 +72,10 @@ public enum PhoneMessages {
                 say("phone: sent \"\(message.title)\"")
                 sent += 1
             case .refused(let words):
-                // To the next whole second: the file keeps whole seconds, and a key file that was written in
+                // To the next whole second: the file keeps whole seconds, and a key that was saved in
                 // the same second, before the refusal, must not look newer than it.
                 change { alerts in alerts.refused = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.up)) }
-                say("phone: not sent, \(words). Not tried again until a Pushover key file is written anew, or for a day")
+                say("phone: not sent, \(words). Not tried again until one of Pushover's keys is saved anew, or for a day")
                 return sent
             case .notNow(let words):
                 say("phone: not sent, \(words)")

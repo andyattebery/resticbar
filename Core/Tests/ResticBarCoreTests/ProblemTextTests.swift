@@ -37,9 +37,9 @@ final class ProblemTextTests: XCTestCase {
 
     func testWrongSettings() {
         let one = madeUpResult(outcome: .badSettings, message: "the settings has a key this app doesn't know: \"colour\"")
-        XCTAssertEqual(ProblemText.message(for: one), "The settings file is wrong: the settings has a key this app doesn't know: \"colour\"")
+        XCTAssertEqual(ProblemText.message(for: one), "The settings are wrong: the settings has a key this app doesn't know: \"colour\"")
         let three = madeUpResult(outcome: .badSettings, message: "first\nsecond\nthird")
-        XCTAssertEqual(ProblemText.message(for: three), "The settings file is wrong: first (and 2 more)")
+        XCTAssertEqual(ProblemText.message(for: three), "The settings are wrong: first (and 2 more)")
     }
 
     func testTheTitlesAndTheGoodAgainText() {

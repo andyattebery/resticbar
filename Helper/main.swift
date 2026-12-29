@@ -1,10 +1,12 @@
 import Foundation
 import ResticBarCore
 
-// resticbar-helper: the background program. launchd starts `run <set>`; the rest is for an installer
-// and for a terminal. Everything it does is in ResticBarCore.
+// resticbar-helper: the background program. launchd starts `run <set>`, and the menu bar item what only this program can do:
+// it is the one that reads the keychain. The rest is for an installer and for a terminal. Everything it does is in ResticBarCore.
 
 setvbuf(stdout, nil, _IOLBF, 0)
+// A starter that ignores this signal hands that on, and then nobody learns how restic ended.
+signal(SIGCHLD, SIG_DFL)
 
 func say(_ text: String) {
     print(text)
@@ -26,13 +28,21 @@ func settingsOrExit(_ locations: Locations) -> Settings {
     }
 }
 
+/// What an installer hands over. A keyboard is a wrong call: nobody types it, and a secret would stand on the screen.
+func input() -> Data {
+    guard isatty(STDIN_FILENO) == 0 else { wrongCall() }
+    return FileHandle.standardInput.readDataToEndOfFile()
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 let locations = Locations()
+// From here on macOS asks nobody for the keychain's password on behalf of this process.
+let secrets = Keychain()
 
 switch arguments.first {
 case "run":
     guard arguments.count == 2, Settings.isValidSetName(arguments[1]) else { wrongCall() }
-    let run = BackupRun(setName: arguments[1], environment: RunEnvironment(locations: locations))
+    let run = BackupRun(setName: arguments[1], environment: RunEnvironment(locations: locations, secrets: secrets))
     // The signals are handled on a queue of their own, since the run itself blocks the main thread.
     signal(SIGTERM, SIG_IGN)
     signal(SIGINT, SIG_IGN)
@@ -50,15 +60,35 @@ case "run":
 case "restic":
     // Ctrl-C is restic's to handle: the helper waits for it.
     signal(SIGINT, SIG_IGN)
-    exit(Commands.restic(arguments: Array(arguments.dropFirst()), locations: locations, say: say))
+    exit(Commands.restic(arguments: Array(arguments.dropFirst()), locations: locations, secrets: secrets, say: say))
 
 case "snapshots":
     guard arguments.count == 1 else { wrongCall() }
-    exit(Commands.snapshots(locations: locations, say: say))
+    exit(Commands.snapshots(locations: locations, secrets: secrets, say: say))
+
+case "settings":
+    guard arguments.count == 2 else { wrongCall() }
+    switch arguments[1] {
+    case "check": exit(Installing.checkSettings(json: input(), locations: locations, secrets: secrets, say: say))
+    case "write": exit(Installing.writeSettings(json: input(), locations: locations, say: say))
+    default: wrongCall()
+    }
+
+case "secrets":
+    guard arguments == ["secrets", "write"] else { wrongCall() }
+    exit(Installing.writeSecrets(json: input(), secrets: secrets, say: say))
 
 case "check-settings":
     guard arguments.count == 1 else { wrongCall() }
-    exit(Commands.checkSettings(locations: locations, say: say))
+    exit(Commands.checkSettings(locations: locations, secrets: secrets, say: say))
+
+case "checks":
+    guard arguments.count == 1 else { wrongCall() }
+    exit(Commands.checks(locations: locations, secrets: secrets, web: SystemWebTransport(), say: say))
+
+case "silence":
+    guard arguments.count == 1 else { wrongCall() }
+    exit(Commands.silence(locations: locations, secrets: secrets, web: SystemWebTransport(), say: say))
 
 case "version":
     guard arguments.count == 1 else { wrongCall() }

@@ -112,7 +112,7 @@ final class StatusReaderTests: XCTestCase {
         XCTAssertEqual(reader.read().liveRuns.map { $0.set }, ["home", "old-set"])
 
         var object = home.settingsObject()
-        object["colour"] = "blue"
+        object["version"] = 1
         try home.writeSettings(object)
         let inputs = reader.read()
         guard case .wrong = inputs.settings else { return XCTFail("the settings should be wrong") }

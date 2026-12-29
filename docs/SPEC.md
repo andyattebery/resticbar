@@ -25,7 +25,8 @@ A change that builds a part changes its row.
 
 - **Repository:** the restic repository the backups go to. The app has one.
 - **Set:** paths that are backed up together, on a schedule of their own. Two sets are usual: the home folder every hour, and one folder that changes a lot once a day. All sets go to the same repository under the same host name, and are told apart by their paths.
-- **Settings file:** the one file with everything that belongs to a particular Mac: the repository, the sets, and the addresses and keys of other services. An installer writes it. Nothing about a particular Mac or network is in the app itself.
+- **Settings:** everything that belongs to a particular Mac: the name its backups are stored under, the sets, and the addresses of other services. They are in the Mac's preferences, under the app's identifier. An installer saves them. Nothing about a particular Mac or network is in the app itself.
+- **Secrets:** the repository's address, which can hold a login, its password, and the keys of the other services. They are in the Mac's login keychain. An installer saves them, and only the background program reads them.
 - **Background program:** what macOS's launchd starts when a set is due. It runs restic.
 - **Menu bar item:** what the owner sees and clicks.
 
@@ -47,6 +48,8 @@ A change that builds a part changes its row.
 
 - The background program can be called in a terminal to run any restic command with the app's repository and password: list the backups, find a file, restore one.
 - In the first version this is how files are restored.
+- restic gets the address and the password from the background program directly: neither is in a file, in restic's arguments or in its environment.
+- It works where the login keychain is open, as in a terminal on the Mac itself. Over ssh the keychain is usually locked, and the command is refused.
 
 ## It shows the status
 
@@ -113,7 +116,10 @@ A menu bar item with a menu, and windows behind it:
   - Whose a file is, is told by the name alone: macOS doesn't say who made a file. A file of such a class below any folder called `com.apple.…` counts as Apple's own, also inside another app's folder, where macOS itself keeps such folders.
   - The line is about the set's last finished run.
 - Missing Full Disk Access is said as that, not as thousands of unreadable files. restic isn't started for that run.
-- A settings file that is missing or wrong is said as that, with what is wrong. No set is backed up until it is fixed.
+- Settings that are missing or wrong are said as that, with what is wrong. No set is backed up until they are fixed.
+- **A keychain that doesn't give the repository's address or password** is a failure of its own: `Home: no password from the keychain`. Details says why: the keychain is locked, the item isn't there, or macOS refused it, as it does when the app was replaced and its keys weren't saved again. restic isn't started for that run.
+  - The app never lets macOS ask the owner for the keychain's password: a backup that waits for an answer at night would hang. A keychain that doesn't answer within 20 seconds counts as one that refused.
+  - Pushover's keys are in the same keychain. So this failure shows on the Mac, and the message for the phone waits until the keys can be read again.
 - A failure shows in the icon, as a macOS notification, and as a [Pushover](https://pushover.net) message on the phone.
   - With no Pushover keys in the settings, no message is sent.
   - The Pushover message is sent also while the menu bar item is quit. The notification then appears when the menu bar item is opened again: of the messages it missed, the newest of each set.
@@ -121,10 +127,10 @@ A menu bar item with a menu, and windows behind it:
   - A message that couldn't be sent is tried again at every start of the background program, also during a pause, by whichever set starts first. Of the messages that wait, the phone gets the newest of each set, and one that is older than 7 days is dropped. A message carries the time of the event.
   - While a message for the phone waits, the menu says so in a plain line.
   - The phone's message has none of restic's own words: they can hold the repository's address and its login name, and the message leaves the Mac. For a failure that only restic's words describe, the phone says that the backup failed and that the words are in the menu.
-  - A message that Pushover refuses, as with a wrong key, isn't sent again until a key file is written anew, or for a day. Pushover asks for that.
-  - Wrong settings are the exception: they can't reach the phone, because the Pushover keys are named in the settings. The menu shows wrong settings at once, since the menu bar item reads the settings itself, and each set that tries to run meanwhile is reported once. The good run after them does reach the phone, as "Backing up again".
+  - A message that Pushover refuses, as with a wrong key, isn't sent again until one of Pushover's keys is saved anew, or for a day. Pushover asks for that.
+  - Wrong settings are the exception: they can't reach the phone, because the settings say whether there is Pushover at all. The menu shows wrong settings at once, since the menu bar item reads the settings itself, and each set that tries to run meanwhile is reported once. The good run after them does reach the phone, as "Backing up again".
 - A failure that lasts is reported once, not at every run, and once more when a run is good again.
-  - After a wrong settings file was fixed, a failure of another kind is reported once more.
+  - After wrong settings were fixed, a failure of another kind is reported once more.
   - One exception: a failure that was reported as "some files couldn't be read", where a backup was still stored, is reported once more if a later run stores nothing at all. Otherwise one file that can never be read would hide every later failure of that set.
 - A problem stays in the menu until the set's next good run. After Full Disk Access was granted, "Back Up Now" clears it.
 - A cancelled run isn't a failure. Neither is a run that a restart of the Mac cut off. But the gap that such a run leaves is noticed: while no other run ends after it, the set becomes overdue.
@@ -138,7 +144,7 @@ A menu bar item with a menu, and windows behind it:
 - The menu has one line for them: "Server: checks passed", with the time of the newest report, or how many of them passed. Details lists each check with its state and the time of its last report.
 - A check that Healthchecks calls down is a problem, with a line of its own: its job reported a failure, or its report is overdue past its grace time. So is a check the settings name that Healthchecks doesn't list. A check inside its grace time, one that never reported and a paused one are said in Details and aren't problems.
 - The app sends no notification for any of this: Healthchecks sends its own.
-- Healthchecks is asked when the menu bar item starts, every 15 minutes, when the menu opens, and when that part of the settings changes. When it can't be asked, the last answer stays, and a plain line says since when there is none. That is no problem for the icon.
+- The background program asks Healthchecks, since only it can read the key. The menu bar item has it ask at its own start, every 15 minutes, when the menu opens, and when that part of the settings changes. When it can't be asked, the last answer stays, and a plain line says since when there is none. That is no problem for the icon.
 
 ## Cancel
 
@@ -150,7 +156,7 @@ A menu bar item with a menu, and windows behind it:
 - A run that has started when a pause starts goes on to its end, a waiting one included. Cancel is what stops it.
 - A pause ends by itself, and can be ended early by hand. While a pause is on, "End Pause" stands in place of "Pause For", "Back Up Now" isn't offered, and the menu says when the pause ends.
 - A pause lasts through a restart of the Mac.
-- When a pause ends, every set is backed up right away. If it ends by itself while the menu bar item isn't running, that happens at the next scheduled start of any set. While the settings file is wrong, "End Pause" ends the pause and nothing is started.
+- When a pause ends, every set is backed up right away. If it ends by itself while the menu bar item isn't running, that happens at the next scheduled start of any set. While the settings are wrong, "End Pause" ends the pause and nothing is started.
 - A pause also sets a silence in [Grafana](https://grafana.com), for the alerts the settings name. That is for an alert that fires when no new backup has arrived for a while. The silence ends a little after the pause, by a margin from the settings, so the first backups have arrived before the alert looks again.
 - Ending the pause early shortens the silence to the same margin. It doesn't remove it at once.
 - After any end of a pause the alert stays silent for the margin: also when the pause never had a silence, because Grafana wasn't reached while it was on.
@@ -174,10 +180,14 @@ A menu bar item with a menu, and windows behind it:
 
 ## Settings
 
-- An installer writes the settings file: where restic is, the repository, the sets with their paths, schedules and what is left out, the folders that count as Apple's own besides those the app knows by name, the lengths a pause offers, and the addresses and keys for Healthchecks, Grafana and Pushover.
+- The settings are in the Mac's preferences, under the app's identifier: where restic is, the name the backups are stored under, the sets with their paths, schedules and what is left out, the folders that count as Apple's own besides those the app knows by name, the lengths a pause offers, and the addresses of Healthchecks and Grafana.
+- An installer hands them to the background program, which checks them and saves them only when nothing is wrong. So wrong settings never replace right ones.
 - The addresses of Healthchecks and Grafana are `https`. A key never follows a redirect to another address.
-- The first version has no settings window. A settings window comes next, so the file has a form the app can write as well as read.
-- Passwords and keys are in files that only the Mac's user can read. The settings file names those files. They aren't in the Mac's keychain.
+- The first version has no settings window. It comes next, and saves in the same place. A value is the one that was saved last, by the installer or by the window.
+- Passwords and keys are in the Mac's login keychain. The settings hold none of them.
+  - Only the background program reads them. macOS ties each to the exact build that saved it. So an installer has the new build save them again after every install, and an app that was replaced any other way can't back up.
+  - What that is good for: no program can read a key by opening a file, and a copy of the home folder holds the keys only inside the keychain's own encrypted file.
+  - What it doesn't do: it doesn't stop a program that already runs as the Mac's user. That can call the background program itself, put another restic in the place the settings name, or change an address in the settings.
 - A service that is left out of the settings switches its feature off: no Pushover messages, no results from the server's side, no silence with a pause.
 
 ## What it doesn't do
@@ -201,9 +211,8 @@ A menu bar item with a menu, and windows behind it:
 Each gets a specification of its own first. The first is first. The order of the other two isn't decided.
 
 ### 1. A settings window
-- What the installer writes into the settings file can be set in the app.
-- Passwords and keys are to move into the Mac's keychain with it. To look up first: what the keychain allows an app that is signed with a self-signed certificate.
-- To settle first: who wins when an installer and the window both write the settings.
+- What the installer saves can be set in the app, passwords and keys included.
+- Whoever saved last wins. So each run of an installer puts its own values back, and says which.
 
 ### The backups over the local network
 - Before a run the app checks whether the repository's direct address answers. If so it uses that, and otherwise the address through the VPN. The app knows nothing about travel or locations.

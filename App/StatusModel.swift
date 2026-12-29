@@ -17,11 +17,10 @@ final class StatusModel: ObservableObject {
     private let reader: StatusReader
     private let notifier = Notifier()
     private let loginItem = LoginItem()
-    private let transport = Surroundings.web
 
     /// Everything that starts a program or asks macOS runs here, one thing at a time, off the main thread.
     private let work = DispatchQueue(label: "status")
-    /// Everything that talks to a service runs here, so that nothing on `work` waits for a network.
+    /// Whatever has the helper talk to a service runs here, so that nothing on `work` waits for a network.
     private let web = DispatchQueue(label: "web")
     /// What was read last. Only touched on `work`.
     private var inputs = StatusInputs(settings: .wrong([]))
@@ -34,6 +33,8 @@ final class StatusModel: ObservableObject {
     private static let startCheckDelay: TimeInterval = 5
     /// Only touched on the main thread.
     private var actionNote: String?
+    /// The helper couldn't do a round of work on the pause's silence.
+    private var silenceNote: String?
     private var lastLogged = ""
     private var timer: Timer?
     /// What Healthchecks last said, the settings it was asked with, and when it was last asked.
@@ -121,7 +122,7 @@ final class StatusModel: ObservableObject {
         DispatchQueue.main.async {
             var shown = read
             shown.server = self.server
-            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, self.actionNote].compactMap { $0 }
+            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, self.actionNote, self.silenceNote].compactMap { $0 }
             let now = Date()
             let found = self.overdueWatch.look(shown, now: now, timeZone: .current, uptime: Surroundings.uptime())
             shown.late = found.late
@@ -181,28 +182,39 @@ final class StatusModel: ObservableObject {
 
     // MARK: - the services
 
-    /// One round of work on the pause's silence, if there is a pause file and the settings are right.
+    /// Has the helper do one round of work on the pause's silence, if the settings are right and there is something to do.
     /// Called on `work`; the round itself runs on `web`.
     private func tendTheSilence() {
-        guard !tending, inputs.pause != nil, case .ok(let settings) = inputs.settings else { return }
+        guard !tending, case .ok(let settings) = inputs.settings else { return }
+        guard let tended = inputs.pause, Pause.needsTending(tended, grafana: settings.grafana, now: Date()) else {
+            setSilenceNote(nil)
+            return
+        }
         tending = true
-        let store = self.store
-        let tended = inputs.pause
         web.async {
-            Pause.tend(grafana: settings.grafana, host: settings.repository.host, store: store, transport: self.transport,
-                       now: Date(), say: { AppLog.note($0) })
+            // What Grafana refuses is in pause.json. This is about a helper that didn't get that far.
+            let answer = HelperProgram.run("silence")
+            self.setSilenceNote(answer.end == .exit(0) ? nil : answer.words)
             self.work.async {
                 self.tending = false
                 self.refreshState()
                 // A click during the round, on a length of a pause or on "End Pause", is tended now, not at the next full read.
-                if let now = self.inputs.pause, now.started != tended?.started || now.ended != tended?.ended {
+                if let now = self.inputs.pause, now.started != tended.started || now.ended != tended.ended {
                     self.tendTheSilence()
                 }
             }
         }
     }
 
-    /// Asks Healthchecks if its answer isn't fresh, or if its part of the settings has changed.
+    /// The menu's line about a round that couldn't be done, with the reason in the log, or none.
+    private func setSilenceNote(_ why: String?) {
+        DispatchQueue.main.async {
+            if let why, self.silenceNote == nil { AppLog.note("the pause's silence couldn't be looked after: \(why)") }
+            self.silenceNote = why == nil ? nil : MenuState.silenceNotTendedNote
+        }
+    }
+
+    /// Has the helper ask Healthchecks if its answer isn't fresh, or if its part of the settings has changed.
     /// Called on the main thread; the asking itself runs on `web`.
     private func askTheServer(_ healthchecks: Settings.Healthchecks?, settingsRight: Bool) {
         let opened = menuOpened
@@ -223,7 +235,9 @@ final class StatusModel: ObservableObject {
         askingServer = true
         let before = serverSettings == healthchecks ? server : nil
         web.async {
-            let results = HealthchecksClient(settings: healthchecks, transport: self.transport).ask(now: Date(), before: before)
+            let answer = HelperProgram.run("checks")
+            let read = answer.end == .exit(0) ? ServerResults(json: answer.output) : nil
+            let results = (read ?? .failed(answer.words, now: Date())).following(before)
             DispatchQueue.main.async {
                 if results.askFailed != nil, before?.askFailed == nil {
                     AppLog.note("the server's checks couldn't be read: \(results.failedText ?? "no answer")")

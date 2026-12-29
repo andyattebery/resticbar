@@ -14,27 +14,25 @@ public struct PushoverClient {
     public static let maxTitle = 250
     public static let maxText = 1024
 
-    private let settings: Settings.Pushover
+    private let secrets: SecretStore
     private let transport: WebTransport
 
-    public init(settings: Settings.Pushover, transport: WebTransport) {
-        self.settings = settings
+    public init(secrets: SecretStore, transport: WebTransport) {
+        self.secrets = secrets
         self.transport = transport
     }
 
-    /// Whether one of the two key files was written after that time: whoever fixes a refused key writes its file anew.
+    /// Whether one of the two keys was saved after that time: whoever fixes a refused key saves it anew.
     public func keysChanged(since time: Date) -> Bool {
-        [settings.tokenFile, settings.userKeyFile].contains { path in
-            // The file itself, not a link to it: a link keeps its own date when the file behind it is written.
-            let file = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-            return ((try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date).map { $0 > time } ?? false
-        }
+        [Secret.pushoverToken, .pushoverUser].contains { secrets.written($0).map { $0 > time } ?? false }
     }
 
     /// `time` is when the event happened, which the phone shows also when the message is sent later.
     public func send(title: String, text: String, time: Date) -> Answer {
-        guard let token = Web.key(fromFile: settings.tokenFile), let user = Web.key(fromFile: settings.userKeyFile) else {
-            return .notNow("a Pushover key file is empty or can't be read")
+        let token: String, user: String
+        switch (secrets.read(.pushoverToken), secrets.read(.pushoverUser)) {
+        case (.success(let first), .success(let second)): (token, user) = (first, second)
+        case (.failure(let why), _), (_, .failure(let why)): return .notNow("no key for Pushover: \(why.words)")
         }
         let body = Web.form([("token", token), ("user", user), ("title", String(title.prefix(PushoverClient.maxTitle))),
                              ("message", String(text.prefix(PushoverClient.maxText))),

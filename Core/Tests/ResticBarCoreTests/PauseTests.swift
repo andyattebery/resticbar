@@ -31,7 +31,7 @@ final class PauseTests: XCTestCase {
     }
 
     private func tend(at now: Date, grafana: Bool = true) throws {
-        Pause.tend(grafana: grafana ? try XCTUnwrap(try home.settings().grafana) : nil, host: "example-mac", store: home.store,
+        Pause.tend(grafana: grafana ? try XCTUnwrap(try home.settings().grafana) : nil, secrets: home.secrets, host: "example-mac", store: home.store,
                    transport: web, now: now, lockPatience: 0.3, say: { self.said.append($0) })
     }
 
@@ -50,7 +50,7 @@ final class PauseTests: XCTestCase {
     private func tend(at now: Date, marginMinutes: Int) throws {
         var grafana = try XCTUnwrap(try home.settings().grafana)
         grafana.silenceMarginMinutes = marginMinutes
-        Pause.tend(grafana: grafana, host: "example-mac", store: home.store, transport: web, now: now, lockPatience: 0.3,
+        Pause.tend(grafana: grafana, secrets: home.secrets, host: "example-mac", store: home.store, transport: web, now: now, lockPatience: 0.3,
                    say: { self.said.append($0) })
     }
 
@@ -792,7 +792,7 @@ final class PauseTests: XCTestCase {
             if request.method == "GET" { try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder) }
         }
         // The folder can be written again as soon as the round says anything.
-        Pause.tend(grafana: try XCTUnwrap(try home.settings().grafana), host: "example-mac", store: home.store, transport: web,
+        Pause.tend(grafana: try XCTUnwrap(try home.settings().grafana), secrets: home.secrets, host: "example-mac", store: home.store, transport: web,
                    now: start.addingTimeInterval(Pause.settleAfter + 10), lockPatience: 0.3, say: { line in
             self.said.append(line)
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
@@ -931,5 +931,50 @@ final class PauseTests: XCTestCase {
         XCTAssertTrue(Pause.start(days: 1, store: home.store, now: start.addingTimeInterval(86400 + 5)))
         XCTAssertFalse(Pause.finishIfOver(store: home.store, now: start.addingTimeInterval(86400 + 10)))
         XCTAssertEqual(state()?.started, start.addingTimeInterval(86400 + 5))
+    }
+
+    // MARK: - whether there is anything to do
+
+    /// The menu bar item has the helper do a round only when `needsTending` says so. So wherever a round asks Grafana
+    /// something or changes the file, it has to say so: over every combination of what the file can hold.
+    func testARoundIsAskedForWheneverItWouldDoSomething() throws {
+        let now = start.addingTimeInterval(86400)
+        let ahead = now.addingTimeInterval(86400), past = now.addingTimeInterval(-60)
+        let grafana = try XCTUnwrap(try home.settings().grafana)
+        var rounds = 0, idle = 0
+        for ends in [ahead, past] {
+            for ended in [nil, past, ends] as [Date?] where ended == nil || ended! <= now {
+                let right = (ended ?? ends).addingTimeInterval(margin)
+                for silence in [nil, silence("s", right), silence("s", right.addingTimeInterval(3600)), silence("s", past)] {
+                    for old in [[], [self.silence("o", ahead)], [self.silence("o", past)]] {
+                        for unsure in [[], [PauseState.Unsure(comment: "c", endsAt: ahead, noted: past)], [PauseState.Unsure(comment: "c", endsAt: past)]] {
+                            for trouble in [nil, PauseState.Trouble(since: past, last: past, text: "t")] {
+                                for withGrafana in [true, false] {
+                                    let state = PauseState(started: start, ends: ends, ended: ended, silence: silence, old: old, unsure: unsure, trouble: trouble)
+                                    try write(state)
+                                    let saved = try XCTUnwrap(self.state())
+                                    web = FakeWeb()
+                                    try tend(at: now, grafana: withGrafana)
+                                    let didSomething = !web.requests.isEmpty || self.state() != saved
+                                    let asked = Pause.needsTending(saved, grafana: withGrafana ? grafana : nil, now: now)
+                                    if didSomething { XCTAssertTrue(asked, "\(state), Grafana: \(withGrafana)") }
+                                    rounds += 1
+                                    if !asked { idle += 1 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(rounds, 500)
+        XCTAssertGreaterThan(idle, 2)
+        // Grafana was taken out of the settings, and the pause was ended early: until its silence ends, a round could do nothing.
+        XCTAssertFalse(Pause.needsTending(PauseState(started: start, ends: ahead, ended: past, silence: silence("s", ahead)), grafana: nil, now: now))
+        // The one that matters: a pause of days whose silence stands.
+        let quiet = PauseState(started: start, ends: ahead, silence: silence("s", ahead.addingTimeInterval(margin)))
+        XCTAssertFalse(Pause.needsTending(quiet, grafana: grafana, now: now))
+        XCTAssertFalse(Pause.needsTending(PauseState(started: start, ends: ahead), grafana: nil, now: now))
+        XCTAssertTrue(Pause.needsTending(PauseState(started: start, ends: ahead), grafana: grafana, now: now))
     }
 }

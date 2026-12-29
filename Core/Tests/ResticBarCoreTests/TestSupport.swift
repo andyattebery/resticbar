@@ -3,10 +3,12 @@ import Foundation
 import XCTest
 @testable import ResticBarCore
 
-/// A temporary home folder with settings for a set called "home", and the stand-in for restic.
+/// A temporary home folder with settings for a set called "home", and the stand-ins for restic, the preferences and the keychain.
 final class TestHome {
     let root: URL
     let locations: Locations
+    let preferences = FakePreferences()
+    let secrets = FakeSecrets()
     let resticFolder: URL
     let dataFolder: URL
 
@@ -18,21 +20,19 @@ final class TestHome {
         // The real path, so that it compares equal to what a child process reports.
         root = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath()
             .appendingPathComponent("resticbar-tests-\(UUID().uuidString)", isDirectory: true)
-        var made = Locations(home: root)
+        var made = Locations(home: root, preferences: preferences)
         // Not there, so a run counts Full Disk Access as given.
         made.protectedFolder = root.appendingPathComponent("protected", isDirectory: true)
         locations = made
         resticFolder = root.appendingPathComponent("fake", isDirectory: true)
         dataFolder = root.appendingPathComponent("data", isDirectory: true)
-        for folder in [locations.supportFolder, resticFolder, dataFolder, root.appendingPathComponent("secrets")] {
+        for folder in [locations.supportFolder, resticFolder, dataFolder] {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         let standIn = try XCTUnwrap(Bundle.module.url(forResource: "fake-restic", withExtension: nil))
         try manager.copyItem(at: standIn, to: resticFolder.appendingPathComponent("restic"))
         try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: restic)
-        for name in ["secrets/repository", "secrets/password", "excludes"] {
-            try Data("x\n".utf8).write(to: root.appendingPathComponent(name))
-        }
+        try Data("x\n".utf8).write(to: root.appendingPathComponent("excludes"))
         try writeSettings(settingsObject())
         try fake("snapshots.stdout", ownSnapshots())
     }
@@ -42,14 +42,12 @@ final class TestHome {
         try? FileManager.default.removeItem(at: root)
     }
 
-    /// Good settings as a JSON object, for a test to change before it writes them.
+    /// Good settings as an installer hands them over, for a test to change before it saves them.
     func settingsObject() -> [String: Any] {
         [
-            "version": 1,
+            "version": 2,
             "restic": restic,
             "repository": [
-                "addressFile": "~/secrets/repository",
-                "passwordFile": "~/secrets/password",
                 "host": "example-mac",
                 "lockWaitMinutes": 360,
             ],
@@ -64,9 +62,13 @@ final class TestHome {
         ]
     }
 
+    /// Saves them as they are, right or wrong. Through JSON, so that the values are of the kinds that come from there.
     func writeSettings(_ object: [String: Any]) throws {
-        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: locations.settingsFile)
+        preferences.values = try XCTUnwrap(try JSONSerialization.jsonObject(with: json(object)) as? [String: Any])
+    }
+
+    func json(_ object: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
     func settings() throws -> Settings {
@@ -88,6 +90,12 @@ final class TestHome {
     /// What the stand-in was called with, one entry for each call.
     func calls() -> [String] {
         let text = (try? String(contentsOf: resticFolder.appendingPathComponent("calls.log"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").map(String.init)
+    }
+
+    /// What the stand-in got in its descriptors 3 and 4, one entry for each call.
+    func given() -> [String] {
+        let text = (try? String(contentsOf: resticFolder.appendingPathComponent("given.log"), encoding: .utf8)) ?? ""
         return text.split(separator: "\n").map(String.init)
     }
 
@@ -151,11 +159,95 @@ func madeUpSettings(sets: [(name: String, title: String, paths: [String])] = [("
                                                                               ("containers", "Containers", ["/data/containers"])],
                     unscheduled: [String] = []) -> Settings {
     Settings(restic: "/opt/restic",
-             repository: Settings.Repository(addressFile: "/s/r", passwordFile: "/s/p", host: "example-mac", lockWaitMinutes: 0),
+             repository: Settings.Repository(host: "example-mac", lockWaitMinutes: 0),
              sets: sets.map { Settings.BackupSet(name: $0.name, title: $0.title, paths: $0.paths, excludeFiles: [],
                                                  skipCloudOnlyFiles: false,
                                                  schedule: unscheduled.contains($0.name) ? [] : [Settings.ScheduleEntry(minute: 0)]) },
-             pauseChoicesDays: [1], openAtLogin: true, healthchecks: nil, grafana: nil, pushover: nil)
+             pauseChoicesDays: [1], openAtLogin: true, healthchecks: nil, grafana: nil, pushover: false)
+}
+
+/// A stand-in for the app's preferences, in memory. No test reaches the real ones.
+final class FakePreferences: PreferenceStore {
+    var values: [String: Any] = [:]
+    /// macOS takes nothing.
+    var refuses = false
+    private(set) var writes = 0
+
+    func read(_ keys: [String]) -> [String: Any] { values.filter { keys.contains($0.key) } }
+
+    func write(_ values: [String: Any], removing keys: [String]) -> Bool {
+        guard !refuses else { return false }
+        writes += 1
+        keys.forEach { self.values[$0] = nil }
+        self.values.merge(values) { $1 }
+        return true
+    }
+}
+
+/// A stand-in for the keychain, in memory. No test reaches the real one. Each item belongs to the build that saved it, as in
+/// the real one: another build is refused, and can delete it and save it anew.
+final class FakeSecrets: SecretStore {
+    struct Item {
+        var value: String
+        var build: Int
+        var written: Date
+    }
+
+    var items: [Secret: Item] = [:]
+    /// Which build of the app this is.
+    var build = 1
+    var isLocked = false
+    /// Called before each answer to a read: a test uses it to change something meanwhile.
+    var onRead: (() -> Void)?
+    /// These don't answer.
+    var silent: Set<Secret> = []
+    /// These can't be saved, or are saved and can't be read afterwards.
+    var unsavable: Set<Secret> = []
+    var unreadable: Set<Secret> = []
+    var clock = Date(timeIntervalSince1970: 1_700_000_000)
+    /// What was asked, as "read password".
+    private(set) var calls: [String] = []
+
+    static let another: SecretRefusal = .refused(-25293)
+
+    init() {
+        self[.repository] = "made-up-address-0"
+        self[.password] = "made-up-password-0"
+    }
+
+    subscript(secret: Secret) -> String? {
+        get { items[secret]?.value }
+        set { items[secret] = newValue.map { Item(value: $0, build: build, written: clock) } }
+    }
+
+    func read(_ secret: Secret) -> Result<String, SecretRefusal> {
+        calls.append("read \(secret.rawValue)")
+        onRead?()
+        if silent.contains(secret) { return .failure(.noAnswer) }
+        guard let item = items[secret] else { return .failure(.missing) }
+        if isLocked { return .failure(.locked) }
+        return item.build == build && !unreadable.contains(secret) ? .success(item.value) : .failure(FakeSecrets.another)
+    }
+
+    func save(_ value: String, as secret: Secret) -> SecretRefusal? {
+        calls.append("save \(secret.rawValue)")
+        if silent.contains(secret) { return .noAnswer }
+        items[secret] = nil
+        if unsavable.contains(secret) { return .refused(-61) }
+        self[secret] = value
+        return nil
+    }
+
+    func remove(_ secret: Secret) -> Result<Bool, SecretRefusal> {
+        calls.append("remove \(secret.rawValue)")
+        if silent.contains(secret) { return .failure(.noAnswer) }
+        defer { items[secret] = nil }
+        return .success(items[secret] != nil)
+    }
+
+    func written(_ secret: Secret) -> Date? { items[secret]?.written }
+
+    func forgetTheCalls() { calls = [] }
 }
 
 struct TestFailure: Error {
@@ -306,23 +398,18 @@ final class FakeWeb: WebTransport {
 }
 
 extension TestHome {
-    /// A key file under the home's secrets folder, and its path as the settings name it.
-    @discardableResult
-    func key(_ name: String, _ content: String) throws -> String {
-        try Data(content.utf8).write(to: root.appendingPathComponent("secrets/\(name)"))
-        return "~/secrets/\(name)"
-    }
-
-    /// Good settings with the three services in them, each with a made-up key.
+    /// Good settings with the three services in them, each with a made-up key in the keychain.
     func settingsWithServices() throws -> [String: Any] {
+        secrets[.healthchecksKey] = "made-up-read-key"
+        secrets[.grafanaToken] = "made-up-grafana-token"
+        secrets[.pushoverToken] = "made-up-token-123"
+        secrets[.pushoverUser] = "made-up-user-456"
         var object = settingsObject()
-        object["healthchecks"] = ["url": "https://healthchecks.example.com", "apiKeyFile": try key("healthchecks-key", "made-up-read-key\n"),
-                                  "checks": ["nightly-prune", "restore-test", "full-read"]]
-        object["grafana"] = ["url": "https://grafana.example.com", "tokenFile": try key("grafana-token", "made-up-grafana-token\n"),
+        object["healthchecks"] = ["url": "https://healthchecks.example.com", "checks": ["nightly-prune", "restore-test", "full-read"]]
+        object["grafana"] = ["url": "https://grafana.example.com",
                              "matchers": [["name": "__alert_rule_uid__", "value": "no-new-backups", "isRegex": false, "isEqual": true]],
                              "silenceMarginMinutes": 120]
-        object["pushover"] = ["tokenFile": try key("pushover-token", "made-up-token-123\n"),
-                              "userKeyFile": try key("pushover-user", "made-up-user-456\n")]
+        object["pushover"] = true
         return object
     }
 }

@@ -1,11 +1,9 @@
 import Foundation
 
-/// Everything that belongs to a particular Mac, read from settings.json.
+/// Everything that belongs to a particular Mac but its secrets, read from the app's preferences.
 /// Paths are stored with "~" already resolved.
 public struct Settings: Equatable {
     public struct Repository: Equatable {
-        public var addressFile: String
-        public var passwordFile: String
         public var host: String
         public var lockWaitMinutes: Int
     }
@@ -29,7 +27,6 @@ public struct Settings: Equatable {
 
     public struct Healthchecks: Equatable {
         public var url: URL
-        public var apiKeyFile: String
         public var checks: [String]
     }
 
@@ -42,14 +39,8 @@ public struct Settings: Equatable {
 
     public struct Grafana: Equatable {
         public var url: URL
-        public var tokenFile: String
         public var matchers: [Matcher]
         public var silenceMarginMinutes: Int
-    }
-
-    public struct Pushover: Equatable {
-        public var tokenFile: String
-        public var userKeyFile: String
     }
 
     public var restic: String
@@ -59,7 +50,8 @@ public struct Settings: Equatable {
     public var openAtLogin: Bool
     public var healthchecks: Healthchecks?
     public var grafana: Grafana?
-    public var pushover: Pushover?
+    /// Whether failures go to the phone. There is nothing to set for it but its two keys.
+    public var pushover: Bool = false
     /// Folders below the home folder's Library whose files count as Apple's own, besides those that are told by
     /// their name. Full paths, without a slash at the end.
     public var applesOwnFolders: [String] = []
@@ -76,23 +68,27 @@ public struct Settings: Equatable {
 
 public enum SettingsResult: Equatable {
     case ok(Settings)
-    /// Everything that is wrong, one entry for each mistake. One mistake makes the whole file wrong.
+    /// Everything that is wrong, one entry for each mistake. One mistake makes all of it wrong.
     case wrong([String])
 }
 
 public enum SettingsReader {
+    /// The form of the settings that this app reads.
+    static let version = 2
+
+    /// The app's own keys. In the preferences AppKit keeps keys of its own beside them.
+    static let keys = ["version", "restic", "repository", "sets", "pauseChoicesDays", "openAtLogin", "applesOwnFolders",
+                       "healthchecks", "grafana", "pushover"]
+
+    /// The saved settings.
     public static func read(locations: Locations) -> SettingsResult {
-        let file = locations.settingsFile
-        guard let data = FileManager.default.contents(atPath: file.path) else {
-            return .wrong(["no settings file at \(file.path)"])
-        }
-        return read(data: data, locations: locations)
+        let saved = locations.preferences.read(keys)
+        guard !saved.isEmpty else { return .wrong(["there are no settings: an installer saves them"]) }
+        return check(saved, locations: locations)
     }
 
-    public static func read(data: Data, locations: Locations) -> SettingsResult {
-        guard let json = try? JSONSerialization.jsonObject(with: data), let top = json as? [String: Any] else {
-            return .wrong(["the settings file isn't a JSON object"])
-        }
+    /// Settings that aren't saved yet, or a list of what is wrong with them.
+    static func check(_ top: [String: Any], locations: Locations) -> SettingsResult {
         var check = Checker(locations: locations)
         let settings = check.settings(top)
         if let settings, check.problems.isEmpty { return .ok(settings) }
@@ -100,7 +96,7 @@ public enum SettingsReader {
     }
 }
 
-/// Reads the JSON by hand, so that every mistake is found, not only the first.
+/// Reads the values by hand, so that every mistake is found, not only the first.
 private struct Checker {
     let locations: Locations
     var problems: [String] = []
@@ -110,10 +106,9 @@ private struct Checker {
     }
 
     mutating func settings(_ top: [String: Any]) -> Settings? {
-        unknownKeys(top, known: ["version", "restic", "repository", "sets", "pauseChoicesDays", "openAtLogin",
-                                 "applesOwnFolders", "healthchecks", "grafana", "pushover"], in: "the settings")
-        if let version = int(top, "version", in: "the settings"), version != 1 {
-            problems.append("\"version\" is \(version), and this app reads version 1")
+        unknownKeys(top, known: SettingsReader.keys, in: "the settings")
+        if let version = int(top, "version", in: "the settings"), version != SettingsReader.version {
+            problems.append("\"version\" is \(version), and this app reads version \(SettingsReader.version)")
         }
         let restic = path(top, "restic", in: "the settings")
         if let restic, FileManager.default.fileExists(atPath: restic), !FileManager.default.isExecutableFile(atPath: restic) {
@@ -164,7 +159,10 @@ private struct Checker {
         }
         let healthchecks = optionalObject(top, "healthchecks").flatMap { self.healthchecks($0) }
         let grafana = optionalObject(top, "grafana").flatMap { self.grafana($0) }
-        let pushover = optionalObject(top, "pushover").flatMap { self.pushover($0) }
+        var pushover = false
+        if top["pushover"] != nil {
+            if let value = bool(top, "pushover", in: "the settings") { pushover = value }
+        }
 
         guard let restic, let repository else { return nil }
         return Settings(restic: restic, repository: repository, sets: sets, pauseChoicesDays: pauseChoices,
@@ -188,14 +186,12 @@ private struct Checker {
 
     private mutating func repository(_ dict: [String: Any]) -> Settings.Repository? {
         let place = "\"repository\""
-        unknownKeys(dict, known: ["addressFile", "passwordFile", "host", "lockWaitMinutes"], in: place)
-        let addressFile = path(dict, "addressFile", in: place)
-        let passwordFile = path(dict, "passwordFile", in: place)
+        unknownKeys(dict, known: ["host", "lockWaitMinutes"], in: place)
         let host = string(dict, "host", in: place)
         let wait = int(dict, "lockWaitMinutes", in: place)
         if let wait, wait < 0 { problems.append("\"lockWaitMinutes\" is below 0") }
-        guard let addressFile, let passwordFile, let host, let wait else { return nil }
-        return Settings.Repository(addressFile: addressFile, passwordFile: passwordFile, host: host, lockWaitMinutes: wait)
+        guard let host, let wait else { return nil }
+        return Settings.Repository(host: host, lockWaitMinutes: wait)
     }
 
     private mutating func backupSet(_ dict: [String: Any], index: Int) -> Settings.BackupSet? {
@@ -247,23 +243,21 @@ private struct Checker {
 
     private mutating func healthchecks(_ dict: [String: Any]) -> Settings.Healthchecks? {
         let place = "\"healthchecks\""
-        unknownKeys(dict, known: ["url", "apiKeyFile", "checks"], in: place)
+        unknownKeys(dict, known: ["url", "checks"], in: place)
         let url = address(dict, "url", in: place)
-        let keyFile = path(dict, "apiKeyFile", in: place)
         var checks: [String]?
         if let list = array(dict, "checks", in: place) {
             checks = list.compactMap { $0 as? String }.filter { !$0.isEmpty }
             if checks?.count != list.count || list.isEmpty { problems.append("\"checks\" in \(place) isn't a list of names") }
         }
-        guard let url, let keyFile, let checks else { return nil }
-        return Settings.Healthchecks(url: url, apiKeyFile: keyFile, checks: checks)
+        guard let url, let checks else { return nil }
+        return Settings.Healthchecks(url: url, checks: checks)
     }
 
     private mutating func grafana(_ dict: [String: Any]) -> Settings.Grafana? {
         let place = "\"grafana\""
-        unknownKeys(dict, known: ["url", "tokenFile", "matchers", "silenceMarginMinutes"], in: place)
+        unknownKeys(dict, known: ["url", "matchers", "silenceMarginMinutes"], in: place)
         let url = address(dict, "url", in: place)
-        let tokenFile = path(dict, "tokenFile", in: place)
         let margin = int(dict, "silenceMarginMinutes", in: place)
         if let margin, margin < 0 { problems.append("\"silenceMarginMinutes\" is below 0") }
         var matchers: [Settings.Matcher] = []
@@ -289,17 +283,8 @@ private struct Checker {
         if matchersRead, matchers.isEmpty, !problems.contains(where: { $0.contains("matcher in \(place)") }) {
             problems.append("\"matchers\" in \(place) is empty: a silence has to say which alerts it silences")
         }
-        guard let url, let tokenFile, let margin, matchersRead else { return nil }
-        return Settings.Grafana(url: url, tokenFile: tokenFile, matchers: matchers, silenceMarginMinutes: margin)
-    }
-
-    private mutating func pushover(_ dict: [String: Any]) -> Settings.Pushover? {
-        let place = "\"pushover\""
-        unknownKeys(dict, known: ["tokenFile", "userKeyFile"], in: place)
-        let tokenFile = path(dict, "tokenFile", in: place)
-        let userKeyFile = path(dict, "userKeyFile", in: place)
-        guard let tokenFile, let userKeyFile else { return nil }
-        return Settings.Pushover(tokenFile: tokenFile, userKeyFile: userKeyFile)
+        guard let url, let margin, matchersRead else { return nil }
+        return Settings.Grafana(url: url, matchers: matchers, silenceMarginMinutes: margin)
     }
 
     // MARK: - one value at a time
