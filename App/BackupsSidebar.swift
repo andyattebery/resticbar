@@ -8,6 +8,16 @@ struct BackupsSidebar: View {
     @ObservedObject var model: BackupsModel
 
     var body: some View {
+        // The panel is a view of its own below the list, not an inset over it: the list ends where the panel begins, so
+        // no row scrolls beneath the panel and shows through it.
+        VStack(spacing: 0) {
+            backups
+            // Where Mail has its activity: the one restore there can be, while it runs and after it until it is sent away.
+            if model.screen(now: Date()).title != nil { RestorePanel(model: model) }
+        }
+    }
+
+    private var backups: some View {
         List(selection: Binding(get: { model.flow.pickedRow }, set: { model.pick(row: $0) })) {
             ForEach(model.flow.sidebar.sections) { section in
                 Section(section.title, isExpanded: isOpen(section: section.id)) {
@@ -28,10 +38,6 @@ struct BackupsSidebar: View {
             }
         }
         .listStyle(.sidebar)
-        // Where Mail has its activity: the one restore there can be, while it runs and after it until it is sent away.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if model.screen(now: Date()).title != nil { RestorePanel(model: model) }
-        }
     }
 
     /// A calendar's page with the day's own date on it.
