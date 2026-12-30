@@ -222,7 +222,7 @@ final class SetAside {
         listFile = store.restoringFolder.appendingPathComponent(name + ".json")
         list = List(folder: folder, before: nil, replacements: [])
         // The list first: a folder without one is never removed.
-        guard SetAside.save(list, to: listFile) else { throw Trouble.notMade("the list of moves couldn't be written") }
+        guard SetAside.save(list, to: listFile) else { throw Trouble.notMade("can't write to disk") }
         guard mkdir(folder, 0o700) == 0, let aside = OpenFolder(path: folder) else {
             let words = SetAside.words(errno)
             unlink(listFile.path)
@@ -267,14 +267,14 @@ final class SetAside {
         return now.inode == own.inode && now.device == own.device
     }
 
-    private static let placeIsGone = "the folder to restore to was moved or replaced meanwhile"
+    private static let placeIsGone = "folder was replaced"
 
     /// Moves something to its place, where nothing may be. A folder goes whole.
     func moveMissing(_ item: String) -> Moved {
         guard placeIsThere else { return .failed(SetAside.placeIsGone) }
         let name = PathText.name(item), folderPath = PathText.parent(item)
         guard let target = place.below(folderPath) else { return .changedMeanwhile }
-        guard let source = aside.below(folderPath), let look = FileLook.at(name, in: source.descriptor).look else { return .failed("restic didn't restore it") }
+        guard let source = aside.below(folderPath), let look = FileLook.at(name, in: source.descriptor).look else { return .failed("not restored") }
         SetAside.makeWritable(source)
         // A folder's own entry for the one above it changes with the move, which macOS counts as writing into it.
         let isClosed = look.kind == .folder && look.mode & 0o200 == 0
@@ -288,11 +288,11 @@ final class SetAside {
 
     /// Exchanges a noted file with the new one, if it still is the one that was noted.
     func replace(_ item: String) throws -> Moved {
-        guard let noted = noted[item], let own = noted.own else { return .failed("it isn't in the list of moves") }
+        guard let noted = noted[item], let own = noted.own else { return .failed("not in move list") }
         guard placeIsThere else { return .failed(SetAside.placeIsGone) }
         let name = PathText.name(item), folderPath = PathText.parent(item)
         guard let target = place.below(folderPath) else { return .changedMeanwhile }
-        guard let source = aside.below(folderPath) else { return .failed("restic didn't restore it") }
+        guard let source = aside.below(folderPath) else { return .failed("not restored") }
         SetAside.makeWritable(source)
         guard let now = FileLook.at(name, in: target.descriptor).look, SetAside.isSame(now, noted),
               // The exchange of a file sets the time of any change for its second name too, and to this very time.

@@ -23,10 +23,10 @@ How the code does this is in [ARCHITECTURE.md](ARCHITECTURE.md).
 | It shows results from the server's side | yes |
 | Cancel | yes |
 | Pause | yes |
-| It lists the backups | yes |
+| The window with the backups: every backup, its folders, and a restore into a new folder | yes |
 | It reads a backup and restores from it, in the background program | yes |
 | It has a settings window | yes |
-| The restore window | no |
+| The window with the backups: a restore where a file was or into another folder, a search, a file's versions, a look at a file, what changed between two backups | no |
 | It can be set up without an installer | no |
 
 A change that builds a part changes its row.
@@ -60,7 +60,7 @@ A change that builds a part changes its row.
 ## The command line
 
 - The background program can be called in a terminal to run any restic command with the app's repository and password: list the backups, find a file, restore one.
-- In the first version this is how files are restored. "It reads a backup and restores from it" is what the restore window will use.
+- The window with the backups restores into a new folder. A file is put back where it was, or into another folder, with the commands of "It reads a backup and restores from it" in a terminal.
 - restic gets the address and the password from the background program directly: neither is in a file, in restic's arguments or in its environment.
 - It works where the login keychain is open, as in a terminal on the Mac itself. Over ssh the keychain is usually locked, and the command is refused.
 
@@ -80,7 +80,7 @@ A menu bar item with a menu, and windows behind it:
 │ Last Backup                                   (heading) │
 │ Home: today 3:00 PM                                     │
 │ Containers: today 12:30 PM · waits for its turn         │
-│ Backups…                          (window: list)        │
+│ Backups…                          (window)              │
 ├─────────────────────────────────────────────────────────┤
 │ Server: checks passed, Sunday 8:34 AM…                  │
 │ Home: 2 of Apple's own files weren't backed up…         │
@@ -96,7 +96,7 @@ A menu bar item with a menu, and windows behind it:
 - Its order: a problem first, when there is one; then what goes on now, with what stops or starts it; then the last backups, with the list of all of them; then what is only to know.
 - While a backup runs: which set, the percentage, up to 99, and the time left, as restic reports them. When files have grown since restic counted them, it has no time left to show. A set that waits for another says so on its own line.
 - For each set, under the heading "Last Backup": when that was. The time is the repository's own: the newest backup it lists for the set. The app asks after every run. If the repository couldn't be asked then, and the Mac has had a good backup since the repository last answered, the line shows the Mac's own record and says so.
-- Times and dates follow the Mac's own format: `today 3:00 PM`, or `today 15:00` where 24-Hour Time is switched on in System Settings, and `Dec 31, 2025 at 8:34 AM` or `31 Dec 2025 at 08:34` for a day more than six days away. The words around them are English. That holds for the menu, the window with the details and the messages. The window that lists the backups has a fixed form, `2026-01-05 15:04`.
+- Times and dates follow the Mac's own format: `today 3:00 PM`, or `today 15:00` where 24-Hour Time is switched on in System Settings, and `Dec 31, 2025 at 8:34 AM` or `31 Dec 2025 at 08:34` for a day more than six days away. The words around them are English. That holds for the menu, the windows and the messages. Only the name of a folder that a restore makes has a fixed form, `2026-01-05 15-04`.
 - "Back Up Now" stands in place of "Cancel Backup" while no set runs or waits. It backs up every set, one after the other.
   - It can't be clicked while the settings are wrong, while launchd has no job for any set, or while the background program is still finishing its last run: launchd would start nothing then.
   - A few seconds after a click, the menu says so if a set shows no sign of having started. macOS can accept a start and still refuse to launch the background program. The click has closed the menu, so a click that did nothing, on "Back Up Now", on a length of a pause or on "End Pause", is also said in a notification.
@@ -182,14 +182,159 @@ A menu bar item with a menu, and windows behind it:
 - A silence is made for the alerts and the Grafana that the settings name at that time. If those change during a pause, the pause has to be ended and started again.
 - Without Grafana in the settings, a pause only stops the backups.
 
-## It lists the backups
+## The window with the backups
 
-- A window with every backup the repository has under the settings' host name: its time, its set, and what it stored.
-- Not in the first version: browsing a backup and restoring from it.
+"Backups…" in the menu opens it, or brings it forward.
+
+```
+┌─────────────┬────────────────────────────────────────────────────┐
+│ ● ● ●  [▯]  │ ‹ ›  notes                            [Restore…]   │
+│             │      Home, Jan 5, 2026 at 3:00 PM                  │
+│ Home        │ Files    │ Size      │ Added     │ ID              │
+│ ▾ Today     │ 686,825  │ 119.0 GB  │ 278.0 MB  │ 0123abcd        │
+│     3:00 PM ├────────────────────────────────────────────────────┤
+│     2:00 PM │ Name        Date Modified           Size  On This Mac │
+│ ▸ Yesterday │ ▾ drafts    Jan 4, 2026 at 9:12 AM    --            │
+│   Sat, Jan 3│     intro.md Jan 3, 2026 at 3:02 PM  4.1 KB         │
+│ Containers  │   plan.md   Jan 5, 2026 at 1:40 PM  11.0 KB  Different │
+│   Yesterday │   old.txt   Jan 1, 2026 at 8:00 AM   2.0 KB  Missing │
+│             ├────────────────────────────────────────────────────┤
+│             │ Home ▸ Projects ▸ notes                   4 items  │
+└─────────────┴────────────────────────────────────────────────────┘
+```
+
+- **The sidebar** has every backup the repository has under the settings' host name, in a section for each set, newest first. Backups whose paths no set has are in a section named by their paths.
+  - A day with several backups is one row that opens to its hours, and stands for its newest backup. While it is open, the picked backup's own hour is the row that shows as picked, the newest's too. A day has a calendar's page with its date on it, and an hour a small clock that shows its time: an outline before noon, filled from noon on.
+  - A section can be closed. Which sections and days are open is remembered, and so is the sidebar's width. The toolbar's button hides the sidebar.
+- **The toolbar** has the sidebar's button, Back and Forward as one control with a line between them, the title, and "Restore…" as an ordinary button with its name.
+- **The window's title** is the folder that is shown, as in a Finder window, with the picked backup beneath it. Until a folder is shown it is "Backups".
+- **What the picked backup stored** is in a band right under the toolbar, each value under its label: files, size, what was added, and its identifier, which can be copied.
+- **The folders** of the picked backup are a table like Finder's list view: Name, Date Modified, Size, On This Mac.
+  - Folders and files have the Mac's own pictures, as in Finder, a file's by the ending of its name.
+  - A triangle opens a folder in place. A double-click on a folder makes it the folder that is shown.
+  - A click on a column's header sorts by it, and a second click turns the order round. Names sort as in Finder. What has no value in a column, as a folder has no size and most rows no word under "On This Mac", comes last whichever way the column is sorted. After a click on a header the selected row is in view, or the top of the list. The columns' widths and the order are remembered.
+  - **On This Mac** compares an item with the Mac as it is now, by its path: `Missing` when nothing is there, `Different` for a file whose size or date of last change differs or where something of another kind is, and nothing otherwise. A folder is only ever `Missing`.
+  - Several rows can be selected. Copy takes their whole paths. Closing a folder takes what was selected inside it out of the selection.
+- **The path** of the folder that is shown is below the table, where Finder has its path bar, in the Mac's own path control. A click on a part goes there. Too long, the folders in the middle are cut short, and its tooltip has all of it. At the end of that line is the count of the list's rows, as Finder counts them, those of folders that are opened in place too: `5 items`, or `2 of 5 selected`.
+- **Flipping through time.** Picking another backup of the same set shows the same folder in that backup, with the same folders opened and the same rows selected, as far as that backup has them. If it doesn't have the folder, the nearest folder above it is shown, and a line says so. A backup of another set shows the same folder if it has it, and its own top folder otherwise.
+- A folder that another set backs up says so in a line, with a link to that set's backup nearest in time.
+- **When it opens** for the first time, it shows the newest backup of the first set, at that set's top folder. Opened again while the app runs, it shows the folder it showed last, in the newest backup of that set. If the list of backups can't be read then, or a row is clicked before it is read, the window stays with the backup it has.
+- **The list of backups is read again** when the window opens, on "Reload", after a restore, and when a backup of a set has ended while the window is open. A new backup doesn't change which one is picked. If the picked one is gone, as after a cleanup, the one nearest in time takes its place, and a line says so.
+- **Waiting.** Until a folder is read, what was shown stays, with a small spinner at the end of the path's line. After three seconds a line with a Stop button appears. Esc and Command-Period stop too. A stop ends the reading of a folder, and the reading of the list of backups when nothing else is being read. A reading of the list that was stopped isn't started again by itself for the same backup: "Reload" reads it. Stopped before the first list was read, a line says that the backups weren't read, with "Try Again".
+- **When the repository can't be asked,** a line above the table says so in plain words, with "Try Again". A locked repository, a wrong password and an address without a repository are each named as that. For anything else restic's own words stand beneath. What was read stays on screen.
+- An empty folder, and a repository without backups, say so in the middle of the table.
+- Nothing of a backup is kept on disk. What was read is kept while the window is open.
+- The window opens at 1040 × 640 points in the middle of the screen, is never smaller than 780 × 420, and opens again at the size and place it was left, also after a quit.
+
+**Its menu commands,** while it is in front: File has "Restore…" (Shift-Command-R); View has "Reload" (Command-R) and the sidebar; Go has "Back" (Command-[), "Forward" (Command-]) and "Enclosing Folder" (Command-Up). Back and Forward go through the folders that were shown, not through the backups. A command that can't apply is grey, as all of Go and "Restore…" are on a restore's page.
+
+### A restore from the window
+
+- **"Restore…"**, in the toolbar, the File menu and a right-click on a row, is for the selected rows, or for the folder that is shown when nothing is selected. It opens a sheet on the window.
+- **The sheet** says what is restored, how many files and how much, from which backup, and where to. Until the background program has counted, a spinner stands in the counts' place and "Restore" is grey. What would be skipped is listed behind a triangle. Return restores, Esc cancels.
+- **The place is always a new folder,** `~/Restored/<the backup's time> <the set's title>`, as `2026-01-05 15-04 Home`, with a number behind it while a folder of that name exists. Nothing that exists is touched. A `/` or a `:` in a set's title becomes a `-`, and backups that belong to no set get `Backup`.
+- **The sheet closes when the restore starts.** From then on the restore has a panel at the bottom of the sidebar, where Mail has its activity: "Current Restore", a bar, and one short line. The lines: `Starting the restore`, `Restoring 120 of 214 files`, `Checking the restored files`. A count never passes its total, whatever restic reports. While restic says nothing for 10 seconds, as when the repository is locked: `Waiting since 8:31 AM`. While it runs, the panel has a small button that cancels it. With the sidebar hidden, the toolbar has a button with the panel's name in its place, and the View menu has "Show Current Restore", "Show Unfinished Restore" or "Show Last Restore", by the panel's name; without a restore it is a grey "Show Restore".
+- **A click on the panel shows the restore's own page** in the place of a backup's folders, as a click on a backup shows that backup. The window's title is then the panel's name, "Current Restore", "Unfinished Restore" or "Last Restore", with the restore's name beneath it. The page has what is known of the restore as labelled values at its upper left, and no sentence that describes a state: `Status`, as `Restoring 120 of 214 files`; `To`, the folder; `From`, the backup, as `Home, Jan 5, 2026 at 3:00 PM`; and `Error` after one, with restic's own words, or where there are none the plain reason, as `The repository is locked right now. Try again in a while.` A restore that was stopped before a file was written says so there, as a value. What the picked backup stored isn't shown there, and no backup shows as picked. A click on any backup, also the one that was shown before, or Esc, brings the folders back.
+- **The page's toolbar** has what can be done with that restore, as pictures, each with its name as its tooltip: "Cancel Restore" while it runs; afterwards, for a restore that didn't finish, "Finish Restore" and "Leave Unfinished", and for any other "Show in Finder" after a good end, and "Dismiss". "Finish Restore" clicked there stays on the page. Back, Forward and "Restore…" aren't in the toolbar on that page.
+- The menu has the restore's line, and "Cancel Restore". Closing the window doesn't stop a restore. The icon doesn't change for one.
+- **"Cancel Restore"** stops at once while the restore hasn't begun to write. Once files are being written, it asks first: the file that is being written may be left incomplete, and the restore can be finished later.
+- **At the end** the panel says "Last Restore" with a short line, as `Restored 214 files`, and the menu has the whole one, as `Restored 214 files to ~/Restored/2026-01-05 15-04 Home`. The page has the short one as its `Status`, and the folder as `To`. Finder shows the new folder by itself only when the window is in front. The panel stays until "Dismiss", which takes the menu's line away too, or until the next restore takes its place.
+- **The report** is on the restore's page once it has ended: a table, as the folders have one, with the columns Name, Folder, Size and Status. The table has these four columns in every state; only its rows differ.
+  - **Folder** is where the file came from: its own folder in the backup, as `~/Projects/notes`. Where it was restored to is the value `To` above the table, once. For what was kept aside or left over it is the folder on the Mac.
+  - **Size** is a file's size in the backup. What has none, as a link, has `--`.
+  - **Status** says how the file ended, and after a colon what more is known of it, in one form for every row: `Restored`, `Failed: no space left on device`, `Skipped: unsupported file type`, `Kept aside: now at ~/…`. The table starts sorted by it. That order isn't the alphabet's: what needs a look comes first, in the order failed, not restored, incomplete, not verified, skipped, kept aside, left over, replaced, and the restored last; within one kind, by the text.
+  - **After a stop while files were written,** the status says what is known of each file without reading it: `Restored: attributes not set` for one whose content restic had written by then, `Not restored` for every other, and `Restored: not verified` when restic had ended and only its check was cut short. restic sets dates and permissions at its end, which a stop doesn't reach, so the restore counts as unfinished, and "Finish Restore" reads the files all. The same is said of each file when restic ended by itself before its end, and `Error` has restic's last words.
+  - **After a finish that was stopped,** a file that the finish didn't get to has `Not verified`: the restore before it may have restored it, and this run doesn't know. A finish that is refused, or that ends before restic has said anything of a file, leaves the report of the restore before it on the page.
+  - **There are no groups and no headings in it.** How many files ended in which way is a value above the table, `Files`, as `6 not restored, 6 restored`, in the same order as a sort by status. A file that is there and wasn't compared with the backup counts as not verified, not as restored. Of what was restored the first 1,000 files have a row, and the table's last line says how many more there are.
+  - A click on a column's header sorts the rows by it, and a second click turns the order round, as in the folders' table: names as in Finder, and what has no value in the column last either way. A name or a folder that is too long is cut in its middle, and its tooltip has all of it.
+  - Rows can be selected, and Copy takes the restored files' whole paths.
+  - The page opens by itself when the report has anything but what was restored. A restore that ended while its files were being written, without saying how, says so, and not that it didn't start.
+- **A restore that can't start,** or that ended with an error that names no file, says what and why in an alert, and the page keeps the line.
+- **One restore runs at a time.**
+
+### What each status means
+
+The table's Status is short on purpose. This is what stands behind each text.
+
+| Status | What the background program found |
+|---|---|
+| `Restored` | restic wrote the file and set its date and permissions, ended by itself, and its check of the file against the backup passed |
+| `Restored: attributes not set` | restic had written the file's whole content when it was stopped or ended early. It sets dates and permissions for all files in a last pass, which it didn't reach |
+| `Restored: not verified` | the file is there with the backup's size, and nothing has compared its content with the backup: restic was stopped during its check, or the app looked at the folder after a restart, which reads no content |
+| `Not restored: interrupted` | of a restore into a folder that exists: restic was stopped before its end, and nothing of the restore is in that folder |
+| `Incomplete` | after a restart, the file in the folder has another size than the backup's |
+| `Not restored` | restic hadn't written the file's whole content when it was stopped or ended early, so the file is missing or cut short; or, after a restart, the file isn't in the folder |
+| `Not verified` | "Finish Restore" was stopped before it got to this file. The restore before it may have written it; this run didn't look |
+| `Failed: …` | the file couldn't be restored. After the colon are restic's own words, or one of the background program's: `not restored` (restic never named the file), `doesn't match backup` (what is there is of another kind or size than the backup's), `not verified` (after an error of restic's, a second comparison didn't call the file unchanged), `name conflict` (the backup has two names that this disk takes for one file), `folder was replaced` (the folder being restored to was exchanged for another meanwhile, so nobody knows where restic wrote), and for a restore into a folder that exists `interrupted` (restic ended before its end), `can't write to disk`, `can't read backup` and `not in move list` |
+| `Skipped: unsupported file type` | the backup has a socket there. restic stores that there was one and can't make it |
+| `Skipped: already exists` | where the backup has a folder, the folder being restored to has a file or a link of that name, or the reverse; or the backup has a link there, and the link that stands there points elsewhere. It and everything the backup has below it are left as they are |
+| `Skipped: can't read existing item` | something stands at that place, and the look at it failed |
+| `Replaced` | a restore in place put the backup's file where another version stood |
+| `Skipped: unchanged`, `locked`, `deleted`, `appeared during restore`, `changed during restore`, `not in last backup` | of a restore in place: the file on the Mac is already as the backup has it; is locked; is gone; wasn't there when the restore was checked; changed after that check; or isn't held, as it is now, by the backup that was made right before |
+| `Kept aside: now at …` | a restore in place couldn't put a file's earlier version back, and kept it at that path |
+| `Left over: …` | a folder that an earlier restore used for its files couldn't be cleared up |
+
+### A restore that didn't finish
+
+A restore into a new folder that was stopped, or that ended with the app, can leave a file half written. The background program keeps a record of such a restore.
+
+- The sidebar's panel says "Unfinished Restore", with a warning sign, and the menu has a line, until the owner chooses. The restore's page has its values: `Status: Unfinished`, how many files and how much, the folder, the backup, and when it started. `Files` is how many files the restore was to bring; when there is a report, it says how they ended instead: `Files: 6 not restored, 6 restored`. When the restore itself ended with an error, `Error` has its words. Below them is the report. When the app that ran the restore has quit since, the same table, with the same four columns, says what the restore's folder holds now: the background program looks at it whenever the page is shown, and each file's status is `Not restored`, `Incomplete` (a file of another size than the backup's), or `Restored: not verified` (a file of the backup's size, or a link). That look reads no file's content and writes nothing. Until it has answered, and when the repository can't be asked, the table lists what was selected, with `--` under Size and nothing under Status; Copy takes the paths in the backup there. It is never an alert.
+- **"Finish Restore"**, in the page's toolbar, runs the same restore again over that folder alone. It doesn't wait for a locked repository: it says that the repository is locked, and can be clicked again. Every file there is read, one that isn't as the backup has it is written again, and each gets its date and permissions. A file that was changed in that folder since is put back as the backup has it. That takes about as long as the restore.
+- If something of another kind stands in that folder where the backup has a file or a folder, the finish is refused, and says why: restic would delete it.
+- **"Leave Unfinished"**, beside it, removes the record and nothing else.
+- Until one of the two is chosen, no other restore starts, and "Restore…" is grey.
+- **A record that can't be read,** because its file is damaged or of another version, is said too: a notice in the window and a line in the menu, `A restore's record can't be read`, with where the file is. "Put Aside" gives the file another name and keeps it. A new restore puts it aside the same way and goes on; it never writes over it, and is refused if the file can't be put aside or can't even be opened.
+
+### Quitting during a restore
+
+- A restore stops when the app quits. "Quit" asks first: `Quit and stop the restore?`, with "Cancel" and "Stop and Quit". Neither answers Return, and Esc cancels.
+- At a logout, a restart or a shutdown there is no question: the restore stops, and the sidebar says "Unfinished Restore" the next time.
+- The same holds where the app ends without this question, as after the settings window's own question about changes that aren't saved: the restore stops, and the sidebar says "Unfinished Restore" the next time.
+
+### What the window shows in each state
+
+**The folders' side.** One of these at a time, from the first that applies.
+
+| State | What shows |
+|---|---|
+| The window has just opened and the list of backups isn't read yet | an empty sidebar, and a small spinner at the end of the path's line |
+| The list was stopped before it was ever read | a line `The backups weren't read.` with "Try Again" |
+| The repository has no backups | `No backups yet` in the middle of the table |
+| A backup or a folder is being read | what was shown before stays, with the spinner. After three seconds a line `Still reading the backup` with "Stop" |
+| A folder of a backup is shown | the title is the folder, the backup stands beneath it, what it stored is in the band, the table has its rows, and the path with the count is below |
+| The folder is empty | `This folder is empty` in the middle of the table |
+| The repository can't be asked | a line above the table that says why, with "Try Again". What was read stays |
+| The picked backup is gone, as after a cleanup | the one nearest in time is shown, and a line says so |
+| The backup doesn't have the folder that was shown | the nearest folder above it is shown, and a line says so |
+| The folder is one that another set backs up | a line with a link to that set's backup nearest in time |
+
+**A restore.** There is at most one, and the sidebar's panel is its place. "Page" is what a click on the panel shows in the place of the folders. Each row from "No restore" down to "After Leave Unfinished", but the sheet's three, is a case of the test `RestoreStatesTests`.
+
+| State | The sidebar's panel | The restore's page | The page's toolbar | "Restore…" | The icon's menu |
+|---|---|---|---|---|---|
+| No restore | none | none | | can be chosen while a backup's folders show | no line about a restore |
+| The sheet is open and still counts | as before the sheet | | | the sheet's "Restore" is grey, with a spinner | |
+| The sheet has counted | as before the sheet | | | the sheet's "Restore" answers Return | |
+| The sheet's check refused or failed | as before the sheet | | | the sheet says why, and its "Restore" is grey | |
+| Running, restic hasn't begun | "Current Restore", a bar without a share, `Starting the restore`, a stop button | `Status: Starting the restore`, `To`, `From`, and a bar | "Cancel Restore", which stops at once | grey | the line, and "Cancel Restore" |
+| Running, waiting for a locked repository for 10 seconds or more | "Current Restore", `Waiting since 8:31 AM` | `Status: Waiting since 8:31 AM` | "Cancel Restore", which stops at once | grey | the line, and "Cancel Restore" |
+| Running, files are written or checked | "Current Restore", the bar with its share, `Restoring 120 of 214 files` or `Checking the restored files` | the same | "Cancel Restore", which asks first | grey | the line, and "Cancel Restore" |
+| Ended well | "Last Restore", `Restored 214 files` | `Status: Restored 214 files`, `To`, `From`, and the report with the files. Finder shows the folder by itself if the window is in front | "Show in Finder", "Dismiss" | can be chosen | the line, until "Dismiss" or the next restore |
+| Ended, and something was skipped | "Last Restore", `Some items were skipped` | opens by itself; `Files` says how many were restored and how many skipped, and the table has each with its status | "Dismiss" | can be chosen | the line |
+| Stopped before a file was written | "Last Restore", `Stopped` | `Status: Stopped`, and `Files: None restored` | "Dismiss". Nothing was written, so there is nothing to finish. A finish that is stopped this early isn't this state: its folder holds what the restore before it wrote | can be chosen | the line |
+| It couldn't start: a locked repository, no repository, a wrong password, the settings, the keychain, or it was refused | "Last Restore", `Didn't start` | `Status: Didn't start`, and `Error` with why: restic's own words, or the plain reason. An alert on the window says it too | "Dismiss" | can be chosen | the line |
+| It didn't finish: stopped while files were written, a file failed, an error that names no file, or the background program ended. Its record stands | "Unfinished Restore", `“notes” didn't finish`, a warning sign | `Status: Unfinished`, `Files`, `Size`, `To`, `From`, `Started`, and the report, with how the files ended as `Files: 6 not restored, 6 restored`; after a stop while files were written each file's status says whether it was restored; `Error` with the restore's own last words, when it ended with an error. The page opens by itself when the report lists anything but restored files; after an error that names no file, or when the background program ended, an alert says so and the page stays closed | "Finish Restore", "Leave Unfinished" | grey: no other restore starts | `A restore didn't finish…` |
+| The same, found at a later start of the app | "Unfinished Restore", as above | as above. The table says what the folder holds now, file by file, by a look that reads no content: it asks restic for the backup's listing and looks at each file's kind and size; until that has answered, what was selected | "Finish Restore", "Leave Unfinished" | grey | `A restore didn't finish…` |
+| A finish is running | "Current Restore", as any running restore | as any running restore | "Cancel Restore" | grey | the line, and "Cancel Restore" |
+| A finish was refused | "Unfinished Restore" | `Status: Can't be finished`, and `Error` with why | "Leave Unfinished" | grey | `A restore didn't finish…` |
+| After "Leave Unfinished" | "Last Restore", if the app ran that restore itself, with how it ended: `Didn't finish`, `Ended with an error`, `Ended before it had finished`, `1 file couldn't be restored`, or, after a finish that ended at its start with no report before it, `Stopped` or `Didn't start`. Else none | that restore's page with that as its `Status`, or the folders | "Dismiss" | can be chosen | the last restore's line, or none |
+| The record can't be read | as the restore beside it has it, or none | | | can be chosen: a new restore puts the file aside | `A restore's record can't be read…` A notice above the table has "Put Aside" |
+
+Besides these: with the sidebar hidden, the toolbar has a button with the panel's name; while another of the app's windows is in front, the window's menu commands are grey; and "Quit" during a running restore asks first.
 
 ## It reads a backup and restores from it
 
-The background program can do what a window for getting files back needs. The window isn't built, so for now these are commands for a terminal.
+The background program does what the window with the backups needs. The window uses the listing and the restore into a new folder. The rest are commands for a terminal for now.
 
 - **It reads a backup:** what is in a folder of it; everything whose name holds a text, without regard to case or to how an accent is written; each version of one file that the backups hold; what is new, changed and gone from one backup to another; and one file's content, into a new file. None of these waits while the repository is locked. A search ends at 5,000 hits in a backup, and says so.
 - **Before a restore it says what would happen:** how many files are missing on the Mac, are there unchanged, or are there and different, with the names of those; what is there and not in the backup; and what it will leave alone.
@@ -263,7 +408,7 @@ The background program can do what a window for getting files back needs. The wi
 - It doesn't write or check backups itself. restic does.
 - It doesn't clear out old backups or test them. That is the repository's side.
 - It doesn't detect travel, locations or networks by name.
-- The first version has no restore window, and one address for the repository.
+- It has one address for the repository.
 - It doesn't make a repository. `restic init` does.
 - It doesn't keep the schedule with timers of its own. launchd does.
 - It isn't notarized or sold.
@@ -294,5 +439,8 @@ Each gets a specification of its own first. Their order isn't decided.
 - The fallback is macOS's system-wide setting `AllowedEthernetLocalNetworkAddresses`, and its twin for Wi-Fi, set by the installer. Every program on the Mac may then reach those addresses, and it takes one restart.
 - The repository's server then has to answer on the local network as well.
 
-### A restore window
-- Browse a backup, search it, and restore from it. What the background program does for it is in "It reads a backup and restores from it".
+### The rest of the window with the backups
+- A restore where a file was, or into another folder, with a backup first when files are replaced.
+- A search by name, and the versions of one file.
+- A look at a file before it is restored, and what changed between two backups.
+- What the background program does for these is in "It reads a backup and restores from it".

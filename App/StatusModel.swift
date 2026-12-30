@@ -18,6 +18,11 @@ final class StatusModel: ObservableObject {
     /// Healthchecks is being asked.
     @Published private(set) var askingServer = false
     let settings = SettingsModel()
+    /// The window with the backups, and the one restore that can run. It is here so that a restore goes on when the window is closed.
+    let backups = BackupsModel()
+    /// Which of that window's menu commands can be chosen. It is here because the app's scenes, and the menus with them, are
+    /// drawn anew only when this model changes.
+    @Published private(set) var backupsMenu = BackupsFlow.Menu()
 
     private let locations = Surroundings.locations
     private let launchctl = Surroundings.launchctl
@@ -70,6 +75,20 @@ final class StatusModel: ObservableObject {
         notifier.onClick = { [weak self] click in self?.clicked(click) }
         notifier.start { [weak self] in self?.refreshAll() }
         settings.onSaved = { [weak self] in self?.refreshAll() }
+        AppDelegate.backups = backups
+        backups.onMenuChanged = { [weak self] menu in
+            if self?.backupsMenu != menu { self?.backupsMenu = menu }
+        }
+        // The menu has a restore's line, which changes with every line of the helper.
+        backups.onRestoreChanged = { [weak self] in
+            guard let self else { return }
+            self.work.async { self.publish() }
+        }
+        // No file changes when a restore's helper ends without removing its record: the state is read again.
+        backups.readState = { [weak self] in
+            guard let self else { return }
+            self.work.async { self.refreshState() }
+        }
         settings.onServerKeyPutBack = { [weak self] in self?.askTheServerAnew() }
         refreshAll()
         // What changes with time alone: "today" turning into "yesterday", a job that was loaded or switched off,
@@ -124,7 +143,7 @@ final class StatusModel: ObservableObject {
             }
             self.inputs = read
             self.watchStateFolder()
-            self.publish(everythingRead: true)
+            self.publish(everythingRead: true, isFresh: true)
             self.tendTheSilence()
             DispatchQueue.main.async { self.askTheServer(healthchecks, settingsRight: settingsRight) }
         }
@@ -133,7 +152,7 @@ final class StatusModel: ObservableObject {
     /// Reads only the state files again. This is what changes while a backup runs. Called on `work`.
     private func refreshState() {
         inputs = reader.readState(into: inputs)
-        publish()
+        publish(isFresh: true)
         // A helper that has written its last file lets go of its set a moment later, and no file tells of that.
         guard !inputs.finishing.isEmpty, !looksAgain else { return }
         looksAgain = true
@@ -144,14 +163,17 @@ final class StatusModel: ObservableObject {
     }
 
     /// Hands what was read to the main thread. Called on `work`.
-    private func publish(everythingRead: Bool = false) {
+    private func publish(everythingRead: Bool = false, isFresh: Bool = false) {
         let read = inputs
         let loginNote = self.loginNote
         DispatchQueue.main.async {
             var shown = read
             shown.server = self.server
-            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, self.actionNote, self.silenceNote].compactMap { $0 }
             let now = Date()
+            shown.restore = self.backups.status(now: now)
+            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, self.actionNote, self.silenceNote].compactMap { $0 }
+            // Only what was read just now is news for the window: an older read can have a record that is gone, or lack one.
+            if isFresh { self.backups.stateChanged(repository: read.repository, unfinished: read.unfinishedRestore, unreadable: read.unreadableRestoreRecord) }
             // Only a full read looks at the jobs. Between two of them what was found stands.
             shown.behind = everythingRead ? self.scheduleWatch.look(shown, uptime: Surroundings.uptime()) : self.behind
             self.behind = shown.behind

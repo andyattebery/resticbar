@@ -31,6 +31,7 @@ public enum Commands {
                                               one file's content into a new file
         resticbar-helper restore check        says what the restore on its input, as JSON, would do
         resticbar-helper restore write        does the restore on its input, as JSON
+        resticbar-helper restore look         says what is in the folder of the unfinished restore on its input, as JSON
         resticbar-helper version
         """
 
@@ -115,7 +116,7 @@ public enum Commands {
         lines.onGone = { cancellation.cancel() }
         guard let settings = settings(locations: locations, say: complain) else { return Outcome.exitBadSettings }
         var request: RestoreRequest?
-        if case .restore = call {
+        if call.isRestore {
             do {
                 request = try RestoreRequest.read(input())
             } catch {
@@ -136,6 +137,8 @@ public enum Commands {
         case .restore(let writes):
             let run = RestoreRun(request: request!, session: session, locations: locations)
             return writes ? run.write() : run.check()
+        case .restoreLook:
+            return RestoreRun(request: request!, session: session, locations: locations).look()
         }
         // The last lines can have been the ones that nobody read.
         return code == 0 && cancellation.isCancelled ? Outcome.exitCancelled : code
@@ -189,6 +192,16 @@ enum BackupCall: Equatable {
     case compare(older: String, newer: String)
     case fetch(backup: String, file: String, size: Int, target: String)
     case restore(writes: Bool)
+    /// What is in the folder of a restore that didn't finish. It writes nothing.
+    case restoreLook
+
+    /// It reads a restore's request on its input.
+    var isRestore: Bool {
+        switch self {
+        case .restore, .restoreLook: return true
+        default: return false
+        }
+    }
 
     init?(arguments: [String]) {
         guard let command = arguments.first else { return nil }
@@ -213,8 +226,8 @@ enum BackupCall: Equatable {
                   let target = PathText.clean(rest[3]), target != "/" else { return nil }
             self = .fetch(backup: rest[0], file: file, size: size, target: target)
         case "restore":
-            guard rest == ["check"] || rest == ["write"] else { return nil }
-            self = .restore(writes: rest == ["write"])
+            guard rest == ["check"] || rest == ["write"] || rest == ["look"] else { return nil }
+            self = rest == ["look"] ? .restoreLook : .restore(writes: rest == ["write"])
         default: return nil
         }
     }

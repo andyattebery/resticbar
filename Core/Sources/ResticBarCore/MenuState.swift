@@ -130,6 +130,31 @@ public struct MenuState: Equatable {
         public var detail: Detail
     }
 
+    /// The menu's one line about a restore. A click on it opens the window with the backups.
+    public enum RestoreLine: Equatable {
+        /// One runs: its line, with "Cancel Restore" beside it, which asks first once files are being written.
+        case running(String, cancelAsksFirst: Bool)
+        /// One into a new folder didn't finish. The window has "Finish Restore" and "Leave Unfinished".
+        case unfinished
+        /// The record of one can't be read: a restore may not have finished, and nobody can say which. The window has "Put Aside".
+        case unreadableRecord
+        /// How the last one ended.
+        case last(String)
+
+        public var text: String {
+            switch self {
+            case .running(let text, _), .last(let text): return text
+            case .unfinished: return MenuState.unfinishedRestoreText
+            case .unreadableRecord: return RestoreNotice.unreadableTitle
+            }
+        }
+
+        /// The item's title: it opens a window, so it ends in "…", which takes the place of a sentence's period.
+        public var title: String {
+            (text.hasSuffix(".") ? String(text.dropLast()) : text) + "…"
+        }
+    }
+
     public var icon: Icon
     /// The first line: while a backup runs or waits, or while a pause is on.
     public var headline: String?
@@ -145,6 +170,8 @@ public struct MenuState: Equatable {
     public var isBusy = false
     /// There is a pause file: Grafana has silences that the app has to end, so its settings can't be changed.
     public var hasOpenSilence = false
+    /// A restore that runs, else one that didn't finish, else the last one's end. It never changes the icon.
+    public var restoreLine: RestoreLine?
     /// What stands behind the plain line about notifications, when that is one of `notes`.
     public var notificationsDetail: Detail?
     /// What the window "Details" shows for a problem that is gone, by its identifier, where it isn't simply over.
@@ -158,6 +185,7 @@ public struct MenuState: Equatable {
     public static let settingsText = "The settings are wrong"
     public static let switchedOffText = "ResticBar's background activity is switched off in System Settings"
     static let tryAgainText = "Try Again in Settings, beside the backup's schedule, loads it."
+    public static let unfinishedRestoreText = "A restore didn't finish"
     public static let notSilencedText = "The alert isn't silenced"
     public static let silenceNotRightText = "The alert's silence isn't as it should be"
     public static let phoneNote = "A message for the phone hasn't been sent yet"
@@ -365,7 +393,17 @@ public struct MenuState: Equatable {
         return MenuState(icon: icon, headline: headline, setLines: setLines, problems: problems, serverLine: serverLine,
                          applesOwnLines: applesOwnLines, notes: notes, action: action, pauseRow: pauseRow,
                          isBusy: !runs.isEmpty || !inputs.finishing.isEmpty, hasOpenSilence: inputs.pause != nil,
+                         restoreLine: restoreLine(inputs),
                          notificationsDetail: notificationsDetail, instead: instead)
+    }
+
+    /// One line at most: a restore that runs comes before a record of one that didn't finish, which the helper keeps while
+    /// it runs too, and that before the last one's end.
+    static func restoreLine(_ inputs: StatusInputs) -> RestoreLine? {
+        if let running = inputs.restore.running { return .running(running, cancelAsksFirst: inputs.restore.cancelAsksFirst) }
+        if inputs.unfinishedRestore != nil { return .unfinished }
+        if inputs.unreadableRestoreRecord != nil { return .unreadableRecord }
+        return inputs.restore.last.map { .last($0) }
     }
 
     // MARK: - the window "Details"
@@ -464,6 +502,11 @@ public struct MenuState: Equatable {
         parts += setLines.map { $0.text } + problems.map { "! " + $0.text }
         if let serverLine { parts.append(serverLine.text) }
         parts += applesOwnLines.map { $0.text } + notes
+        // Not a running one's: its count would change the line every second.
+        switch restoreLine {
+        case .unfinished, .unreadableRecord, .last: parts.append(restoreLine?.text ?? "")
+        case .running, nil: break
+        }
         switch action {
         case .cancel: parts.append("Cancel Backup")
         case .backUpNow(let enabled): parts.append(enabled ? "Back Up Now" : "Back Up Now (can't be clicked)")

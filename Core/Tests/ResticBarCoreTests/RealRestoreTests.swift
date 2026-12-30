@@ -273,4 +273,101 @@ final class RealRestoreTests: XCTestCase {
         XCTAssertEqual(try run("write", request), 0)
         XCTAssertEqual(OpenFolder(path: big)?.names?.count, 6)
     }
+
+
+    /// What the real restic says before it is stopped: it names a file once that file's content is written, long before
+    /// its own end. So after a stop each file is called written or not, and a written one is there in its whole size.
+    func testAStopKnowsWhichFilesTheRealResticHadWritten() throws {
+        try FileManager.default.createDirectory(atPath: notes + "/big", withIntermediateDirectories: true)
+        for index in 0..<12 {
+            var bytes = Data(count: 20_000_000)
+            bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+            try bytes.write(to: URL(fileURLWithPath: notes + "/big/\(index).bin"))
+        }
+        let id = try backup(), new = root + "/Restored/one"
+        let request = RestoreRequest(backup: id, items: [notes + "/big"], place: new, new: true)
+        // A disk gives 240 MB in a tenth of a second. Slowed to 30 MB a second, a stop reaches restic in the middle.
+        let slow = root + "/slow-restic"
+        try write("#!/bin/bash\nif [ \"$1\" = restore ]; then exec \(RealRestoreTests.restic) \"$@\" --limit-download 30000; fi\nexec \(RealRestoreTests.restic) \"$@\"\n", slow)
+        chmod(slow, 0o755)
+        var object = home.settingsObject()
+        object["restic"] = slow
+        try home.writeSettings(object)
+        let stopped = HelperCall(home)
+        stopped.environment = call.environment
+        // As soon as the helper counts a file that restic has named.
+        stopped.onLine = { line in if line.type == .progress, (line.files ?? 0) >= 1 { stopped.cancellation.cancel() } }
+        XCTAssertEqual(stopped.run(["restore", "write"], request: String(decoding: try JSONEncoder().encode(request), as: UTF8.self)), 130, "\(stopped.complaints)")
+        let results = stopped.lines.filter { $0.type == .result }
+        XCTAssertEqual(results.count, 12)
+        XCTAssertEqual(Set(results.map { $0.result }), [.unfinished])
+        let written = results.filter { $0.why == "written" }, not = results.filter { $0.why == "notWritten" }
+        XCTAssertEqual(written.count + not.count, 12, "\(results.map { $0.why })")
+        XCTAssertGreaterThanOrEqual(written.count, 1)
+        XCTAssertGreaterThanOrEqual(not.count, 1, "restic had written every file before the stop reached it")
+        for line in written {
+            XCTAssertEqual(FileLook.at(line.path ?? "").look?.size, 20_000_000, line.path ?? "")
+            XCTAssertEqual(FileManager.default.contents(atPath: line.path ?? ""), FileManager.default.contents(atPath: line.source ?? ""), line.path ?? "")
+        }
+        XCTAssertEqual(Set(results.map { $0.size }), [20_000_000])
+        XCTAssertEqual(results.map { $0.source }.sorted { ($0 ?? "") < ($1 ?? "") }, (0..<12).map { notes + "/big/\($0).bin" }.sorted())
+    }
+
+    /// Into a new folder, stopped while restic writes, and then finished: the folder is the exact copy, also of a file that was
+    /// left half written and of one that was changed in between.
+    func testANewFolderThatIsStoppedAndThenFinished() throws {
+        for index in 0..<6 {
+            var bytes = Data(count: 40_000_000)
+            bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+            try FileManager.default.createDirectory(atPath: notes + "/big", withIntermediateDirectories: true)
+            try bytes.write(to: URL(fileURLWithPath: notes + "/big/\(index).bin"))
+        }
+        let id = try backup(), new = root + "/Restored/one"
+        let request = RestoreRequest(backup: id, items: [notes], place: new, new: true)
+        let stopped = HelperCall(home)
+        stopped.environment = call.environment
+        // Once restic has begun the first big file, and long before it has written them all.
+        var watching = false
+        stopped.onLine = { line in
+            guard line.phase == .waiting, !watching else { return }
+            watching = true
+            DispatchQueue.global().async {
+                let patience = Date().addingTimeInterval(60)
+                while (OpenFolder(path: new + "/notes/big")?.names ?? []).isEmpty, Date() < patience { usleep(2000) }
+                stopped.cancellation.cancel()
+            }
+        }
+        XCTAssertEqual(stopped.run(["restore", "write"], request: String(decoding: try JSONEncoder().encode(request), as: UTF8.self)), 130, "\(stopped.complaints)")
+        XCTAssertEqual(stopped.lines.last?.type, .end)
+        XCTAssertEqual(stopped.lines.last?.unfinished, names.count + 3 + 6)
+        let record = try XCTUnwrap(RestoreRecord.unfinished(store: home.store))
+        XCTAssertEqual([record.backup, record.place], [id, new])
+        XCTAssertEqual(record.files, names.count + 3 + 6)
+        XCTAssertEqual(locks, [])
+        // Whatever the stop left: one file is half there for sure, and one was changed since.
+        try write("half", new + "/notes/big/0.bin")
+        try write("mine, edited", new + "/notes/plain.txt")
+        XCTAssertNotEqual(state(new + "/notes"), state(notes))
+
+        // The same restore again is refused, and so is another one into a new folder.
+        XCTAssertEqual(try run("write", request), 43)
+        XCTAssertEqual(try run("write", RestoreRequest(backup: id, items: [notes], place: root + "/Restored/two", new: true)), 43)
+        XCTAssertEqual(FileLook.at(root + "/Restored/two"), .missing)
+
+        var finish = request
+        finish.finish = true
+        XCTAssertEqual(try run("write", finish), 0, "\(call.lines.filter { $0.result == .failed }) \(call.complaints)")
+        XCTAssertEqual(call.lines.last?.restored, names.count + 3 + 6)
+        XCTAssertEqual(call.lines.last?.failed, 0)
+        let copy = state(new + "/notes"), original = state(notes)
+        XCTAssertEqual(copy.keys.sorted(), original.keys.sorted())
+        for (path, was) in original { XCTAssertEqual(copy[path], was, path) }
+        XCTAssertEqual(text(new + "/notes/plain.txt"), "the backup's plain.txt")
+        XCTAssertEqual(FileLook.at(new + "/notes/hard-1.txt").look?.inode, FileLook.at(new + "/notes/hard-2.txt").look?.inode)
+        XCTAssertEqual(FileLook.at(new + "/notes/hard-1.txt").look?.links, 2)
+        XCTAssertNil(RestoreRecord.read(store: home.store))
+        XCTAssertEqual(locks, [])
+        // It is finished: nothing is left to finish.
+        XCTAssertEqual(try run("write", finish), 43)
+    }
 }

@@ -269,7 +269,7 @@ public struct BackupReading {
     // MARK: - fetch
 
     /// One file's content into a new file. `size` is what the backup's listing says: anything else isn't that file.
-    func fetch(backup: String, file: String, size: Int, target: String, clock: () -> Date = Date.init) -> Int32 {
+    func fetch(backup: String, file: String, size: Int, target: String, clock: @escaping () -> Date = Date.init) -> Int32 {
         let descriptor = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else {
             session.lines.write(HelperLine(.refused, path: target, why: String(cString: strerror(errno))))
@@ -281,29 +281,27 @@ public struct BackupReading {
         var said = clock()
         let process = session.process(.dump(settings: settings, backup: backup, file: file))
         let end = session.cancellation.run(process) { process in
-            withoutActuallyEscaping(clock) { clock in
-                process.run(onStdoutBytes: { piece in
-                    guard trouble == nil else { return }
-                    bytes += piece.count
-                    if bytes > size {
-                        trouble = "\(file) isn't a file of \(size) bytes in this backup"
-                    } else if !LineWriter.write(Data(piece), to: descriptor) {
-                        trouble = "\(target): \(String(cString: strerror(errno)))"
-                    }
-                    guard trouble == nil else {
-                        process.interrupt()
-                        return
-                    }
-                    let now = clock()
-                    if now.timeIntervalSince(said) >= 0.5 {
-                        said = now
-                        var line = HelperLine(.progress)
-                        line.bytes = bytes
-                        line.totalBytes = size
-                        session.lines.write(line)
-                    }
-                }, onStderr: { if trouble == nil { session.complain(ResticOutput.readable(line: $0)) } })
-            }
+            process.run(onStdoutBytes: { piece in
+                guard trouble == nil else { return }
+                bytes += piece.count
+                if bytes > size {
+                    trouble = "\(file) isn't a file of \(size) bytes in this backup"
+                } else if !LineWriter.write(Data(piece), to: descriptor) {
+                    trouble = "\(target): \(String(cString: strerror(errno)))"
+                }
+                guard trouble == nil else {
+                    process.interrupt()
+                    return
+                }
+                let now = clock()
+                if now.timeIntervalSince(said) >= 0.5 {
+                    said = now
+                    var line = HelperLine(.progress)
+                    line.bytes = bytes
+                    line.totalBytes = size
+                    session.lines.write(line)
+                }
+            }, onStderr: { if trouble == nil { session.complain(ResticOutput.readable(line: $0)) } })
         }
         close(descriptor)
         var code = trouble == nil || session.cancellation.isCancelled ? session.code(end) : 1

@@ -121,7 +121,24 @@ final class RestoreRequestTests: XCTestCase {
         XCTAssertEqual(arguments(.dryRun(everyFile: false)), ["restore", "--json", "--verbose=2", "--no-lock"] + access + ["--dry-run", "--overwrite", "if-changed"] + end)
         XCTAssertEqual(arguments(.dryRun(everyFile: true)), ["restore", "--json", "--verbose=2", "--no-lock"] + access + ["--dry-run", "--overwrite", "always"] + end)
         XCTAssertEqual(arguments(.write), ["restore", "--json", "--verbose=2"] + access + ["--overwrite", "never", "--verify", "--retry-lock", "360m"] + end)
+        // Finishing doesn't wait for a lock: a folder that is checked and then written hours later could be another by then.
+        XCTAssertEqual(arguments(.finish), ["restore", "--json", "--verbose=2"] + access + ["--overwrite", "always", "--verify"] + end)
         settings.repository.lockWaitMinutes = 0
         XCTAssertFalse(arguments(.write).contains("--retry-lock"))
+    }
+
+    func testFinishGoesOnlyWithANewFolder() throws {
+        let finish = try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true,"finish":true}"#)
+        XCTAssertEqual(finish.finish, true)
+        XCTAssertTrue(finish.isFinish)
+        XCTAssertNil(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true,"finish":false}"#).finish)
+        XCTAssertFalse(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true}"#).isFinish)
+        XCTAssertThrowsError(try request(items: #"["/a/b"]"#, extra: #","finish":true"#))
+        XCTAssertThrowsError(try request(items: #"["/a/b"]"#, extra: #","finish":true,"replace":["/b/b"],"before":"0123abcd""#))
+        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true,"finish":"yes"}"#))
+        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true,"finished":true}"#))
+        // What the menu bar item sends is what is read.
+        let sent = RestoreRequest(backup: "0123abcd", items: ["/a/b"], place: "/b", new: true, finish: true)
+        XCTAssertEqual(try RestoreRequest.read(try JSONEncoder().encode(sent)), sent)
     }
 }

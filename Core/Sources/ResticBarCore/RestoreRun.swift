@@ -14,6 +14,9 @@ public final class RestoreRun {
     private let keepAwake: KeepAwake
     private let heartbeat: TimeInterval
     private let canMove: (String) -> Bool
+    private let clock: () -> Date
+    /// How long a start waits for the lock: the menu bar item takes it for an instant to see whether a restore runs.
+    static let lockPatience: TimeInterval = 2
     /// Where a test steps in, before the first move and at each step of an exchange.
     var onMoving: (() -> Void)?
     var onStep: ((SetAside.Step) throws -> Void)?
@@ -37,6 +40,7 @@ public final class RestoreRun {
         self.keepAwake = keepAwake
         self.heartbeat = heartbeat
         self.canMove = canMove
+        self.clock = clock
     }
 
     private var library: String { locations.home.appendingPathComponent("Library").path }
@@ -52,14 +56,63 @@ public final class RestoreRun {
         }
     }
 
+    /// Says what is in the folder of a restore into a new folder that didn't finish, file by file, as it is on the disk
+    /// now: a `result` for each file and link that the restore was to bring, with `why` as `notThere`, `partlyThere` (a
+    /// file of another size than the backup's), `wholeSize` (a file of the backup's size) or `there` (a link). It asks
+    /// restic for the backup's listing and `lstat` for the folder, and no more: no content is read, so none of it says
+    /// that a file is whole. It writes nothing, not a line in the log either, takes no lock, and asks nothing of the
+    /// record: the request names the folder.
+    func look() -> Int32 {
+        do {
+            guard request.isFinish else { throw RestoreStop.refused("only the folder of a restore that didn't finish is looked at") }
+            let plan = try RestorePlan.make(request: request, session: session, library: library, comparing: false)
+            // Every file and link that the restore was to bring. restic can't make a socket, so none is expected.
+            let leaves = plan.entries.filter { $0.isLeaf && !$0.item.isSocket }.sorted { $0.relative < $1.relative }
+            for entry in leaves {
+                let why: String
+                if case .missing = entry.state {
+                    why = "notThere"
+                } else if entry.state == .leftAlone {
+                    // Something else stands where it or a folder above it should be: the file itself isn't there.
+                    why = "notThere"
+                } else if entry.item.kind != .file {
+                    why = "there"
+                } else {
+                    why = FileLook.at(plan.place + entry.relative).look?.size == entry.item.size ? "wholeSize" : "partlyThere"
+                }
+                var line = HelperLine(.result, path: plan.path(entry.relative), why: why)
+                line.result = .unfinished
+                line.source = PathText.join(plan.folder, entry.relative)
+                line.size = entry.item.kind == .file ? entry.item.size : nil
+                session.lines.write(line)
+            }
+            var end = HelperLine(.end)
+            end.unfinished = leaves.count
+            session.lines.write(end)
+            return session.cancellation.isCancelled ? Outcome.exitCancelled : 0
+        } catch RestoreStop.refused(let why) {
+            session.lines.write(HelperLine(.refused, why: why))
+            return Outcome.exitRefused
+        } catch RestoreStop.ended(let code) {
+            return code
+        } catch {
+            session.complain(error.localizedDescription)
+            return 1
+        }
+    }
+
     func write() -> Int32 {
         do {
             try store.makeFolder()
         } catch {
             return ended(RestoreStop.refused("the app's own folder can't be used: \(error.localizedDescription)"))
         }
-        guard let own = FileLock.tryLock(at: store.restoreLockFile) else { return ended(RestoreStop.refused("another restore is running")) }
+        guard let own = FileLock.lock(at: store.restoreLockFile, patience: RestoreRun.lockPatience) else {
+            return ended(RestoreStop.refused("another restore is running"))
+        }
         defer { own.unlock() }
+        // Before anything is asked of restic: a restore that is refused here starts nothing.
+        if let why = refusalByTheRecord() { return ended(RestoreStop.refused(why)) }
         if power.isOnMains() { keepAwake.begin() }
         defer { keepAwake.end() }
         say(.preparing)
@@ -73,7 +126,7 @@ public final class RestoreRun {
         do {
             clearLeftovers()
             let plan = try RestorePlan.make(request: request, session: session, library: library)
-            code = request.new ? try intoANewFolder(plan) : try intoAFolderThatExists(plan)
+            code = request.isFinish ? try finish(plan) : request.new ? try intoANewFolder(plan) : try intoAFolderThatExists(plan)
             code = report(plan, code: code)
         } catch {
             code = ended(error)
@@ -103,21 +156,48 @@ public final class RestoreRun {
         /// restic went through all of it, and nobody stopped it.
         var isWhole: Bool
         var bad: [String: String]
+        /// What restic itself said went wrong with a file, also when it didn't reach its end.
+        var errors: [String: String] = [:]
+        /// After a stop: the files whose content restic had written by then, by what it said and by their size on the disk.
+        var written: Set<String> = []
+        /// After a stop: restic had ended by itself, so dates and permissions are set, and only the check was cut short.
+        var datesAreSet = false
+    }
+
+    /// The files that restic named before it was stopped, and that are there in the backup's size. restic names a file
+    /// once its content is written; its date and permissions come in a pass of their own at restic's end.
+    private func written(_ named: [String: RestoreLine.Action], _ expected: [RestorePlan.Entry], in target: String) -> Set<String> {
+        var found: Set<String> = []
+        // Two of the backup's names that the disk can't tell apart are one file there: neither counts.
+        var byInode: [UInt64: String] = [:]
+        for entry in expected {
+            guard named[entry.relative] != nil, let look = FileLook.at(target + entry.relative).look, look.kind == entry.item.kind else { continue }
+            guard entry.item.kind != .file || look.size == entry.item.size else { continue }
+            if look.links == 1, let other = byInode.updateValue(entry.relative, forKey: look.inode), other != entry.relative {
+                found.remove(other)
+                continue
+            }
+            found.insert(entry.relative)
+        }
+        return found
     }
 
     /// Has restic restore the items into a folder that is new or empty, and looks at what came out. `expected` are the files
-    /// and links that have to be there then.
-    private func restore(_ items: [String], from plan: RestorePlan, into target: String, expected: [RestorePlan.Entry]) -> Restored {
+    /// and links that have to be there then. With `finishing` the folder holds what an earlier run left, and restic writes
+    /// over it: a file that it finds whole it calls unchanged, and one that it writes again updated.
+    private func restore(_ items: [String], from plan: RestorePlan, into target: String, expected: [RestorePlan.Entry], finishing: Bool = false) -> Restored {
         let total = expected.reduce(0) { $0 + ($1.item.size ?? 0) }
         let leaves = Dictionary(expected.map { ($0.relative, $0.item.size ?? 0) }, uniquingKeysWith: { one, _ in one })
         var outcome = RestoreOutcome()
         var files = 0, doneBefore = 0
         say(.waiting)
-        for (index, batch) in PathText.batches(items).enumerated() {
+        let batches = PathText.batches(items)
+        for (index, batch) in batches.enumerated() {
             // The start before has given the folders the backup's permissions. This one gives them again to those it uses.
             if index > 0 { open(batch, in: target) }
             var part = RestoreOutcome()
-            part.code = session.run(.restore(settings: session.settings, backup: request.backup, folder: plan.folder, items: batch, target: target, mode: .write), onLine: { text in
+            part.code = session.run(.restore(settings: session.settings, backup: request.backup, folder: plan.folder, items: batch, target: target,
+                                             mode: finishing ? .finish : .write), onLine: { text in
                 let line = RestoreLine(text)
                 part.take(line)
                 switch line {
@@ -142,7 +222,8 @@ public final class RestoreRun {
             outcome.code = max(outcome.code, part.code)
             outcome.hasSummary = part.hasSummary
             guard part.hasSummary, !session.cancellation.isCancelled else {
-                return Restored(code: session.cancellation.isCancelled ? Outcome.exitCancelled : part.code == 0 ? 1 : part.code, isWhole: false, bad: [:])
+                return Restored(code: session.cancellation.isCancelled ? Outcome.exitCancelled : part.code == 0 ? 1 : part.code, isWhole: false, bad: [:],
+                                errors: errors(outcome, expected, in: target), written: written(outcome.named, expected, in: target), datesAreSet: part.hasSummary && index == batches.count - 1)
             }
         }
         // After an error restic ends without its check. So the files are compared with the backup by a run that writes nothing.
@@ -161,12 +242,12 @@ public final class RestoreRun {
             let look = FileLook.at(target + entry.relative).look
             if let message = outcome.error(of: entry.relative, target: target) {
                 bad[entry.relative] = message
-            } else if outcome.named[entry.relative] != .restored {
-                bad[entry.relative] = "restic didn't restore it"
+            } else if finishing ? outcome.named[entry.relative] == nil : outcome.named[entry.relative] != .restored {
+                bad[entry.relative] = "not restored"
             } else if look?.kind != entry.item.kind || (entry.item.kind == .file && look?.size != entry.item.size) {
-                bad[entry.relative] = "what restic restored isn't what the backup has"
+                bad[entry.relative] = "doesn't match backup"
             } else if let compared, entry.item.kind == .file, compared[entry.relative] != .unchanged {
-                bad[entry.relative] = "it couldn't be checked"
+                bad[entry.relative] = "not verified"
             }
         }
         // Two files of the backup whose names this disk can't tell apart: there is one file, and nobody knows which. The disk's own
@@ -174,10 +255,19 @@ public final class RestoreRun {
         var byInode: [UInt64: String] = [:]
         for entry in expected {
             guard let look = FileLook.at(target + entry.relative).look, look.links == 1, let other = byInode.updateValue(entry.relative, forKey: look.inode) else { continue }
-            for relative in [entry.relative, other] { bad[relative] = "the backup has two files whose names can't be told apart on this disk" }
+            for relative in [entry.relative, other] { bad[relative] = "name conflict" }
         }
         let stopped = session.cancellation.isCancelled
-        return Restored(code: stopped ? Outcome.exitCancelled : outcome.code, isWhole: !stopped, bad: bad)
+        return Restored(code: stopped ? Outcome.exitCancelled : outcome.code, isWhole: !stopped, bad: bad, errors: errors(outcome, expected, in: target),
+                        written: stopped ? written(outcome.named, expected, in: target) : [], datesAreSet: stopped)
+    }
+
+    private func errors(_ outcome: RestoreOutcome, _ expected: [RestorePlan.Entry], in target: String) -> [String: String] {
+        var found: [String: String] = [:]
+        for entry in expected {
+            if let message = outcome.error(of: entry.relative, target: target) { found[entry.relative] = message }
+        }
+        return found
     }
 
     private func open(_ items: [String], in target: String) {
@@ -200,17 +290,108 @@ public final class RestoreRun {
             throw RestoreStop.refused("\(plan.place) couldn't be made: \(String(cString: strerror(errno)))")
         }
         let expected = plan.entries.filter { $0.isLeaf && $0.state != .leftAlone }
-        let restored = restore(plan.items, from: plan, into: plan.place, expected: expected)
-        // Only a folder that is still empty can be removed this way.
-        if !restored.isWhole, rmdir(plan.place) == 0 { throw RestoreStop.ended(restored.code) }
+        // From here on a file in the folder can be half written. The record says so until the restore has finished, and it is
+        // on the disk before restic is started.
+        let record = FileLook.at(plan.place).look.flatMap { made in
+            made.kind == .folder ? RestoreRecord(backup: request.backup, items: request.items, place: plan.place, started: clock(), files: expected.count,
+                                                 bytes: expected.reduce(0) { $0 + ($1.item.size ?? 0) }, device: made.device, inode: made.inode) : nil
+        }
+        guard let record, record.save(store: store) else {
+            RestoreRecord.remove(store: store)
+            rmdir(plan.place)
+            throw RestoreStop.refused("the record of this restore couldn't be written, so nothing was restored")
+        }
+        var restored = restore(plan.items, from: plan, into: plan.place, expected: expected)
+        // restic can have waited for hours for a lock, with the empty folder standing there. If it isn't the folder that
+        // was made any more, nobody knows where restic wrote: nothing counts as restored, nothing is removed by its name,
+        // and the record stays.
+        guard record.folderIsItsOwn else {
+            // Nothing began, as with a repository that stayed locked: the exit code says it all.
+            if !restored.isWhole, [10, 11, 12].contains(restored.code) { throw RestoreStop.ended(restored.code) }
+            if restored.isWhole {
+                let why = "folder was replaced"
+                restored = Restored(code: restored.code == 0 ? 1 : restored.code, isWhole: true, bad: Dictionary(expected.map { ($0.relative, why) }, uniquingKeysWith: { one, _ in one }))
+            }
+            return settle(restored, expected)
+        }
+        // Only a folder that is still empty can be removed this way: restic never wrote.
+        if !restored.isWhole, rmdir(plan.place) == 0 {
+            RestoreRecord.remove(store: store)
+            throw RestoreStop.ended(restored.code)
+        }
+        return settle(restored, expected)
+    }
+
+    /// The results of a restore into a new folder, the first run or the one that finishes it. The record goes only when all
+    /// of it is there: restic ended well by itself, and no file failed.
+    private func settle(_ restored: Restored, _ expected: [RestorePlan.Entry], finishing: Bool = false) -> Int32 {
         for entry in expected {
-            if !restored.isWhole {
-                add(restored.code == Outcome.exitCancelled ? .unfinished : .failed, entry.relative, "restic didn't finish")
+            if !restored.isWhole, let message = restored.errors[entry.relative] {
+                // restic said what went wrong with it before it was stopped or ended: that stands, whatever is on the disk.
+                add(.failed, entry.relative, message)
+            } else if !restored.isWhole {
+                // What a restic that didn't reach its end leaves is said file by file, as far as it is known without reading
+                // them all. A finish knows nothing of a file that it didn't get to: the run before it may have written it.
+                let why = restored.written.contains(entry.relative) ? (restored.datesAreSet ? "unchecked" : "written") : finishing ? "notReached" : "notWritten"
+                // Stopped by the owner, it is unfinished. A restic that ended by itself without its summary failed.
+                add(restored.code == Outcome.exitCancelled ? .unfinished : .failed, entry.relative, why)
             } else {
                 add(restored.bad[entry.relative] == nil ? .restored : .failed, entry.relative, restored.bad[entry.relative])
             }
         }
+        if restored.isWhole, restored.code == 0, restored.bad.isEmpty { RestoreRecord.remove(store: store) }
         return restored.code
+    }
+
+    // MARK: - a restore into a new folder that didn't finish
+
+    /// Why this restore can't start, by the record of one into a new folder, or nil.
+    private func refusalByTheRecord() -> String? {
+        // One look, for all that follows.
+        let found = RestoreRecord.find(store: store)
+        var record: RestoreRecord?
+        if case .record(let read) = found { record = read }
+        if request.isFinish {
+            guard let record, record.isOf(request) else { return "no restore into \(request.place) is unfinished" }
+            guard record.folderIsItsOwn else { return "\(request.place) isn't the folder that the restore made" }
+            return nil
+        }
+        guard request.new else { return nil }
+        guard let record else {
+            // A file that is there and is no record is of a restore that nobody can name any more. It is kept under another
+            // name before this restore writes its own, and never written over: if that can't be done, nothing is restored.
+            if found == .unopened { return "the record of an earlier restore couldn't be opened" }
+            if found == .damaged, RestoreRecord.putAsideIfUnreadable(store: store, clock: clock) == nil {
+                return "the record of an earlier restore can't be read, and couldn't be put aside"
+            }
+            return nil
+        }
+        // A record without its folder is of nothing.
+        if record.folderIsGone {
+            RestoreRecord.remove(store: store)
+            return nil
+        }
+        return "an earlier restore, into \(record.place), didn't finish"
+    }
+
+    /// Restores the whole selection again over the folder of a restore that didn't finish.
+    private func finish(_ plan: RestorePlan) throws -> Int32 {
+        if let inTheWay = plan.inTheWayOfAFinish {
+            throw RestoreStop.refused("\(plan.path(inTheWay.relative)) isn't what the backup has there, and finishing would remove it")
+        }
+        guard let record = RestoreRecord.read(store: store), record.isOf(request), record.folderIsItsOwn else {
+            throw RestoreStop.refused("\(request.place) isn't the folder that the restore made")
+        }
+        let expected = plan.entries.filter { $0.isLeaf && $0.state != .leftAlone }
+        var restored = restore(plan.items, from: plan, into: plan.place, expected: expected, finishing: true)
+        // Nothing began, as with a repository that is locked: the exit code says it all.
+        if !restored.isWhole, [10, 11, 12].contains(restored.code) { throw RestoreStop.ended(restored.code) }
+        // Right after restic: if the folder was exchanged meanwhile, nobody knows where it wrote.
+        if !record.folderIsItsOwn {
+            let why = "folder was replaced"
+            restored = Restored(code: restored.code == 0 ? 1 : restored.code, isWhole: true, bad: Dictionary(expected.map { ($0.relative, why) }, uniquingKeysWith: { one, _ in one }))
+        }
+        return settle(restored, expected, finishing: true)
     }
 
     // MARK: - into a folder that exists
@@ -244,7 +425,7 @@ public final class RestoreRun {
 
         let restored = restore(items, from: plan, into: aside.folder, expected: expected)
         guard restored.isWhole else {
-            for entry in expected { add(restored.code == Outcome.exitCancelled ? .unfinished : .failed, entry.relative, "restic didn't finish") }
+            for entry in expected { add(restored.code == Outcome.exitCancelled ? .unfinished : .failed, entry.relative, "interrupted") }
             // Nothing began, as with a repository that stayed locked: the exit code says it all.
             if [10, 11, 12].contains(restored.code) {
                 results = []
@@ -257,7 +438,7 @@ public final class RestoreRun {
             aside.remove(relative)
         }
         guard aside.settle() else {
-            for entry in expected where restored.bad[entry.relative] == nil { add(.failed, entry.relative, "what was restored couldn't be written to the disk") }
+            for entry in expected where restored.bad[entry.relative] == nil { add(.failed, entry.relative, "can't write to disk") }
             return 1
         }
         say(.moving)
@@ -300,7 +481,7 @@ public final class RestoreRun {
             held = try look(in: request.before ?? "", for: ordered.map { $0.path })
         } catch {
             let isStopped = session.cancellation.isCancelled
-            ordered.forEach { add(isStopped ? .unfinished : .failed, $0.item, isStopped ? nil : "the backup that holds it couldn't be read again") }
+            ordered.forEach { add(isStopped ? .unfinished : .failed, $0.item, isStopped ? nil : "can't read backup") }
             if case .ended(let code)? = error as? RestoreStop { return code }
             return 1
         }
@@ -310,7 +491,7 @@ public final class RestoreRun {
             return isHeld
         }
         guard aside.note(ordered, before: request.before ?? "") else {
-            ordered.forEach { add(.failed, $0.item, "the list of moves couldn't be written") }
+            ordered.forEach { add(.failed, $0.item, "can't write to disk") }
             return 1
         }
         for replacement in ordered {
@@ -463,6 +644,8 @@ public final class RestoreRun {
             for leftAlone in plan.leftAlone { add(.leftAlone, leftAlone.relative, leftAlone.why.rawValue) }
         }
         sayWhatIsLeft()
+        // Only a file has a size in the backup's listing.
+        let sizes = Dictionary(plan.entries.map { ($0.relative, $0.item.size) }, uniquingKeysWith: { one, _ in one })
         var counts: [HelperLine.Result: Int] = [:]
         for kind in [HelperLine.Result.failed, .unfinished, .leftAlone, .replaced, .restored] {
             let own = results.filter { $0.result == kind }.sorted { $0.relative < $1.relative }
@@ -470,6 +653,8 @@ public final class RestoreRun {
             for result in own {
                 var line = HelperLine(.result, path: plan.path(result.relative), why: result.why)
                 line.result = kind
+                line.source = PathText.join(plan.folder, result.relative)
+                line.size = sizes[result.relative] ?? nil
                 session.lines.write(line)
             }
         }

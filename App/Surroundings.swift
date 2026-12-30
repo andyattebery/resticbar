@@ -2,8 +2,8 @@ import Foundation
 import ResticBarCore
 
 /// What the menu bar item works on: this Mac's own folders and settings, launchd, macOS and the clock of the time awake.
-/// The model and the views take them from here alone. The other places are `HelperProgram` and `BackupsWindow`, which start
-/// the helper. So an app that is built with other files in the place of those three reaches none of them.
+/// The model and the views take them from here alone. The other place is `HelperProgram`, which starts
+/// the helper. So an app that is built with other files in the place of those two reaches none of them.
 enum Surroundings {
     static let locations = Locations()
     static let launchctl: Launchctl = SystemLaunchctl()

@@ -161,4 +161,28 @@ final class StatusReaderTests: XCTestCase {
         try Data("not json".utf8).write(to: home.store.pauseFile)
         XCTAssertNil(reader.read().pause)
     }
+
+
+    func testARestoreThatDidNotFinishIsReadWhileNoneRuns() throws {
+        try home.store.makeFolder()
+        XCTAssertNil(reader.read().unfinishedRestore)
+        let look = try XCTUnwrap(FileLook.at(home.root.path).look)
+        let record = RestoreRecord(backup: "0123abcd", items: ["/data/alex/notes"], place: home.root.path, started: began, files: 2, bytes: 3,
+                                   device: look.device, inode: look.inode)
+        XCTAssertTrue(record.save(store: home.store))
+        XCTAssertEqual(reader.read().unfinishedRestore, record)
+        XCTAssertEqual(reader.readState(into: StatusInputs(settings: .wrong(["x"]))).unfinishedRestore, record)
+        // What the menu bar item keeps in memory is left as it was.
+        var inputs = StatusInputs(settings: .wrong(["x"]))
+        inputs.restore = RestoreStatus(running: "Restoring 1 of 2 files", cancelAsksFirst: true, last: "x")
+        XCTAssertEqual(reader.readState(into: inputs).restore, inputs.restore)
+        let held = try XCTUnwrap(FileLock.tryLock(at: home.store.restoreLockFile))
+        XCTAssertNil(reader.read().unfinishedRestore)
+        held.unlock()
+        XCTAssertNil(reader.read().unreadableRestoreRecord)
+        try Data("not json".utf8).write(to: home.store.restoreFile)
+        XCTAssertNil(reader.read().unfinishedRestore)
+        // It isn't passed over: its path is handed on.
+        XCTAssertEqual(reader.read().unreadableRestoreRecord, home.store.restoreFile.path)
+    }
 }

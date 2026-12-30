@@ -25,7 +25,8 @@ enum HelperProgram {
 
     /// Runs one of its commands to the end. It blocks its caller, so it isn't for the main thread.
     /// `input` is what it reads. `onStart` is handed something that ends the command early, and `onLine` each line as it comes.
-    static func run(_ arguments: [String], input: String? = nil, onStart: (@escaping () -> Void) -> Void = { _ in },
+    /// Without `keepsLines` the answer has none of them: a restore prints a line for every file.
+    static func run(_ arguments: [String], input: String? = nil, keepsLines: Bool = true, onStart: (@escaping () -> Void) -> Void = { _ in },
                     onLine: @escaping (String) -> Void = { _ in }) -> Answer {
         guard let helper = Bundle.main.url(forAuxiliaryExecutable: "resticbar-helper") else {
             return Answer(end: .notStarted("it isn't in the app's bundle"))
@@ -33,7 +34,7 @@ enum HelperProgram {
         var answer = Answer(end: .exit(0))
         let child = ChildProcess(executable: helper.path, arguments: arguments)
         onStart { child.interrupt() }
-        answer.end = child.run(input: input, onStdout: { answer.lines.append($0); onLine($0) }, onStderr: { answer.said.append($0) })
+        answer.end = child.run(input: input, onStdout: { if keepsLines { answer.lines.append($0) }; onLine($0) }, onStderr: { answer.said.append($0) })
         return answer
     }
 }

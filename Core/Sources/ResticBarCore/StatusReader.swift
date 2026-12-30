@@ -1,5 +1,21 @@
 import Foundation
 
+/// A restore that the menu bar item started, in plain values. It is in the menu bar item's memory: no file tells of it.
+public struct RestoreStatus: Equatable {
+    /// The line of the restore that runs now, as its window has it. nil when none runs.
+    public var running: String?
+    /// Whether "Cancel Restore" asks first: files are being written.
+    public var cancelAsksFirst: Bool
+    /// How the last restore ended. It stays until the next one starts.
+    public var last: String?
+
+    public init(running: String? = nil, cancelAsksFirst: Bool = false, last: String? = nil) {
+        self.running = running
+        self.cancelAsksFirst = cancelAsksFirst
+        self.last = last
+    }
+}
+
 /// Everything the menu shows, read at one moment.
 public struct StatusInputs: Equatable {
     /// The settings, or the list of what is wrong with them.
@@ -25,11 +41,20 @@ public struct StatusInputs: Equatable {
     public var behind: [String]
     /// Plain lines from the menu bar item itself. They are shown as they are and are never a problem.
     public var notes: [String]
+    /// The restore that runs, and the last one's line. The menu bar item keeps them in memory and puts them here.
+    public var restore: RestoreStatus
+    /// restore.json, when it is there and no restore runs: a restore into a new folder that didn't finish.
+    public var unfinishedRestore: RestoreRecord?
+    /// restore.json's path, when it is there, no restore runs, and it can't be read.
+    public var unreadableRestoreRecord: String?
 
     public init(settings: SettingsResult, liveRuns: [RunState] = [], finishing: [String] = [],
                 lastResults: [String: LastResult] = [:], jobs: [JobState] = [], repository: RepositoryState? = nil,
                 alerts: AlertsState = AlertsState(), pause: PauseState? = nil, server: ServerResults? = nil,
-                late: [LateBackup] = [], behind: [String] = [], notes: [String] = []) {
+                late: [LateBackup] = [], behind: [String] = [], notes: [String] = [], restore: RestoreStatus = RestoreStatus(),
+                unfinishedRestore: RestoreRecord? = nil) {
+        self.restore = restore
+        self.unfinishedRestore = unfinishedRestore
         self.behind = behind
         self.late = late
         self.pause = pause
@@ -90,6 +115,8 @@ public struct StatusReader {
         next.repository = store.read(RepositoryState.self, from: store.repositoryFile)
         next.alerts = store.read(AlertsState.self, from: store.alertsFile) ?? AlertsState()
         next.pause = Pause.read(store: store)
+        next.unfinishedRestore = RestoreRecord.unfinished(store: store)
+        next.unreadableRestoreRecord = RestoreRecord.unreadable(store: store)
         return next
     }
 

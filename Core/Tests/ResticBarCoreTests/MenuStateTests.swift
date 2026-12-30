@@ -1087,4 +1087,87 @@ final class MenuStateTests: XCTestCase {
         XCTAssertEqual(MenuState.loginItemNote(error: String(repeating: "x", count: 80)), "ResticBar couldn't be set to open at login: " + String(repeating: "x", count: 80))
         XCTAssertEqual(MenuState.loginItemNote(error: String(repeating: "x", count: 81)), "ResticBar couldn't be set to open at login: " + String(repeating: "x", count: 80) + "…")
     }
+
+
+    // MARK: - a restore
+
+    private let unfinished = RestoreRecord(backup: "0123abcd", items: ["/data/alex/Projects/notes"], place: "/data/alex/Restored/2026-01-05 15-00 Home",
+                                           started: at("2026-01-07T10:00:00Z"), files: 214, bytes: 38_000_000, device: 1, inode: 2)
+
+    func testWithoutARestoreThereIsNoLine() {
+        XCTAssertNil(make(idle()).restoreLine)
+        XCTAssertNil(MenuState.starting.restoreLine)
+        // A record that can't be read comes after an unfinished restore and before the last one's end.
+        var unreadable = idle()
+        unreadable.unreadableRestoreRecord = "/data/alex/state/restore.json"
+        unreadable.restore = RestoreStatus(last: "Restored 2 files to ~/Restored/x")
+        XCTAssertEqual(make(unreadable).restoreLine, .unreadableRecord)
+        XCTAssertEqual(make(unreadable).restoreLine?.text, "A restore's record can't be read")
+        XCTAssertEqual(make(unreadable).icon, make(idle()).icon)
+    }
+
+    func testARunningRestoreHasItsLineAndWhetherCancelAsks() {
+        var inputs = idle()
+        inputs.restore = RestoreStatus(running: "Restoring 120 of 214 files", cancelAsksFirst: true)
+        XCTAssertEqual(make(inputs).restoreLine, .running("Restoring 120 of 214 files", cancelAsksFirst: true))
+        XCTAssertEqual(make(inputs).restoreLine?.text, "Restoring 120 of 214 files")
+        inputs.restore = RestoreStatus(running: "Starting the restore")
+        XCTAssertEqual(make(inputs).restoreLine, .running("Starting the restore", cancelAsksFirst: false))
+        // It comes before a record, which is there while a restore into a new folder runs, and before the last one's end.
+        inputs.restore.last = "Restored 3 files to ~/Restored/x"
+        inputs.unfinishedRestore = unfinished
+        XCTAssertEqual(make(inputs).restoreLine, .running("Starting the restore", cancelAsksFirst: false))
+        // Also with wrong settings: the restore runs all the same.
+        inputs.settings = .wrong(["x"])
+        XCTAssertEqual(make(inputs).restoreLine, .running("Starting the restore", cancelAsksFirst: false))
+    }
+
+    func testARestoreThatDidNotFinishHasItsLineUntilItIsFinishedOrLeft() {
+        var inputs = idle()
+        inputs.unfinishedRestore = unfinished
+        XCTAssertEqual(make(inputs).restoreLine, .unfinished)
+        XCTAssertEqual(make(inputs).restoreLine?.text, "A restore didn't finish")
+        // The end of the restore that was stopped says less than that.
+        inputs.restore.last = "The restore was stopped"
+        XCTAssertEqual(make(inputs).restoreLine, .unfinished)
+        inputs.unfinishedRestore = nil
+        XCTAssertEqual(make(inputs).restoreLine, .last("The restore was stopped"))
+    }
+
+    func testTheLastRestoresLineStaysUntilTheNextOne() {
+        var inputs = idle()
+        inputs.restore = RestoreStatus(last: "Restored 214 files to ~/Restored/2026-01-05 15-00 Home")
+        XCTAssertEqual(make(inputs).restoreLine, .last("Restored 214 files to ~/Restored/2026-01-05 15-00 Home"))
+        XCTAssertEqual(make(inputs).restoreLine?.text, "Restored 214 files to ~/Restored/2026-01-05 15-00 Home")
+        inputs.restore.running = "Starting the restore"
+        XCTAssertEqual(make(inputs).restoreLine?.text, "Starting the restore")
+    }
+
+    /// The icon's four states are about backups.
+    func testARestoreChangesNeitherTheIconNorWhatABackupMayDo() {
+        let plain = make(idle())
+        for (restore, record) in [(RestoreStatus(running: "Restoring 1 of 2 files", cancelAsksFirst: true), nil), (RestoreStatus(), unfinished),
+                                  (RestoreStatus(last: "Restored 2 files"), nil)] as [(RestoreStatus, RestoreRecord?)] {
+            var inputs = idle()
+            inputs.restore = restore
+            inputs.unfinishedRestore = record
+            var menu = make(inputs)
+            XCTAssertNotNil(menu.restoreLine)
+            XCTAssertEqual(menu.icon, .idle)
+            XCTAssertEqual(menu.iconLabel, "ResticBar")
+            menu.restoreLine = nil
+            XCTAssertEqual(menu, plain)
+        }
+    }
+
+    func testTheLogsLineHasARestoresEndAndNotItsProgress() {
+        var inputs = idle()
+        let plain = make(inputs).logLine
+        inputs.restore = RestoreStatus(running: "Restoring 120 of 214 files", last: "Restored 2 files")
+        XCTAssertEqual(make(inputs).logLine, plain)
+        inputs.restore.running = nil
+        XCTAssertEqual(make(inputs).logLine, plain.replacingOccurrences(of: " | Back Up Now", with: " | Restored 2 files | Back Up Now"))
+        inputs.unfinishedRestore = unfinished
+        XCTAssertEqual(make(inputs).logLine, plain.replacingOccurrences(of: " | Back Up Now", with: " | A restore didn't finish | Back Up Now"))
+    }
 }

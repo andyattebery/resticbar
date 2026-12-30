@@ -45,7 +45,7 @@ final class SafeMoveTests: XCTestCase {
         XCTAssertEqual(aside.moveMissing("/there/new"), .moved)
         XCTAssertEqual(text(place + "/there/a.txt"), "a")
         XCTAssertEqual(text(place + "/there/new/b.txt"), "b")
-        XCTAssertEqual(aside.moveMissing("/there/none"), .failed("restic didn't restore it"))
+        XCTAssertEqual(aside.moveMissing("/there/none"), .failed("not restored"))
         XCTAssertEqual(aside.clearUp(), [])
         XCTAssertEqual(leftInTheStateFolder, [])
     }
@@ -108,7 +108,7 @@ final class SafeMoveTests: XCTestCase {
         XCTAssertEqual(text(aside.folder + "/plan.md"), "mine")
         XCTAssertEqual(aside.clearUp(), [])
         XCTAssertEqual(leftInTheStateFolder, [])
-        XCTAssertEqual(try aside.replace("/other"), .failed("it isn't in the list of moves"))
+        XCTAssertEqual(try aside.replace("/other"), .failed("not in move list"))
     }
 
     func testAFileThatChangedBeforeTheExchangeStays() throws {

@@ -52,16 +52,22 @@ struct RestorePlan {
     private(set) var tops: [String] = []
     private(set) var leftAlone: [LeftAlone] = []
 
+    /// A restore into a new folder is being finished: the folder is there, with what the first run left in it.
+    private let isFinish: Bool
+
     /// What was found in the folders that both have, for telling what only the Mac has.
     private var seen: [String: Set<String>] = [:]
     private var inodes: Set<UInt64> = []
 
     // MARK: - making it
 
-    static func make(request: RestoreRequest, session: ResticSession, library: String) throws -> RestorePlan {
+    /// `comparing`: restic also compares what is there with the backup, which reads every file whose size or date isn't the
+    /// backup's. Without it the plan knows only what `lstat` says: what is there, and of what kind.
+    static func make(request: RestoreRequest, session: ResticSession, library: String, comparing: Bool = true) throws -> RestorePlan {
         var plan = try RestorePlan(request: request, library: library)
         let selected = try plan.selected(session)
         plan.lookAtThePlace(selected)
+        guard comparing else { return plan }
         try plan.compare(session)
         try plan.compareLinks(session)
         return plan
@@ -72,8 +78,14 @@ struct RestorePlan {
         folder = request.folder
         let base = folder
         items = request.items.compactMap { PathText.relative($0, to: base) }
+        isFinish = request.isFinish
         if request.new {
-            guard FileLook.at(request.place) == .missing else { throw RestoreStop.refused("\(request.place) is there already") }
+            if isFinish {
+                // By `lstat`: a link of that name isn't the folder that the restore made.
+                guard FileLook.at(request.place).look?.kind == .folder else { throw RestoreStop.refused("\(request.place) isn't a folder") }
+            } else {
+                guard FileLook.at(request.place) == .missing else { throw RestoreStop.refused("\(request.place) is there already") }
+            }
             place = request.place
             guard !LibraryRule.forbids(place, library: library) else { throw RestoreStop.refused("nothing is restored into ~/Library") }
         } else {
@@ -147,7 +159,7 @@ struct RestorePlan {
         // The backup's listing names a folder before what is in it.
         case nil: return alone(relative, kind, .unreadable)
         }
-        switch request.new ? .missing : FileLook.at(place + relative) {
+        switch request.new && !isFinish ? .missing : FileLook.at(place + relative) {
         case .missing:
             tops.append(relative)
             return .missing(top: relative)
@@ -221,11 +233,20 @@ struct RestorePlan {
             if entry.item.kind == .link, length > 0, let target = targets[entry.item.path],
                target.utf8.elementsEqual(buffer[..<length].map { UInt8(bitPattern: $0) }) {
                 entries[index].state = .unchanged
+            } else if isFinish {
+                // In the restore's own folder restic makes it again as the backup has it.
+                entries[index].state = .different
             } else {
                 entries[index].state = .leftAlone
                 leftAlone.append(LeftAlone(relative: entry.relative, kind: entry.item.kind, why: entry.item.kind == .link ? .link : .otherKind))
             }
         }
+    }
+
+    /// What stands in the way of finishing a restore: something of another kind than the backup has there, which restic would
+    /// delete, or something that can't be looked at.
+    var inTheWayOfAFinish: LeftAlone? {
+        leftAlone.first { $0.why == .otherKind || $0.why == .unreadable }
     }
 
     // MARK: - what it says

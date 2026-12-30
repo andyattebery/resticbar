@@ -6,6 +6,7 @@ import SwiftUI
 @main
 struct ResticBarApp: App {
     @StateObject private var model = StatusModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     init() {
         DockPresence.shared.start()
@@ -19,13 +20,18 @@ struct ResticBarApp: App {
         }
         .menuBarExtraStyle(.menu)
 
-        // No window opens at the app's start or comes back by itself.
-        Window("Backups", id: AppWindow.backups.rawValue) {
-            BackupsWindow()
+        // No window opens at the app's start or comes back by itself. This one keeps its size and place through a quit
+        // by a name that `BackupsWindow` gives it.
+        Window(BackupsWindow.title, id: AppWindow.backups.rawValue) {
+            BackupsWindow(model: model.backups)
         }
+        .defaultSize(width: 1040, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
-        .commands { AppCommands() }
+        .commands {
+            AppCommands()
+            BackupsCommands(model: model.backups, can: model.backupsMenu)
+        }
 
         // These two are about something that was clicked. The Window menu would open them empty.
         Window("Details", id: AppWindow.details.rawValue) {

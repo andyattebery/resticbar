@@ -26,6 +26,8 @@ public struct HelperLine: Codable, Equatable {
     public var below: Int?
     /// Where a file is now that couldn't be put back.
     public var now: String?
+    /// Where a file of a `result` is in the backup. Its `path` is where it is restored to.
+    public var source: String?
     public var hits: Int?
     public var more: Bool?
     public var incomplete: Bool?

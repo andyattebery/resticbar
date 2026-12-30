@@ -48,6 +48,16 @@ struct MenuView: View {
         case .none:
             EmptyView()
         }
+        if let restore = menu.restoreLine {
+            Button(restore.title) { AppWindow.backups.open(with: openWindow) }
+            if case .running = restore {
+                // Once files are being written, the window asks first.
+                Button("Cancel Restore") {
+                    // By what the restore does now, not by what this menu was drawn with.
+                    if model.backups.cancelRestore() { AppWindow.backups.open(with: openWindow) }
+                }
+            }
+        }
         Divider()
 
         // The backups there are.

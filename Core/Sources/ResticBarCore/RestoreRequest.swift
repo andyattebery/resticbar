@@ -14,15 +14,21 @@ public struct RestoreRequest: Codable, Equatable {
     public var replace: [String]?
     /// The backup that holds the files to be replaced.
     public var before: String?
+    /// True for a restore into a new folder that didn't finish, and is done again over that folder. Only with `new`.
+    public var finish: Bool?
 
-    public init(backup: String, items: [String], place: String, new: Bool, replace: [String]? = nil, before: String? = nil) {
+    public init(backup: String, items: [String], place: String, new: Bool, replace: [String]? = nil, before: String? = nil, finish: Bool? = nil) {
         self.backup = backup
         self.items = items
         self.place = place
         self.new = new
         self.replace = replace
         self.before = before
+        self.finish = finish
     }
+
+    /// Whether this finishes a restore into a new folder.
+    var isFinish: Bool { finish == true }
 
     struct Wrong: Error, Equatable {
         var why: String
@@ -41,11 +47,16 @@ public struct RestoreRequest: Codable, Equatable {
     /// Reads and checks what was handed over. An item inside another one is dropped.
     static func read(_ data: Data) throws -> RestoreRequest {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw Wrong(why: "the request isn't a JSON object") }
-        let known: Set = ["backup", "items", "place", "new", "replace", "before"]
+        let known: Set = ["backup", "items", "place", "new", "replace", "before", "finish"]
         // A key that is misspelt must not be passed over: without "new" or "replace" it would be another restore.
         if let unknown = json.keys.sorted().first(where: { !known.contains($0) }) { throw Wrong(why: "\"\(unknown)\" isn't known") }
         guard var request = try? JSONDecoder().decode(RestoreRequest.self, from: data) else {
             throw Wrong(why: "the request needs \"backup\", \"items\", \"place\" and \"new\", each of its kind")
+        }
+        // Only a restore into a new folder can be half done. One that is false says nothing.
+        if request.finish == false { request.finish = nil }
+        guard !request.isFinish || (request.new && request.replace == nil && request.before == nil) else {
+            throw Wrong(why: "\"finish\" goes only with a new folder, and without \"replace\"")
         }
         guard isBackup(request.backup) else { throw Wrong(why: "\"backup\" isn't a backup's identifier") }
         let items = request.items.compactMap(PathText.clean)

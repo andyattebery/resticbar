@@ -104,6 +104,9 @@ public struct ResticCommand: Equatable {
         case dryRun(everyFile: Bool)
         /// Writes, over nothing that is there, and reads all of it again.
         case write
+        /// Writes again what a restore into a new folder had begun: every file that is there is read, one that isn't the
+        /// backup's is written anew, and all of it is read again. It doesn't wait for a lock.
+        case finish
     }
 
     /// `items` are paths below `folder` that start with "/", and so do the paths of what restic names.
@@ -115,6 +118,8 @@ public struct ResticCommand: Equatable {
         case .write:
             arguments += repositoryArguments + ["--overwrite", "never", "--verify"]
             if settings.repository.lockWaitMinutes > 0 { arguments += ["--retry-lock", "\(settings.repository.lockWaitMinutes)m"] }
+        case .finish:
+            arguments += repositoryArguments + ["--overwrite", "always", "--verify"]
         }
         arguments += ["--target", target]
         for item in items { arguments += ["--include", literalPattern(item)] }

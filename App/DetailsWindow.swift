@@ -164,22 +164,6 @@ private struct Fitting<Content: View>: View {
     }
 }
 
-/// The first line of the window, whatever stands below it: the sign and the title, both as big as text.
-private struct Title: View {
-    let symbol: String
-    let color: Color
-    let text: String
-
-    var body: some View {
-        Label {
-            Text(text).fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(color)
-        }
-        .font(.headline)
-    }
-}
-
 /// A window that only says something: a title, what there is to say, and a button. It is as big as that.
 private struct Message: View {
     let symbol: String
