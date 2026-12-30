@@ -60,17 +60,11 @@ case "run":
     guard arguments.count == 2, Settings.isValidSetName(arguments[1]) else { wrongCall() }
     let run = BackupRun(setName: arguments[1], environment: RunEnvironment(locations: locations, secrets: secrets))
     // The signals are handled on a queue of their own, since the run itself blocks the main thread.
-    signal(SIGTERM, SIG_IGN)
-    signal(SIGINT, SIG_IGN)
     let queue = DispatchQueue(label: "signals")
-    let onTerminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: queue)
     // launchd's way to end a job, as at a restart of the Mac.
-    onTerminate.setEventHandler { run.cancel(passOn: true, cutOff: true) }
-    onTerminate.resume()
+    Signals.handle([SIGTERM], on: queue) { _ in run.cancel(passOn: true, cutOff: true) }
     // "Cancel Backup". In a terminal, Ctrl-C reaches restic by itself, so the helper doesn't send it a second time.
-    let onInterrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: queue)
-    onInterrupt.setEventHandler { run.cancel(passOn: isatty(STDIN_FILENO) == 0) }
-    onInterrupt.resume()
+    Signals.handle([SIGINT], on: queue) { _ in run.cancel(passOn: isatty(STDIN_FILENO) == 0) }
     exit(run.run())
 
 case "restic":
@@ -111,12 +105,7 @@ case "repository":
     let new = input()
     // Until something is saved, a signal ends restic's try and nothing else.
     let trial = Changing.Trial()
-    for number in [SIGINT, SIGTERM] { signal(number, SIG_IGN) }
-    let sources = [SIGINT, SIGTERM].map { DispatchSource.makeSignalSource(signal: $0, queue: DispatchQueue(label: "signals")) }
-    sources.forEach { source in
-        source.setEventHandler { trial.stop() }
-        source.resume()
-    }
+    Signals.handle([SIGINT, SIGTERM]) { _ in trial.stop() }
     exit(Changing.setRepository(json: new, locations: locations, secrets: secrets, trial: trial, beforeSaving: letNothingStopIt, say: say))
 
 case "sizes":
@@ -138,16 +127,10 @@ case "silence":
 case "list", "search", "versions", "compare", "fetch", "restore":
     // Whoever reads this may go away: the failed line says so, and restic is stopped cleanly then.
     signal(SIGPIPE, SIG_IGN)
-    signal(SIGTERM, SIG_IGN)
-    signal(SIGINT, SIG_IGN)
     let cancellation = Cancellation()
     // On a queue of their own, since the command blocks the main thread. restic minds only the first signal it gets, so it
     // does no harm that Ctrl-C in a terminal has reached it already.
-    let stops = [SIGTERM, SIGINT].map { DispatchSource.makeSignalSource(signal: $0, queue: DispatchQueue(label: "signals")) }
-    for stop in stops {
-        stop.setEventHandler { cancellation.cancel() }
-        stop.resume()
-    }
+    Signals.handle([SIGTERM, SIGINT]) { _ in cancellation.cancel() }
     guard let code = Commands.backup(arguments: arguments, input: input, locations: locations, secrets: secrets,
                                      lines: LineWriter(descriptor: STDOUT_FILENO), cancellation: cancellation) else { wrongCall() }
     exit(code)
