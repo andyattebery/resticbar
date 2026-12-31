@@ -7,8 +7,6 @@ struct MatchSplitter {
     enum Part: Equatable {
         /// One match, as JSON.
         case match(Data)
-        /// The identifier of the backup that the matches before it are from.
-        case backup(String)
     }
 
     /// There was text that isn't JSON: restic passed over something.
@@ -18,9 +16,8 @@ struct MatchSplitter {
     private var inString = false
     private var escaped = false
     private var inText = false
-    /// A match, or what follows a backup's matches.
+    /// A match, as far as it has come.
     private var kept: [UInt8] = []
-    private var afterMatches = false
 
     mutating func feed(_ bytes: UnsafeRawBufferPointer, _ found: (Part) -> Void) {
         for byte in bytes { take(byte, found) }
@@ -31,7 +28,7 @@ struct MatchSplitter {
             inText = byte != 0x0A
             return
         }
-        let keeps = depth >= 4 || (depth == 2 && afterMatches)
+        let keeps = depth >= 4
         if inString {
             if keeps { kept.append(byte) }
             if escaped { escaped = false } else if byte == 0x5C { escaped = true } else if byte == 0x22 { inString = false }
@@ -48,21 +45,9 @@ struct MatchSplitter {
         case 0x7D, 0x5D: // } ]
             if depth >= 4 { kept.append(byte) }
             depth -= 1
-            switch depth {
-            case 3:
+            if depth == 3 {
                 found(.match(Data(kept)))
                 kept = []
-            case 2:
-                afterMatches = true
-                kept = []
-            case 1 where afterMatches:
-                afterMatches = false
-                let object = Data([0x7B] + kept.drop { $0 != 0x22 } + [0x7D])
-                if let json = (try? JSONSerialization.jsonObject(with: object)) as? [String: Any], let id = json["snapshot"] as? String {
-                    found(.backup(id))
-                }
-                kept = []
-            default: break
             }
         default:
             // Outside a match there are only names in quotes and numbers: a letter or a dot begins a line of text.

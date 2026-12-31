@@ -1,7 +1,7 @@
 #!/bin/bash
 # The stand-in for restic in the tests. A test copies it to a temporary folder as "restic" and puts files
 # beside it. The restic command is the first argument that is backup, unlock or snapshots, or the very first one when
-# that is ls, find, diff, dump or restore; any other call counts as "other". For that command:
+# that is ls, find, dump or restore; any other call counts as "other". For that command:
 #   calls.log         every call appends its arguments here, one line for each call
 #   given.log         every call appends what came in descriptors 3 and 4, the repository's address and its password
 #   <command>.stdout  printed to stdout
@@ -20,7 +20,7 @@ for a in "$@"; do
   esac
 done
 case ${1:-} in
-  ls|find|diff|dump|restore) CMD=$1 ;;
+  ls|find|dump|restore) CMD=$1 ;;
 esac
 echo x >> "$DIR/$CMD.count"
 N=$(wc -l < "$DIR/$CMD.count" | tr -d ' ')

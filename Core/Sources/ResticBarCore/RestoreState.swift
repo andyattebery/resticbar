@@ -8,11 +8,11 @@ public enum RestoreState: Equatable {
     /// It runs and restic hasn't begun to write: starting, or waiting for a locked repository. "Cancel Restore" stops at
     /// once. `recordStands`: the record of one that didn't finish is known, as when a finish has just started.
     case starting(RestoreActivity, recordStands: Bool)
-    /// It runs and files are written, checked or moved. "Cancel Restore" asks first.
+    /// It runs and files are written or checked. "Cancel Restore" asks first.
     case writing(RestoreActivity, recordStands: Bool)
     /// It ended, and everything that was selected is there.
     case restored(RestoreActivity)
-    /// It ended, nothing failed, and something was left alone, kept aside or left over.
+    /// It ended, nothing failed, and something was left alone.
     case leftAlone(RestoreActivity)
     /// It was stopped before a file was written. Nothing is in the folder, and there is nothing to finish.
     case stoppedEarly(RestoreActivity)
@@ -41,7 +41,7 @@ public enum RestoreState: Equatable {
         if activity.endedWell { return .restored(activity) }
         if activity.leavesNothing { return .stoppedEarly(activity) }
         guard let report = activity.report else { return .didNotStart(activity) }
-        let harmless: [RestoreReport.Kind] = [.leftAlone, .keptAside, .leftover, .restored, .replaced]
+        let harmless: [RestoreReport.Kind] = [.leftAlone, .restored]
         if activity.alert == nil, report.groups.allSatisfy({ harmless.contains($0.kind) }) { return .leftAlone(activity) }
         return .endedBadly(activity)
     }

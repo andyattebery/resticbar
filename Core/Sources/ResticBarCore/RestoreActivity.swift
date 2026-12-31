@@ -3,14 +3,14 @@ import Foundation
 /// What a restore's report lists: a row for each file, kept by how it ended.
 public struct RestoreReport: Equatable {
     public enum Kind: String, Equatable, CaseIterable {
-        case failed, unfinished, leftAlone, keptAside, leftover, replaced, restored
+        case failed, unfinished, leftAlone, restored
     }
 
     public struct Row: Equatable, Identifiable {
         public var id: Int
         public var name: String
         /// The folder it came from: its own folder in the backup, with `~` for the home folder. Where it is restored to
-        /// stands once above the table, as `To`. For what was kept aside or left over, the folder it is in on the Mac.
+        /// stands once above the table, as `To`.
         public var folder: String
         /// Its status, as `RestoreReport.status` writes it: how the file ended, and what more is known. Empty only for
         /// what was selected and not looked at yet.
@@ -100,7 +100,7 @@ public struct RestoreReport: Equatable {
     /// Of what was restored, the rows that are kept: a restore of a home folder has hundreds of thousands.
     public static let mostRestoredRows = 1000
 
-    /// In the order failed, unfinished, skipped, kept aside, left over, replaced, restored. One with nothing in it is left out.
+    /// In the order failed, unfinished, skipped, restored. One with nothing in it is left out.
     public var groups: [Group]
 
     /// Every row, for the one table that the page has: how each file ended is its status, so the table needs no headings.
@@ -114,7 +114,7 @@ public struct RestoreReport: Equatable {
 
     /// The first part of every status, in the order in which the counts and a sort by status have them: what needs a
     /// look first, and the restored last.
-    static let statusOrder = ["Failed", "Not restored", "Incomplete", "Not verified", "Skipped", "Kept aside", "Left over", "Replaced", "Restored"]
+    static let statusOrder = ["Failed", "Not restored", "Incomplete", "Not verified", "Skipped", "Restored"]
 
     /// How a status counts: its first part, but a file that is there and wasn't compared with the backup is `Not verified`,
     /// not restored.
@@ -153,10 +153,7 @@ public struct RestoreReport: Equatable {
         func with(_ how: String, _ detail: String?) -> String { (detail ?? "").isEmpty ? how : "\(how): \(detail ?? "")" }
         switch kind {
         case .restored: return "Restored"
-        case .replaced: return "Replaced"
         case .leftAlone: return with("Skipped", RestoreOffer.words(why: why))
-        case .keptAside: return with("Kept aside", why)
-        case .leftover: return with("Left over", why)
         case .failed, .unfinished:
             // What is known of a file after a restic that didn't reach its end, or by a look at the folder later.
             switch why {
@@ -171,7 +168,7 @@ public struct RestoreReport: Equatable {
     }
 
     /// Whether the report opens by itself: anything is there but what went well.
-    public var opensByItself: Bool { groups.contains { $0.kind != .restored && $0.kind != .replaced } }
+    public var opensByItself: Bool { groups.contains { $0.kind != .restored } }
 }
 
 /// A restore that the window started, from the lines of `restore write`: what the sidebar's panel, the restore's page and the menu say, the bar, the
@@ -241,10 +238,6 @@ public struct RestoreActivity: Equatable {
         case .result:
             guard let path = line.path, let kind = line.result.flatMap({ RestoreReport.Kind(rawValue: $0.rawValue) }) else { return }
             add(kind, path, reason: RestoreReport.status(kind, why: line.why), source: line.source, size: line.size)
-        case .keptAside:
-            if let path = line.path { add(.keptAside, path, reason: RestoreReport.status(.keptAside, why: "now at " + tilde(line.now ?? ""))) }
-        case .leftover:
-            if let path = line.path { add(.leftover, path, reason: RestoreReport.status(.leftover, why: "a folder of an earlier restore that couldn't be cleared up")) }
         case .end:
             end = line
         default: break
@@ -310,8 +303,8 @@ public struct RestoreActivity: Equatable {
         }
     }
 
-    /// The helper had said that files are being written, checked or moved.
-    private var hadBegun: Bool { phase == .restoring || phase == .checking || phase == .moving }
+    /// The helper had said that files are being written or checked.
+    private var hadBegun: Bool { phase == .restoring || phase == .checking }
 
     /// Where it restores to, with `~` for the home folder: the page says it from the start.
     public var placeText: String { tilde(place) }
@@ -350,13 +343,12 @@ public struct RestoreActivity: Equatable {
             return "The restore hasn't started. Waiting since \(TimeText.clock(since, calendar: calendar, locale: locale)). It starts by itself."
         case .restoring?: return hasProgress ? "Restoring \(files) of \(RestoreOffer.files(totalFiles))" : "Restoring"
         case .checking?: return "Checking the restored files"
-        case .moving?: return "Putting the files in their place"
         }
     }
 
     /// How far it is, from 0 to 1. nil until the helper says: the bar has no share then.
     public var share: Double? {
-        guard hasProgress, phase == .restoring || phase == .checking || phase == .moving else { return nil }
+        guard hasProgress, phase == .restoring || phase == .checking else { return nil }
         // Neither count is ever above its total: `take` sees to that.
         if totalBytes > 0 { return Double(bytes) / Double(totalBytes) }
         return totalFiles > 0 ? Double(files) / Double(totalFiles) : nil
@@ -364,7 +356,7 @@ public struct RestoreActivity: Equatable {
 
     /// Whether "Cancel Restore" asks first: once files are being written.
     public var cancelAsksFirst: Bool {
-        isRunning && (phase == .restoring || phase == .checking || phase == .moving)
+        isRunning && (phase == .restoring || phase == .checking)
     }
 
     public var cancelQuestion: Question {
@@ -381,11 +373,10 @@ public struct RestoreActivity: Equatable {
 
     // MARK: - at its end
 
-    /// At any end, also a refused one, when there is anything to list.
+    /// At any end, when there is anything to list.
     public var report: RestoreReport? {
         guard !isRunning else { return nil }
-        let fromEnd: [RestoreReport.Kind: Int?] = [.failed: end?.failed, .unfinished: end?.unfinished, .leftAlone: end?.leftAlone,
-                                                    .replaced: end?.replaced, .restored: end?.restored]
+        let fromEnd: [RestoreReport.Kind: Int?] = [.failed: end?.failed, .unfinished: end?.unfinished, .leftAlone: end?.leftAlone, .restored: end?.restored]
         let groups = RestoreReport.Kind.allCases.compactMap { kind -> RestoreReport.Group? in
             let count = max((fromEnd[kind] ?? nil) ?? 0, counts[kind] ?? 0)
             return count == 0 ? nil : RestoreReport.Group(kind: kind, count: count, rows: rows[kind] ?? [])

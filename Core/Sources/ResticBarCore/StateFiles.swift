@@ -118,8 +118,6 @@ public struct StateStore {
     public var restoreLockFile: URL { folder.appendingPathComponent("restore.lock") }
     /// The record of a restore into a new folder that runs, or that didn't finish.
     public var restoreFile: URL { folder.appendingPathComponent("restore.json") }
-    /// Where a restore sets files aside before it moves them, and its lists of moves.
-    public var restoringFolder: URL { folder.appendingPathComponent("restoring", isDirectory: true) }
     /// Held by whatever saves settings or writes and loads the jobs.
     public var settingsLockFile: URL { folder.appendingPathComponent("settings.lock") }
     public var sharedLockFile: URL { folder.appendingPathComponent(".lock") }

@@ -6,28 +6,20 @@ public struct RestoreRequest: Codable, Equatable {
     public var backup: String
     /// Paths in the backup.
     public var items: [String]
-    /// The folder on the Mac that takes the place of the deepest folder that holds all items.
+    /// The new folder on the Mac, which takes the place of the deepest folder that holds all items. It must not exist, but for
+    /// a `finish`.
     public var place: String
-    /// Whether the place is a new folder. It must not exist then, and has to otherwise.
-    public var new: Bool
-    /// Files on the Mac to replace. Without it nothing is replaced, and what is missing is restored.
-    public var replace: [String]?
-    /// The backup that holds the files to be replaced.
-    public var before: String?
-    /// True for a restore into a new folder that didn't finish, and is done again over that folder. Only with `new`.
+    /// True for a restore that didn't finish, and is done again over its folder.
     public var finish: Bool?
 
-    public init(backup: String, items: [String], place: String, new: Bool, replace: [String]? = nil, before: String? = nil, finish: Bool? = nil) {
+    public init(backup: String, items: [String], place: String, finish: Bool? = nil) {
         self.backup = backup
         self.items = items
         self.place = place
-        self.new = new
-        self.replace = replace
-        self.before = before
         self.finish = finish
     }
 
-    /// Whether this finishes a restore into a new folder.
+    /// Whether this finishes an earlier restore.
     var isFinish: Bool { finish == true }
 
     struct Wrong: Error, Equatable {
@@ -47,17 +39,14 @@ public struct RestoreRequest: Codable, Equatable {
     /// Reads and checks what was handed over. An item inside another one is dropped.
     static func read(_ data: Data) throws -> RestoreRequest {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw Wrong(why: "the request isn't a JSON object") }
-        let known: Set = ["backup", "items", "place", "new", "replace", "before", "finish"]
-        // A key that is misspelt must not be passed over: without "new" or "replace" it would be another restore.
+        let known: Set = ["backup", "items", "place", "finish"]
+        // A key that isn't known must not be passed over: the request asks for another restore then, as with a misspelt "finish".
         if let unknown = json.keys.sorted().first(where: { !known.contains($0) }) { throw Wrong(why: "\"\(unknown)\" isn't known") }
         guard var request = try? JSONDecoder().decode(RestoreRequest.self, from: data) else {
-            throw Wrong(why: "the request needs \"backup\", \"items\", \"place\" and \"new\", each of its kind")
+            throw Wrong(why: "the request needs \"backup\", \"items\" and \"place\", each of its kind")
         }
-        // Only a restore into a new folder can be half done. One that is false says nothing.
+        // One that is false says nothing.
         if request.finish == false { request.finish = nil }
-        guard !request.isFinish || (request.new && request.replace == nil && request.before == nil) else {
-            throw Wrong(why: "\"finish\" goes only with a new folder, and without \"replace\"")
-        }
         guard isBackup(request.backup) else { throw Wrong(why: "\"backup\" isn't a backup's identifier") }
         let items = request.items.compactMap(PathText.clean)
         guard !items.isEmpty, items.count == request.items.count, !items.contains("/") else { throw Wrong(why: "\"items\" has to name whole paths below /") }
@@ -66,14 +55,6 @@ public struct RestoreRequest: Codable, Equatable {
         // Sorted, a folder comes before what is in it.
         request.items = items.sorted { $0.utf8.count < $1.utf8.count }.reduce(into: []) { kept, item in
             if !kept.contains(where: { PathText.isWithin(item, $0) }) { kept.append(item) }
-        }
-        guard (request.replace == nil) == (request.before == nil) else { throw Wrong(why: "\"replace\" and \"before\" come together") }
-        if let replace = request.replace, let before = request.before {
-            guard !request.new else { throw Wrong(why: "in a new folder there is nothing to replace") }
-            guard isBackup(before) else { throw Wrong(why: "\"before\" isn't a backup's identifier") }
-            let clean = replace.compactMap(PathText.clean)
-            guard !clean.isEmpty, clean.count == replace.count else { throw Wrong(why: "\"replace\" has to name whole paths") }
-            request.replace = clean
         }
         return request
     }

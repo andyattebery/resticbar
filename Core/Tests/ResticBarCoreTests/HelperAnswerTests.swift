@@ -48,7 +48,7 @@ final class HelperAnswerTests: XCTestCase {
         XCTAssertEqual(BackupCall(arguments: HelperAnswer.restoreWrite), .restore(writes: true))
         XCTAssertEqual(BackupCall(arguments: HelperAnswer.restoreLook), .restoreLook)
         XCTAssertNil(BackupCall(arguments: ["restore", "look", "x"]))
-        let request = RestoreRequest(backup: "0123abcd", items: ["/data/alex/notes/a \"b\".txt"], place: "/data/alex/Restored/x", new: true)
+        let request = RestoreRequest(backup: "0123abcd", items: ["/data/alex/notes/a \"b\".txt"], place: "/data/alex/Restored/x")
         let input = HelperAnswer.input(request)
         XCTAssertFalse(input.contains("\n"))
         XCTAssertEqual(try RestoreRequest.read(Data(input.utf8)), request)

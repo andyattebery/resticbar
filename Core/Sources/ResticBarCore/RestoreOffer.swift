@@ -1,7 +1,7 @@
 import Foundation
 
 /// The sheet that asks before a restore: what is restored, where to, and what the helper's check says about it.
-/// In this version the place is always a new folder.
+/// The place is always a new folder.
 public struct RestoreOffer: Equatable {
     /// Something that will be left alone, with why.
     public struct LeftAlone: Equatable, Identifiable {
@@ -71,7 +71,7 @@ public struct RestoreOffer: Equatable {
             place = "\(base) \(number)"
             number += 1
         }
-        request = RestoreRequest(backup: backup, items: items, place: place, new: true)
+        request = RestoreRequest(backup: backup, items: items, place: place)
     }
 
     /// `2026-12-26 14-00 Home`: the backup's time as `TimeText.stamp` has it, with "-" for ":", and the set's title with "/"
@@ -123,16 +123,7 @@ public struct RestoreOffer: Equatable {
     /// Why the helper leaves something alone, in the window's words.
     public static func words(why: String?) -> String {
         switch why {
-        case "otherKind": return "already exists"
-        case "link": return "already exists"
-        case "unreadable": return "can't read existing item"
         case "cantBeRestored": return "unsupported file type"
-        case "appeared": return "appeared during restore"
-        case "changedMeanwhile": return "changed during restore"
-        case "notInTheBackupBefore": return "not in last backup"
-        case "locked": return "locked"
-        case "gone": return "deleted"
-        case "unchanged": return "unchanged"
         case let other?: return other
         case nil: return ""
         }

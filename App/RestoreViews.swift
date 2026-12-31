@@ -1,8 +1,8 @@
 import ResticBarCore
 import SwiftUI
 
-/// The sheet behind "Restore…": what is restored, where to, and what the helper's check says. In this version the place is
-/// always a new folder. It closes when the restore starts.
+/// The sheet behind "Restore…": what is restored, where to, and what the helper's check says. The place is always a new
+/// folder. It closes when the restore starts.
 struct RestoreSheet: View {
     @ObservedObject var model: BackupsModel
     @State private var showsLeftAlone = false

@@ -14,7 +14,7 @@ final class RestoreOfferTests: XCTestCase {
     func testWhatIsRestoredAndItsTitle() throws {
         let folder = try XCTUnwrap(offer())
         XCTAssertEqual([folder.title, folder.name], ["Restore “notes”", "notes"])
-        XCTAssertEqual(folder.request, RestoreRequest(backup: "0123abcd4567", items: [notes], place: "/data/alex/Restored/2026-12-26 14-00 Home", new: true))
+        XCTAssertEqual(folder.request, RestoreRequest(backup: "0123abcd4567", items: [notes], place: "/data/alex/Restored/2026-12-26 14-00 Home"))
         let one = try XCTUnwrap(offer(selection: [notes + "/plan.md"]))
         XCTAssertEqual([one.title, one.name], ["Restore “plan.md”", "plan.md"])
         XCTAssertEqual(one.request.items, [notes + "/plan.md"])
@@ -55,11 +55,10 @@ final class RestoreOfferTests: XCTestCase {
         var alone = HelperLine(.leftAlone, path: made.place + "/notes/socket", why: "cantBeRestored")
         alone.kind = .other
         made.take(alone)
-        made.take(HelperLine(.different, path: "/x"))
+        made.take(HelperLine(.absent, path: "/x"))
         var counts = HelperLine(.counts)
         counts.files = 214
         counts.bytes = 38_000_000
-        counts.missing = 214
         made.take(counts)
         XCTAssertEqual(made.check, .counted(files: 214, bytes: 38_000_000))
         made.ended(.done)
@@ -97,10 +96,7 @@ final class RestoreOfferTests: XCTestCase {
     }
 
     func testTheWordsForWhy() {
-        let words = ["otherKind": "already exists", "link": "already exists", "unreadable": "can't read existing item", "cantBeRestored": "unsupported file type",
-                     "appeared": "appeared during restore", "changedMeanwhile": "changed during restore", "notInTheBackupBefore": "not in last backup",
-                     "locked": "locked", "gone": "deleted", "unchanged": "unchanged"]
-        for (why, text) in words { XCTAssertEqual(RestoreOffer.words(why: why), text, why) }
+        XCTAssertEqual(RestoreOffer.words(why: "cantBeRestored"), "unsupported file type")
         XCTAssertEqual(RestoreOffer.words(why: "restic's own words"), "restic's own words")
         XCTAssertEqual(RestoreOffer.words(why: nil), "")
     }

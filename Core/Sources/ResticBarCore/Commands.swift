@@ -25,8 +25,6 @@ public enum Commands {
         resticbar-helper silence              one round of work on the silence of a pause
         resticbar-helper list <backup> <path>…       what is in these folders of a backup
         resticbar-helper search <text> <backup>…     what has the text in its name, one backup after the other
-        resticbar-helper versions <file> <backup>…   the file as each of these backups has it
-        resticbar-helper compare <older> <newer>     what is new, changed and gone from one backup to another
         resticbar-helper fetch <backup> <file> <size> <target>
                                               one file's content into a new file
         resticbar-helper restore check        says what the restore on its input, as JSON, would do
@@ -131,8 +129,6 @@ public enum Commands {
         switch call {
         case .list(let backup, let paths): code = reading.list(backup: backup, paths: paths)
         case .search(let text, let backups): code = reading.search(text: text, backups: backups)
-        case .versions(let file, let backups): code = reading.versions(file: file, backups: backups)
-        case .compare(let older, let newer): code = reading.compare(older: older, newer: newer)
         case .fetch(let backup, let file, let size, let target): code = reading.fetch(backup: backup, file: file, size: size, target: target)
         case .restore(let writes):
             let run = RestoreRun(request: request!, session: session, locations: locations)
@@ -188,8 +184,6 @@ public enum Commands {
 enum BackupCall: Equatable {
     case list(backup: String, paths: [String])
     case search(text: String, backups: [String])
-    case versions(file: String, backups: [String])
-    case compare(older: String, newer: String)
     case fetch(backup: String, file: String, size: Int, target: String)
     case restore(writes: Bool)
     /// What is in the folder of a restore that didn't finish. It writes nothing.
@@ -215,12 +209,6 @@ enum BackupCall: Equatable {
         case "search":
             guard let text = rest.first, !text.isEmpty, !text.utf8.contains(47), areBackups(rest.dropFirst()) else { return nil }
             self = .search(text: text, backups: Array(rest.dropFirst()))
-        case "versions":
-            guard let file = rest.first.flatMap(PathText.clean), file != "/", areBackups(rest.dropFirst()) else { return nil }
-            self = .versions(file: file, backups: Array(rest.dropFirst()))
-        case "compare":
-            guard rest.count == 2, areBackups(rest[...]) else { return nil }
-            self = .compare(older: rest[0], newer: rest[1])
         case "fetch":
             guard rest.count == 4, areBackups(rest.prefix(1)), let file = PathText.clean(rest[1]), file != "/", let size = Int(rest[2]), size >= 0,
                   let target = PathText.clean(rest[3]), target != "/" else { return nil }

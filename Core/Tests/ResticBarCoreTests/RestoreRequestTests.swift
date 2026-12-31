@@ -6,7 +6,7 @@ final class RestoreRequestTests: XCTestCase {
     private func read(_ json: String) throws -> RestoreRequest { try RestoreRequest.read(Data(json.utf8)) }
 
     private func request(items: String, extra: String = "") throws -> RestoreRequest {
-        try read(#"{"backup":"0123abcd","items":\#(items),"place":"/b/","new":false\#(extra)}"#)
+        try read(#"{"backup":"0123abcd","items":\#(items),"place":"/b/"\#(extra)}"#)
     }
 
     func testTheFolderThatHoldsAllItems() throws {
@@ -25,15 +25,12 @@ final class RestoreRequestTests: XCTestCase {
     }
 
     func testAWrongRequest() {
-        for extra in [#","replace":["/b/x"]"#, #","before":"0123abcd""#, #","replace":[],"before":"0123abcd""#, #","replace":["x"],"before":"0123abcd""#,
-                      #","replace":["/b/x"],"before":"latest""#, #","replaces":["/b/x"]"#] {
-            XCTAssertThrowsError(try request(items: #"["/a/b"]"#, extra: extra), extra)
-        }
+        XCTAssertThrowsError(try request(items: #"["/a/b"]"#, extra: #","finsh":true"#))
         for items in ["[]", #"["/"]"#, #"["a"]"#, #"["/a","b"]"#, #""/a""#] { XCTAssertThrowsError(try request(items: items), items) }
-        XCTAssertThrowsError(try read(#"{"backup":"latest","items":["/a"],"place":"/b","new":true}"#))
-        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a"],"place":"/","new":true}"#))
-        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a"],"place":"/b","new":true,"replace":["/b/a"],"before":"0123abcd"}"#))
-        XCTAssertNoThrow(try request(items: #"["/a/b"]"#, extra: #","replace":["/b/b"],"before":"0123abcd""#))
+        XCTAssertThrowsError(try read(#"{"backup":"latest","items":["/a"],"place":"/b"}"#))
+        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a"],"place":"/"}"#))
+        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a"]}"#))
+        XCTAssertNoThrow(try request(items: #"["/a/b"]"#))
     }
 
     func testNothingGoesIntoTheLibrary() throws {
@@ -127,18 +124,16 @@ final class RestoreRequestTests: XCTestCase {
         XCTAssertFalse(arguments(.write).contains("--retry-lock"))
     }
 
-    func testFinishGoesOnlyWithANewFolder() throws {
-        let finish = try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true,"finish":true}"#)
+    func testAFinishIsTrueOrLeftOut() throws {
+        let finish = try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","finish":true}"#)
         XCTAssertEqual(finish.finish, true)
         XCTAssertTrue(finish.isFinish)
-        XCTAssertNil(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true,"finish":false}"#).finish)
-        XCTAssertFalse(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true}"#).isFinish)
-        XCTAssertThrowsError(try request(items: #"["/a/b"]"#, extra: #","finish":true"#))
-        XCTAssertThrowsError(try request(items: #"["/a/b"]"#, extra: #","finish":true,"replace":["/b/b"],"before":"0123abcd""#))
-        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true,"finish":"yes"}"#))
-        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","new":true,"finished":true}"#))
+        XCTAssertNil(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","finish":false}"#).finish)
+        XCTAssertFalse(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b"}"#).isFinish)
+        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","finish":"yes"}"#))
+        XCTAssertThrowsError(try read(#"{"backup":"0123abcd","items":["/a/b"],"place":"/b","finished":true}"#))
         // What the menu bar item sends is what is read.
-        let sent = RestoreRequest(backup: "0123abcd", items: ["/a/b"], place: "/b", new: true, finish: true)
+        let sent = RestoreRequest(backup: "0123abcd", items: ["/a/b"], place: "/b", finish: true)
         XCTAssertEqual(try RestoreRequest.read(try JSONEncoder().encode(sent)), sent)
     }
 }

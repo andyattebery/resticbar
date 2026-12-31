@@ -2,7 +2,7 @@ import Foundation
 
 /// A time to the nanosecond, as restic writes it and as the Mac keeps it for a file. `Date` is a floating-point number and
 /// can't hold that, and whether a file is still the one in a backup is decided by it.
-public struct FileTime: Codable, Equatable, Hashable, Comparable {
+public struct FileTime: Equatable, Hashable, Comparable {
     public var seconds: Int
     public var nanoseconds: Int
 
@@ -85,20 +85,14 @@ public struct BackupItem: Equatable {
     public var size: Int?
     /// When its content last changed, as restic wrote it.
     public var modified: String?
-    /// When anything about it last changed, its tags and permissions included, as restic wrote it.
-    public var changed: String?
-    /// Where a link points. Only `find` says it.
-    public var linkTarget: String?
     /// restic stores that there was a socket, and can't make one.
     public var isSocket = false
 
-    init(path: String, kind: ItemKind, size: Int? = nil, modified: String? = nil, changed: String? = nil, linkTarget: String? = nil) {
+    init(path: String, kind: ItemKind, size: Int? = nil, modified: String? = nil) {
         self.path = path
         self.kind = kind
         self.size = size
         self.modified = modified
-        self.changed = changed
-        self.linkTarget = linkTarget
     }
 
     /// One line of `restic ls --json`. nil for the line about the backup itself, and for whatever isn't an item.
@@ -119,8 +113,7 @@ public struct BackupItem: Equatable {
         default: kind = .other
         }
         // restic leaves a size of 0 out of a match of `find`.
-        self.init(path: path, kind: kind, size: kind == .file ? (json["size"] as? NSNumber)?.intValue ?? 0 : nil,
-                  modified: json["mtime"] as? String, changed: json["ctime"] as? String, linkTarget: json["linktarget"] as? String)
+        self.init(path: path, kind: kind, size: kind == .file ? (json["size"] as? NSNumber)?.intValue ?? 0 : nil, modified: json["mtime"] as? String)
         isSocket = type == "socket"
     }
 }

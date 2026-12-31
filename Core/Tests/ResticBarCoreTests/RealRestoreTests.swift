@@ -67,7 +67,6 @@ final class RealRestoreTests: XCTestCase {
     }
 
     private var locks: [String] { OpenFolder(path: root + "/repository/locks")?.names ?? ["no folder"] }
-    private var setAside: [String] { OpenFolder(path: home.store.restoringFolder.path)?.names ?? [] }
 
     private func run(_ command: String, _ request: RestoreRequest) throws -> Int32? {
         call.lines = []
@@ -93,17 +92,13 @@ final class RealRestoreTests: XCTestCase {
         return found
     }
 
-    private func results(_ kind: HelperLine.Result) -> [String] {
-        call.lines.filter { $0.result == kind }.map { PathText.relative($0.path!, to: root + "/Projects")! }.sorted()
-    }
-
     // MARK: -
 
     func testANewFolderIsTheExactCopy() throws {
         let id = try backup(), new = root + "/Restored/one"
-        let request = RestoreRequest(backup: id, items: [notes], place: new, new: true)
+        let request = RestoreRequest(backup: id, items: [notes], place: new)
         XCTAssertEqual(try run("check", request), 0, "\(call.lines) \(call.complaints)")
-        XCTAssertEqual(call.lines.last?.missing, names.count + 3)
+        XCTAssertEqual(call.lines.last?.files, names.count + 3)
         XCTAssertEqual(try run("write", request), 0, "\(call.lines) \(call.complaints)")
         XCTAssertEqual(call.lines.last?.restored, names.count + 3)
         let copy = state(new + "/notes"), original = state(notes)
@@ -124,117 +119,42 @@ final class RealRestoreTests: XCTestCase {
         let id = try backup()
         for (index, name) in names.enumerated() {
             let new = root + "/single \(index)"
-            XCTAssertEqual(try run("write", RestoreRequest(backup: id, items: [notes + "/" + name], place: new, new: true)), 0, "\(name): \(call.lines)")
+            XCTAssertEqual(try run("write", RestoreRequest(backup: id, items: [notes + "/" + name], place: new)), 0, "\(name): \(call.lines)")
             XCTAssertEqual(OpenFolder(path: new)?.names?.count, 1, name)
             XCTAssertEqual(text(new + "/" + PathText.name(name)), "the backup's \(name)", name)
         }
     }
 
-    /// Everything that a restore where it was can meet: what is missing comes back, and all that is there stays as it is,
-    /// with its dates, permissions and tags, folders included.
-    func testWhereItWas() throws {
-        let id = try backup()
-        try write("mine, edited", notes + "/hard-1.txt")
-        unlink(notes + "/hard-2.txt")
-        unlink(notes + "/plain.txt")
-        unlink(notes + "/line\nbreak.txt")
-        chmod(notes + "/[old] drafts", 0o755)
-        try FileManager.default.removeItem(atPath: notes + "/[old] drafts")
-        try write("mine", notes + "/star*.txt")
-        try write("mine", notes + "/new.txt")
-        unlink(notes + "/drafts/one.txt")
-        rmdir(notes + "/drafts")
-        try write("mine", notes + "/drafts")
-        rmdir(notes + "/empty")
-        symlink(root + "/data", notes + "/empty")
-        setxattr(notes, "com.apple.metadata:_kMDItemUserTags", "mine", 4, 0, 0)
-        chmod(notes, 0o700)
-        let before = state(notes)
-        let request = RestoreRequest(backup: id, items: [notes], place: root + "/Projects", new: false)
-        XCTAssertEqual(try run("check", request), 0, "\(call.lines) \(call.complaints)")
-        XCTAssertEqual(state(notes), before)
-        let counts = try XCTUnwrap(call.lines.last)
-        XCTAssertEqual([counts.missing, counts.different, counts.kept, counts.leftAlone], [4, 2, 1, 2])
-
-        XCTAssertEqual(try run("write", request), 0, "\(call.lines) \(call.complaints)")
-        XCTAssertEqual(results(.restored), ["/notes/[old] drafts/two.txt", "/notes/hard-2.txt", "/notes/line\nbreak.txt", "/notes/plain.txt"])
-        XCTAssertEqual(results(.leftAlone), ["/notes/drafts", "/notes/empty"])
-        var after = state(notes)
-        XCTAssertEqual(text(notes + "/hard-2.txt"), "twin")
-        XCTAssertEqual(text(notes + "/hard-1.txt"), "mine, edited")
-        XCTAssertEqual(after["/[old] drafts"]?.hasPrefix("folder 555 "), true)
-        XCTAssertEqual(after["/plain.txt"]?.hasSuffix(" 5"), true, "its tag")
-        for restored in ["/[old] drafts", "/[old] drafts/two.txt", "/hard-2.txt", "/line\nbreak.txt", "/plain.txt"] { after[restored] = nil }
-        // The folder's own date is the one thing that changes, since something was put into it.
-        let folder = { (state: [String: String]) in state[""]!.split(separator: " ").enumerated().filter { $0.offset != 2 }.map { String($0.element) } }
-        XCTAssertEqual(folder(after), folder(before))
-        after[""] = before[""]
-        XCTAssertEqual(after, before)
-        XCTAssertEqual(OpenFolder(path: home.dataFolder.path)?.names, [])
-        XCTAssertEqual(setAside, [])
-        XCTAssertEqual(locks, [])
-    }
-
     /// So many names that restic is started twice, in a folder that has no write permission after the first start.
     func testMoreNamesThanOneStartTakes() throws {
-        let many = notes + "/closed"
+        let many = notes + "/closed", new = root + "/Restored/one"
         let long = String(repeating: "x", count: 200)
         for index in 0..<520 { try write("\(index)", many + "/\(long)\(index)") }
         chmod(many, 0o555)
         let id = try backup()
-        chmod(many, 0o755)
-        for index in 0..<520 { unlink(many + "/\(long)\(index)") }
-        try write("mine", many + "/mine.txt")
-        XCTAssertGreaterThan(PathText.batches((0..<520).map { "/notes/closed/\(long)\($0)" }).count, 1)
-        XCTAssertEqual(try run("write", RestoreRequest(backup: id, items: [many], place: notes, new: false)), 0, "\(call.complaints.prefix(3))")
-        XCTAssertEqual(call.lines.last?.restored, 520)
-        XCTAssertEqual(OpenFolder(path: many)?.names?.count, 521)
-        XCTAssertEqual(setAside, [])
-    }
-
-    func testReplacingAfterABackup() throws {
-        let old = try backup()
-        let changed = ["plain.txt", "a [1].txt", "hard-1.txt", "drafts/one.txt"].map { notes + "/" + $0 }
-        for path in changed { try write("mine, newer", path) }
-        let before = try backup()
-        try write("mine, newer still", changed[1])
-        let state = state(notes)
-        let request = RestoreRequest(backup: old, items: [notes], place: root + "/Projects", new: false, replace: changed, before: before)
-        XCTAssertEqual(try run("write", request), 0, "\(call.lines) \(call.complaints)")
-        XCTAssertEqual(results(.replaced), ["/notes/drafts/one.txt", "/notes/hard-1.txt", "/notes/plain.txt"])
-        XCTAssertEqual(call.lines.filter { $0.result == .leftAlone }.map { $0.why }, ["notInTheBackupBefore"])
-        XCTAssertEqual(text(notes + "/plain.txt"), "the backup's plain.txt")
-        XCTAssertEqual(text(notes + "/drafts/one.txt"), "the backup's drafts/one.txt")
-        XCTAssertEqual(text(changed[1]), "mine, newer still")
-        XCTAssertEqual(FileLook.at(notes + "/drafts/one.txt").look?.mode, 0o600)
-        let now = self.state(notes)
-        for (path, was) in state where !["", "/drafts", "/drafts/one.txt", "/hard-1.txt", "/plain.txt"].contains(path) { XCTAssertEqual(now[path], was, path) }
-        XCTAssertEqual(setAside, [])
-        XCTAssertEqual(locks, [])
-        // The versions from before are in that backup.
-        XCTAssertEqual(try restic(["dump", before, notes + "/plain.txt"]), ["mine, newer"])
+        // The folder is on the way to them, and isn't selected itself.
+        let items = (0..<520).map { many + "/\(long)\($0)" } + [notes + "/plain.txt"]
+        XCTAssertGreaterThan(PathText.batches((0..<520).map { "/closed/\(long)\($0)" }).count, 1)
+        XCTAssertEqual(try run("write", RestoreRequest(backup: id, items: items, place: new)), 0, "\(call.complaints.prefix(3))")
+        XCTAssertEqual(call.lines.last?.restored, 521)
+        XCTAssertEqual(OpenFolder(path: new + "/closed")?.names?.count, 520)
+        XCTAssertEqual(FileLook.at(new + "/closed").look?.mode, 0o555)
     }
 
     func testReadingWithTheRealRestic() throws {
         let old = try backup()
         try write("mine, newer", notes + "/plain.txt")
-        try write("new", notes + "/new.txt")
         let new = try backup()
         XCTAssertEqual(call.run(["search", "CAFÉ", old]), 0)
         XCTAssertEqual(call.lines.first?.path?.hasSuffix("/cafe\u{301}.txt"), true)
         call.lines = []
-        XCTAssertEqual(call.run(["versions", notes + "/plain.txt", new, old]), 0)
-        XCTAssertEqual(call.lines.map { $0.size }, [11, 22, nil])
-        XCTAssertEqual(call.lines.map { $0.backup }, [new, old, nil])
+        // Each hit with its own size, and with the backup as it was asked for.
+        XCTAssertEqual(call.run(["search", "plain", new, String(old.prefix(8))]), 0)
+        XCTAssertEqual(call.lines.map { $0.size }, [11, nil, 22, nil])
+        XCTAssertEqual(call.lines.map { $0.backup }, [new, new, String(old.prefix(8)), String(old.prefix(8))])
         call.lines = []
-        XCTAssertEqual(call.run(["versions", notes + "/plain.txt", String(old.prefix(8))]), 0)
-        XCTAssertEqual(call.lines.first?.backup, String(old.prefix(8)))
-        call.lines = []
-        XCTAssertEqual(call.run(["versions", notes + "/plain.txt", new, String(repeating: "0", count: 64)]), 0)
-        XCTAssertEqual(call.lines.map { $0.type }, [.gone, .version, .read])
-        call.lines = []
-        XCTAssertEqual(call.run(["compare", old, new]), 0)
-        XCTAssertEqual(call.lines.map { $0.change }, [.new, .changed, nil])
+        XCTAssertEqual(call.run(["search", "plain", String(repeating: "0", count: 64), new]), 0)
+        XCTAssertEqual(call.lines.map { $0.type }, [.gone, .hit, .searched])
         call.lines = []
         XCTAssertEqual(call.run(["fetch", old, notes + "/plain.txt", "22", root + "/fetched"]), 0)
         XCTAssertEqual(text(root + "/fetched"), "the backup's plain.txt")
@@ -243,7 +163,7 @@ final class RealRestoreTests: XCTestCase {
         XCTAssertEqual(FileLook.at(root + "/folder"), .missing)
     }
 
-    /// Stopped in the middle, by the owner and by an app that is gone: the place is as it was, and no lock is left.
+    /// Stopped in the middle, by the owner and by an app that is gone: no lock is left, and no folder without its record.
     func testStoppedInTheMiddle() throws {
         let big = root + "/Projects/big"
         mkdir(big, 0o755)
@@ -252,10 +172,8 @@ final class RealRestoreTests: XCTestCase {
             bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
             try bytes.write(to: URL(fileURLWithPath: big + "/\(index).bin"))
         }
-        let id = try backup(big)
-        try FileManager.default.removeItem(atPath: big)
-        mkdir(big, 0o755)
-        let request = RestoreRequest(backup: id, items: [big], place: root + "/Projects", new: false)
+        let id = try backup(big), new = root + "/Restored/one"
+        let request = RestoreRequest(backup: id, items: [big], place: new)
         for isCancel in [true, false] {
             let call = HelperCall(home)
             call.environment = self.call.environment
@@ -264,14 +182,16 @@ final class RealRestoreTests: XCTestCase {
                 if isCancel { call.cancellation.cancel() } else { call.isRead = false }
             }
             XCTAssertEqual(call.run(["restore", "write"], request: String(decoding: try JSONEncoder().encode(request), as: UTF8.self)), 130, "\(isCancel) \(call.complaints)")
-            XCTAssertEqual(OpenFolder(path: big)?.names, [], "\(isCancel)")
-            XCTAssertEqual(setAside, [], "\(isCancel)")
             XCTAssertEqual(locks, [], "\(isCancel)")
+            // Had restic written nothing yet, the folder is gone again, and the record with it.
+            XCTAssertEqual(RestoreRecord.read(store: home.store) == nil, FileLook.at(new) == .missing, "\(isCancel)")
+            XCTAssertTrue(RestoreRecord.leave(store: home.store))
+            try? FileManager.default.removeItem(atPath: new)
         }
         self.call = HelperCall(home)
         call.environment = ["RESTIC_CACHE_DIR": root + "/cache", "HOME": root, "TMPDIR": root]
         XCTAssertEqual(try run("write", request), 0)
-        XCTAssertEqual(OpenFolder(path: big)?.names?.count, 6)
+        XCTAssertEqual(OpenFolder(path: new + "/big")?.names?.count, 6)
     }
 
 
@@ -285,7 +205,7 @@ final class RealRestoreTests: XCTestCase {
             try bytes.write(to: URL(fileURLWithPath: notes + "/big/\(index).bin"))
         }
         let id = try backup(), new = root + "/Restored/one"
-        let request = RestoreRequest(backup: id, items: [notes + "/big"], place: new, new: true)
+        let request = RestoreRequest(backup: id, items: [notes + "/big"], place: new)
         // A disk gives 240 MB in a tenth of a second. Slowed to 30 MB a second, a stop reaches restic in the middle.
         let slow = root + "/slow-restic"
         try write("#!/bin/bash\nif [ \"$1\" = restore ]; then exec \(RealRestoreTests.restic) \"$@\" --limit-download 30000; fi\nexec \(RealRestoreTests.restic) \"$@\"\n", slow)
@@ -323,7 +243,7 @@ final class RealRestoreTests: XCTestCase {
             try bytes.write(to: URL(fileURLWithPath: notes + "/big/\(index).bin"))
         }
         let id = try backup(), new = root + "/Restored/one"
-        let request = RestoreRequest(backup: id, items: [notes], place: new, new: true)
+        let request = RestoreRequest(backup: id, items: [notes], place: new)
         let stopped = HelperCall(home)
         stopped.environment = call.environment
         // Once restic has begun the first big file, and long before it has written them all.
@@ -351,7 +271,7 @@ final class RealRestoreTests: XCTestCase {
 
         // The same restore again is refused, and so is another one into a new folder.
         XCTAssertEqual(try run("write", request), 43)
-        XCTAssertEqual(try run("write", RestoreRequest(backup: id, items: [notes], place: root + "/Restored/two", new: true)), 43)
+        XCTAssertEqual(try run("write", RestoreRequest(backup: id, items: [notes], place: root + "/Restored/two")), 43)
         XCTAssertEqual(FileLook.at(root + "/Restored/two"), .missing)
 
         var finish = request

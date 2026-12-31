@@ -82,15 +82,6 @@ public struct ResticCommand: Equatable {
         return reading("find", settings, ["--ignore-case", "--snapshot", backup] + forms.map { "*" + literalPattern($0) + "*" })
     }
 
-    /// These paths, in each of the backups that has them, and what is below them.
-    public static func find(settings: Settings, paths: [String], backups: [String]) -> ResticCommand {
-        reading("find", settings, backups.flatMap { ["--snapshot", $0] } + paths.map(literalPattern))
-    }
-
-    public static func compare(settings: Settings, older: String, newer: String) -> ResticCommand {
-        reading("diff", settings, [older, newer])
-    }
-
     /// A file's content. Of a folder it would be a tar archive.
     public static func dump(settings: Settings, backup: String, file: String) -> ResticCommand {
         reading("dump", settings, [backup, file])

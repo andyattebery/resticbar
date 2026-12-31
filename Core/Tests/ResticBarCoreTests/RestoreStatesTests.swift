@@ -27,7 +27,7 @@ final class RestoreStatesTests: XCTestCase {
     }
 
     private func end(restored: Int = 0, failed: Int = 0, unfinished: Int = 0, leftAlone: Int = 0) -> HelperLine {
-        line(.end) { $0.restored = restored; $0.failed = failed; $0.unfinished = unfinished; $0.leftAlone = leftAlone; $0.replaced = 0 }
+        line(.end) { $0.restored = restored; $0.failed = failed; $0.unfinished = unfinished; $0.leftAlone = leftAlone }
     }
 
     /// A restore that is over, from the helper's lines and how the helper ended.
@@ -90,8 +90,8 @@ final class RestoreStatesTests: XCTestCase {
 
     // MARK: - which state it is, one test for each rule
 
-    func testRunningWhileFilesAreWrittenCheckedOrMovedIsWriting() {
-        for next in [HelperLine.Phase.restoring, .checking, .moving] {
+    func testRunningWhileFilesAreWrittenOrCheckedIsWriting() {
+        for next in [HelperLine.Phase.restoring, .checking] {
             var one = activity()
             one.take(phase(next), now: start)
             XCTAssertEqual(state(one), .writing(one, recordStands: false))
@@ -142,7 +142,7 @@ final class RestoreStatesTests: XCTestCase {
 
     func testStoppedWithoutAnEndLineIsStoppedEarly() {
         // Also after restic had begun: the helper takes the empty folder and the record away, and says nothing of files.
-        for lines in [[], [phase(.restoring)], [HelperLine(.leftover, path: "/data/alex/old")]] {
+        for lines in [[], [phase(.restoring)]] {
             let one = over(lines, .stopped)
             XCTAssertEqual(state(one), .stoppedEarly(one))
         }
@@ -157,11 +157,6 @@ final class RestoreStatesTests: XCTestCase {
 
     func testAnEndWithoutAFailureIsLeftAlone() {
         XCTAssertEqual(state(alone), .leftAlone(alone))
-        // Something of an earlier restore was kept, or is left: nothing of this one failed.
-        for line in [HelperLine(.keptAside, path: "/data/alex/a.txt"), HelperLine(.leftover, path: "/data/alex/old")] {
-            let one = over([result(.restored, "a.txt"), line, end(restored: 1)], .done)
-            XCTAssertEqual(state(one), .leftAlone(one))
-        }
     }
 
     func testAnyOtherEndIsABadOne() {
@@ -239,7 +234,7 @@ final class RestoreStatesTests: XCTestCase {
     func testTheScreenAfterAStopBeforeAFileWasWritten() {
         // Nothing to finish, and the page says why, as a value.
         let none = fact("Files", "None restored")
-        var expected = RestoreScreen(title: "Last Restore", line: "Stopped", asksForAChoice: false, showsBar: false, share: nil, name: "notes",
+        let expected = RestoreScreen(title: "Last Restore", line: "Stopped", asksForAChoice: false, showsBar: false, share: nil, name: "notes",
                                      facts: ranFacts("Stopped", none), body: .nothing, toolbar: [.dismiss], cancelAsksFirst: false, blocksRestore: nil, opensPage: false)
         for lines in [[], [phase(.restoring)]] {
             let one = over(lines, .stopped)
@@ -253,17 +248,6 @@ final class RestoreStatesTests: XCTestCase {
         finish.ended(.stopped)
         XCTAssertEqual(state(finish), .didNotStart(finish))
         XCTAssertEqual(screen(state(finish)).facts, ranFacts("Stopped"))
-        // The helper says what an earlier restore left behind before it ends, also without an `end` line: the page lists it.
-        var aside = HelperLine(.keptAside, path: "/data/alex/Projects/plan.md")
-        aside.now = "/data/alex/Projects/kept/plan.md"
-        let one = over([aside, HelperLine(.leftover, path: "/data/alex/old")], .stopped)
-        expected.body = report(
-            RestoreReport.Group(kind: .keptAside, count: 1, rows: [RestoreReport.Row(id: 0, name: "plan.md", folder: "~/Projects", reason: "Kept aside: now at ~/Projects/kept/plan.md",
-                                                                                     path: "/data/alex/Projects/plan.md")]),
-            RestoreReport.Group(kind: .leftover, count: 1, rows: [RestoreReport.Row(id: 1, name: "old", folder: "~", reason: "Left over: a folder of an earlier restore that couldn't be cleared up",
-                                                                                    path: "/data/alex/old")]))
-        expected.opensPage = true
-        XCTAssertEqual(screen(state(one)), expected)
     }
 
     func testTheScreenWhenItCouldNotStart() {

@@ -35,7 +35,7 @@ final class RestoreNoticeTests: XCTestCase {
         }
         var end = HelperLine(.end)
         end.unfinished = 2
-        let looked = RestoreNotice.looked([found("a.txt", "wholeSize", 10), HelperLine(.leftover, path: "/data/alex/old"), found("b.txt", "notThere", 20), end], home: "/data/alex")
+        let looked = RestoreNotice.looked([found("a.txt", "wholeSize", 10), HelperLine(.leftAlone, path: "/data/alex/old"), found("b.txt", "notThere", 20), end], home: "/data/alex")
         XCTAssertEqual(looked, RestoreReport(groups: [RestoreReport.Group(kind: .unfinished, count: 2, rows: [
             RestoreReport.Row(id: 0, name: "a.txt", folder: "~/Projects/notes", reason: "Restored: not verified", path: one.place + "/notes/a.txt", size: 10),
             RestoreReport.Row(id: 1, name: "b.txt", folder: "~/Projects/notes", reason: "Not restored", path: one.place + "/notes/b.txt", size: 20)])]))

@@ -272,7 +272,7 @@ final class BackupsFlowTests: XCTestCase {
         XCTAssertEqual(flow.offer(home: home, zone: TimeZone(identifier: "UTC")!, exists: { _ in false })?.title, "Restore “Home”")
         flow.browser.selection = [home + "/a.txt"]
         let offer = flow.offer(home: home, zone: TimeZone(identifier: "UTC")!, exists: { _ in false })
-        XCTAssertEqual(offer?.request, RestoreRequest(backup: new, items: [home + "/a.txt"], place: home + "/Restored/2026-12-28 10-00 Home", new: true))
+        XCTAssertEqual(offer?.request, RestoreRequest(backup: new, items: [home + "/a.txt"], place: home + "/Restored/2026-12-28 10-00 Home"))
         flow.showsReport = true
         XCTAssertNil(flow.offer(home: home, zone: TimeZone(identifier: "UTC")!, exists: { _ in false }))
     }

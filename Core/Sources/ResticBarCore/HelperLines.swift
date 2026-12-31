@@ -4,13 +4,12 @@ import Foundation
 /// `type` says which of the fields are there.
 public struct HelperLine: Codable, Equatable {
     public enum Kind: String, Codable {
-        case item, absent, hit, searched, version, gone, read, change, compared, progress, fetched
-        case refused, different, kept, leftAlone, counts, phase, result, keptAside, leftover, end
+        case item, absent, hit, searched, gone, progress, fetched
+        case refused, leftAlone, counts, phase, result, end
     }
 
-    public enum Change: String, Codable { case new, changed, gone }
-    public enum Phase: String, Codable { case preparing, waiting, restoring, checking, moving }
-    public enum Result: String, Codable { case failed, unfinished, leftAlone, replaced, restored }
+    public enum Phase: String, Codable { case preparing, waiting, restoring, checking }
+    public enum Result: String, Codable { case failed, unfinished, leftAlone, restored }
 
     public var type: Kind
     public var path: String?
@@ -18,32 +17,21 @@ public struct HelperLine: Codable, Equatable {
     public var size: Int?
     public var modified: String?
     public var backup: String?
-    public var change: Change?
     public var phase: Phase?
     public var result: Result?
     public var why: String?
-    /// How many things of the backup are below one that is left alone.
-    public var below: Int?
-    /// Where a file is now that couldn't be put back.
-    public var now: String?
     /// Where a file of a `result` is in the backup. Its `path` is where it is restored to.
     public var source: String?
     public var hits: Int?
     public var more: Bool?
     public var incomplete: Bool?
-    public var backups: Int?
     public var bytes: Int?
     public var totalBytes: Int?
     public var files: Int?
     public var totalFiles: Int?
-    public var missing: Int?
-    public var unchanged: Int?
-    public var different: Int?
-    public var kept: Int?
     public var leftAlone: Int?
     public var failed: Int?
     public var unfinished: Int?
-    public var replaced: Int?
     public var restored: Int?
 
     public init(_ type: Kind, path: String? = nil, why: String? = nil) {
@@ -52,8 +40,8 @@ public struct HelperLine: Codable, Equatable {
         self.why = why
     }
 
-    init(_ type: Kind, item: BackupItem, path: String? = nil) {
-        self.init(type, path: path ?? item.path)
+    init(_ type: Kind, item: BackupItem) {
+        self.init(type, path: item.path)
         kind = item.kind
         size = item.size
         modified = item.modified

@@ -23,10 +23,6 @@ public struct ResticSession {
         }
     }
 
-    func run(_ command: ResticCommand, onBytes: @escaping (UnsafeRawBufferPointer) -> Void) -> Int32 {
-        finish(command) { $0.run(onStdoutBytes: onBytes, onStderr: { complain(ResticOutput.readable(line: $0)) }) }
-    }
-
     /// The process for a command, for whoever has to end it early.
     func process(_ command: ResticCommand) -> ChildProcess {
         var environment = ResticCommand.environment(base: environment ?? ProcessInfo.processInfo.environment)
@@ -57,8 +53,6 @@ public struct ResticSession {
 public struct BackupReading {
     /// A search for "a" would find most of what there is.
     static let mostHits = 5000
-    /// How many backups one restic looks through for a file. Each costs it memory.
-    static let backupsAtOnce = 5
 
     let session: ResticSession
     private var settings: Settings { session.settings }
@@ -141,55 +135,6 @@ public struct BackupReading {
         ((try? JSONSerialization.jsonObject(with: match)) as? [String: Any]).flatMap { BackupItem(json: $0) }
     }
 
-    // MARK: - versions
-
-    func versions(file: String, backups: [String]) -> Int32 {
-        var rest = backups[...]
-        while !rest.isEmpty {
-            let batch = Array(rest.prefix(BackupReading.backupsAtOnce))
-            rest = rest.dropFirst(batch.count)
-            var incomplete = false
-            var code = readVersions(file: file, backups: batch, &incomplete)
-            // restic finds nothing at all when one of the backups is gone, as after a cleanup.
-            if code != 0, let gone = gone(of: batch), !gone.isEmpty {
-                say(gone)
-                let rest = batch.filter { !gone.contains($0) }
-                code = rest.isEmpty ? 0 : readVersions(file: file, backups: rest, &incomplete)
-            }
-            guard code == 0 else { return code }
-            var line = HelperLine(.read)
-            line.backups = batch.count
-            line.incomplete = incomplete
-            session.lines.write(line)
-        }
-        return 0
-    }
-
-    private func readVersions(file: String, backups: [String], _ incomplete: inout Bool) -> Int32 {
-        var splitter = MatchSplitter()
-        var found: [BackupItem] = []
-        let code = session.run(.find(settings: settings, paths: [file], backups: backups), onBytes: { bytes in
-            splitter.feed(bytes) { part in
-                switch part {
-                case .match(let data):
-                    // In a backup where this is a folder, restic also finds what is in it.
-                    if let item = BackupReading.item(data), item.kind == .file, item.path == file { found.append(item) }
-                case .backup(let id):
-                    for item in found {
-                        var line = HelperLine(.version, item: item)
-                        line.kind = nil
-                        // As the caller gave it: that can be the beginning of the whole one.
-                        line.backup = backups.first { id.hasPrefix($0) } ?? id
-                        session.lines.write(line)
-                    }
-                    found = []
-                }
-            }
-        })
-        incomplete = splitter.hadText
-        return code
-    }
-
     /// Those of the backups that the repository no longer has. nil when it couldn't be asked, and after a stop.
     private func gone(of backups: [String]) -> [String]? {
         guard !session.cancellation.isCancelled else { return nil }
@@ -205,65 +150,6 @@ public struct BackupReading {
             line.backup = id
             session.lines.write(line)
         }
-    }
-
-    // MARK: - compare
-
-    func compare(older: String, newer: String) -> Int32 {
-        var changes: [(path: String, change: HelperLine.Change, isOfAnotherKind: Bool)] = []
-        // For a folder it can't load restic says an error, and ends with exit code 0 all the same.
-        var compared = HelperLine(.compared)
-        compared.incomplete = false
-        var code = session.run(.compare(settings: settings, older: older, newer: newer), onLine: { line in
-            guard let json = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-                  json["message_type"] as? String == "change", let path = json["path"] as? String, let modifier = json["modifier"] as? String,
-                  let change = BackupReading.change(modifier) else { return }
-            // A folder has a slash at its end.
-            changes.append((PathText.clean(path) ?? path, change, modifier.contains("T")))
-        }, onError: { _ in compared.incomplete = true })
-        guard code == 0 else { return code }
-        // restic says only the names. What they are, their size and their date is in each backup's listing.
-        var inNewer: [String: BackupItem] = [:], inOlder: [String: BackupItem] = [:]
-        code = look(backup: newer, paths: changes.filter { $0.change != .gone }.map { $0.path }, into: &inNewer)
-        guard code == 0 else { return code }
-        code = look(backup: older, paths: changes.filter { $0.change == .gone || $0.isOfAnotherKind }.map { $0.path }, into: &inOlder)
-        guard code == 0 else { return code }
-        for (path, change, isOfAnotherKind) in changes {
-            write(change, path, (change == .gone ? inOlder : inNewer)[path])
-            guard isOfAnotherKind else { continue }
-            // Where a folder became a file, or a file a folder, restic doesn't say what was in the folder, or is.
-            for (backup, was, change) in [(older, inOlder[path], HelperLine.Change.gone), (newer, inNewer[path], .new)] where was?.kind == .folder {
-                code = session.run(.list(settings: settings, backup: backup, paths: [path], everything: true)) { line in
-                    guard let item = BackupItem(line: line), item.path != path else { return }
-                    write(change, item.path, item)
-                }
-                guard code == 0 else { return code }
-            }
-        }
-        session.lines.write(compared)
-        return 0
-    }
-
-    private func write(_ change: HelperLine.Change, _ path: String, _ item: BackupItem?) {
-        var line = item.map { HelperLine(.change, item: $0) } ?? HelperLine(.change, path: path)
-        line.change = change
-        session.lines.write(line)
-    }
-
-    private static func change(_ modifier: String) -> HelperLine.Change? {
-        if modifier == "+" { return .new }
-        if modifier == "-" { return .gone }
-        return modifier.contains("M") || modifier.contains("T") ? .changed : nil
-    }
-
-    private func look(backup: String, paths: [String], into found: inout [String: BackupItem]) -> Int32 {
-        let wanted = Set(paths)
-        var items: [String: BackupItem] = [:]
-        // The folders that hold them: many changes share one.
-        let folders = Set(paths.map(PathText.parent)).sorted()
-        let code = self.items(backup: backup, paths: folders) { if wanted.contains($0.path) { items[$0.path] = $0 } }
-        found = items
-        return code
     }
 
     // MARK: - fetch

@@ -26,7 +26,7 @@ How the code does this is in [ARCHITECTURE.md](ARCHITECTURE.md).
 | The window with the backups: every backup, its folders, and a restore into a new folder | yes |
 | It reads a backup and restores from it, in the background program | yes |
 | It has a settings window | yes |
-| The window with the backups: a restore where a file was or into another folder, a search, a file's versions, a look at a file, what changed between two backups | no |
+| The window with the backups: a search by name, and a look at a file before it is restored | no |
 | It can be set up without an installer | no |
 
 A change that builds a part changes its row.
@@ -60,7 +60,7 @@ A change that builds a part changes its row.
 ## The command line
 
 - The background program can be called in a terminal to run any restic command with the app's repository and password: list the backups, find a file, restore one.
-- The window with the backups restores into a new folder. A file is put back where it was, or into another folder, with the commands of "It reads a backup and restores from it" in a terminal.
+- The window with the backups restores into a new folder, and so do the commands of "It reads a backup and restores from it" in a terminal. From that folder the owner puts a file back where it was, in Finder.
 - restic gets the address and the password from the background program directly: neither is in a file, in restic's arguments or in its environment.
 - It works where the login keychain is open, as in a terminal on the Mac itself. Over ssh the keychain is usually locked, and the command is refused.
 
@@ -240,9 +240,9 @@ A menu bar item with a menu, and windows behind it:
 - **"Cancel Restore"** stops at once while the restore hasn't begun to write. Once files are being written, it asks first: the file that is being written may be left incomplete, and the restore can be finished later.
 - **At the end** the panel says "Last Restore" with a short line, as `Restored 214 files`, and the menu has the whole one, as `Restored 214 files to ~/Restored/2026-01-05 15-04 Home`. The page has the short one as its `Status`, and the folder as `To`. Finder shows the new folder by itself only when the window is in front. The panel stays until "Dismiss", which takes the menu's line away too, or until the next restore takes its place.
 - **The report** is on the restore's page once it has ended: a table, as the folders have one, with the columns Name, Folder, Size and Status. The table has these four columns in every state; only its rows differ.
-  - **Folder** is where the file came from: its own folder in the backup, as `~/Projects/notes`. Where it was restored to is the value `To` above the table, once. For what was kept aside or left over it is the folder on the Mac.
+  - **Folder** is where the file came from: its own folder in the backup, as `~/Projects/notes`. Where it was restored to is the value `To` above the table, once.
   - **Size** is a file's size in the backup. What has none, as a link, has `--`.
-  - **Status** says how the file ended, and after a colon what more is known of it, in one form for every row: `Restored`, `Failed: no space left on device`, `Skipped: unsupported file type`, `Kept aside: now at ~/…`. The table starts sorted by it. That order isn't the alphabet's: what needs a look comes first, in the order failed, not restored, incomplete, not verified, skipped, kept aside, left over, replaced, and the restored last; within one kind, by the text.
+  - **Status** says how the file ended, and after a colon what more is known of it, in one form for every row: `Restored`, `Failed: no space left on device`, `Skipped: unsupported file type`. The table starts sorted by it. That order isn't the alphabet's: what needs a look comes first, in the order failed, not restored, incomplete, not verified, skipped, and the restored last; within one kind, by the text.
   - **After a stop while files were written,** the status says what is known of each file without reading it: `Restored: attributes not set` for one whose content restic had written by then, `Not restored` for every other, and `Restored: not verified` when restic had ended and only its check was cut short. restic sets dates and permissions at its end, which a stop doesn't reach, so the restore counts as unfinished, and "Finish Restore" reads the files all. The same is said of each file when restic ended by itself before its end, and `Error` has restic's last words.
   - **After a finish that was stopped,** a file that the finish didn't get to has `Not verified`: the restore before it may have restored it, and this run doesn't know. A finish that is refused, or that ends before restic has said anything of a file, leaves the report of the restore before it on the page.
   - **There are no groups and no headings in it.** How many files ended in which way is a value above the table, `Files`, as `6 not restored, 6 restored`, in the same order as a sort by status. A file that is there and wasn't compared with the backup counts as not verified, not as restored. Of what was restored the first 1,000 files have a row, and the table's last line says how many more there are.
@@ -261,18 +261,11 @@ The table's Status is short on purpose. This is what stands behind each text.
 | `Restored` | restic wrote the file and set its date and permissions, ended by itself, and its check of the file against the backup passed |
 | `Restored: attributes not set` | restic had written the file's whole content when it was stopped or ended early. It sets dates and permissions for all files in a last pass, which it didn't reach |
 | `Restored: not verified` | the file is there with the backup's size, and nothing has compared its content with the backup: restic was stopped during its check, or the app looked at the folder after a restart, which reads no content |
-| `Not restored: interrupted` | of a restore into a folder that exists: restic was stopped before its end, and nothing of the restore is in that folder |
 | `Incomplete` | after a restart, the file in the folder has another size than the backup's |
 | `Not restored` | restic hadn't written the file's whole content when it was stopped or ended early, so the file is missing or cut short; or, after a restart, the file isn't in the folder |
 | `Not verified` | "Finish Restore" was stopped before it got to this file. The restore before it may have written it; this run didn't look |
-| `Failed: …` | the file couldn't be restored. After the colon are restic's own words, or one of the background program's: `not restored` (restic never named the file), `doesn't match backup` (what is there is of another kind or size than the backup's), `not verified` (after an error of restic's, a second comparison didn't call the file unchanged), `name conflict` (the backup has two names that this disk takes for one file), `folder was replaced` (the folder being restored to was exchanged for another meanwhile, so nobody knows where restic wrote), and for a restore into a folder that exists `interrupted` (restic ended before its end), `can't write to disk`, `can't read backup` and `not in move list` |
+| `Failed: …` | the file couldn't be restored. After the colon are restic's own words, or one of the background program's: `not restored` (restic never named the file), `doesn't match backup` (what is there is of another kind or size than the backup's), `not verified` (after an error of restic's, a second comparison didn't call the file unchanged), `name conflict` (the backup has two names that this disk takes for one file), and `folder was replaced` (the folder being restored to was exchanged for another meanwhile, so nobody knows where restic wrote) |
 | `Skipped: unsupported file type` | the backup has a socket there. restic stores that there was one and can't make it |
-| `Skipped: already exists` | where the backup has a folder, the folder being restored to has a file or a link of that name, or the reverse; or the backup has a link there, and the link that stands there points elsewhere. It and everything the backup has below it are left as they are |
-| `Skipped: can't read existing item` | something stands at that place, and the look at it failed |
-| `Replaced` | a restore in place put the backup's file where another version stood |
-| `Skipped: unchanged`, `locked`, `deleted`, `appeared during restore`, `changed during restore`, `not in last backup` | of a restore in place: the file on the Mac is already as the backup has it; is locked; is gone; wasn't there when the restore was checked; changed after that check; or isn't held, as it is now, by the backup that was made right before |
-| `Kept aside: now at …` | a restore in place couldn't put a file's earlier version back, and kept it at that path |
-| `Left over: …` | a folder that an earlier restore used for its files couldn't be cleared up |
 
 ### A restore that didn't finish
 
@@ -334,30 +327,23 @@ Besides these: with the sidebar hidden, the toolbar has a button with the panel'
 
 ## It reads a backup and restores from it
 
-The background program does what the window with the backups needs. The window uses the listing and the restore into a new folder. The rest are commands for a terminal for now.
+The background program does what the window with the backups needs. The window uses the listing and the restore. The rest are commands for a terminal for now.
 
-- **It reads a backup:** what is in a folder of it; everything whose name holds a text, without regard to case or to how an accent is written; each version of one file that the backups hold; what is new, changed and gone from one backup to another; and one file's content, into a new file. None of these waits while the repository is locked. A search ends at 5,000 hits in a backup, and says so.
-- **Before a restore it says what would happen:** how many files are missing on the Mac, are there unchanged, or are there and different, with the names of those; what is there and not in the backup; and what it will leave alone.
-- **A restore brings back what is missing.** Into a new folder it restores everything that was selected. Into a folder that exists it restores what isn't there.
-- **It replaces a file only when it is told to, by name,** and only if a backup that is named with it holds that file exactly as it is on the Mac now: the same size, the same date of last change, and nothing else about it changed since, its tags and permissions included. A file that doesn't pass is left alone and named.
-- **In a folder that exists no file is ever half written.** The files are restored beside it first and checked there, and then each is moved to its place in one step. A restore that is stopped leaves each file as the old one or the new one. In a new folder a restore that is stopped can leave a file half written.
+- **It reads a backup:** what is in a folder of it; everything whose name holds a text, without regard to case or to how an accent is written; and one file's content, into a new file. None of these waits while the repository is locked. A search ends at 5,000 hits in a backup, and says so.
+- **Before a restore it says what would happen:** how many files are selected and how much that is, and what of it will be left alone.
+- **A restore goes into a new folder,** and restores everything that was selected. Only "Finish Restore" goes over a folder that exists: that of the restore it finishes.
+- A restore that is stopped can leave a file half written.
 - Files that were restored are compared with the backup.
-- A folder that exists keeps its permissions, its tags and its dates, but for the date that it was last changed when something is put into it.
 - While a restore runs, the Mac is kept awake on mains power. While the repository is locked, it waits as long as a backup would. One restore runs at a time.
 
 **It never:**
-- removes a file, a link or a folder of the owner's, other than the version of a file that it replaced, which the named backup holds. A version that can't be recognised as that one any more is kept, and the restore says where. From then on nothing in that folder is removed but that version;
-- restores over something of another kind, such as a file where the backup has a folder. That is left alone, with everything below it, and named. So is a link that is there and points elsewhere;
+- restores into a folder that exists, other than that of a restore it finishes;
 - restores into `~/Library`, or over a folder that holds it: apps keep the files there open, and an old one beside newer ones does harm;
 - starts a restore whose dry run names anything but what was selected.
 
 **Limits:**
 - restic doesn't store a file's creation date, its locked and hidden flags, or access control lists, and it doesn't give a link its date back.
-- A program that has a file open while it is replaced goes on writing into the old version. What it writes after the last look is lost.
-- A file with a second name (a hard link) is replaced under the one name.
-- A folder that exists needs a disk that can move a file without overwriting and exchange two files in one step, as Apple's own format can. On any other disk only a new folder can be restored to.
-- A search, a file's versions and a comparison don't see a folder that restic can't load, and then say that they are incomplete.
-- A comparison goes by content. It doesn't name a file whose tags, permissions or date alone changed, or a link that points elsewhere.
+- A search doesn't see a folder that restic can't load, and then says that it is incomplete.
 - Two files of a backup whose names differ in a way that the Mac's disk doesn't tell apart, such as `a.txt` and `A.txt`, aren't restored together: both are named as failed.
 
 ## The settings window
@@ -440,7 +426,6 @@ Each gets a specification of its own first. Their order isn't decided.
 - The repository's server then has to answer on the local network as well.
 
 ### The rest of the window with the backups
-- A restore where a file was, or into another folder, with a backup first when files are replaced.
-- A search by name, and the versions of one file.
-- A look at a file before it is restored, and what changed between two backups.
+- A search by name.
+- A look at a file before it is restored.
 - What the background program does for these is in "It reads a backup and restores from it".

@@ -101,10 +101,10 @@ final class RestoreRecordTests: XCTestCase {
 
     func testWhichRequestIsTheRecords() throws {
         let record = try save()
-        let same = RestoreRequest(backup: "0123abcd", items: ["/data/alex/Projects/notes"], place: folder, new: true, finish: true)
+        let same = RestoreRequest(backup: "0123abcd", items: ["/data/alex/Projects/notes"], place: folder, finish: true)
         XCTAssertTrue(record.isOf(same))
-        for change in [{ $0.backup = "4567abcd" }, { $0.items = ["/data/alex/Projects"] }, { $0.items.append("/data/alex/other") }, { $0.place += "/x" },
-                       { $0.new = false }] as [(inout RestoreRequest) -> Void] {
+        for change in [{ $0.backup = "4567abcd" }, { $0.items = ["/data/alex/Projects"] }, { $0.items.append("/data/alex/other") }, { $0.place += "/x" }]
+            as [(inout RestoreRequest) -> Void] {
             var other = same
             change(&other)
             XCTAssertFalse(record.isOf(other), "\(other)")

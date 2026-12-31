@@ -129,7 +129,7 @@ final class BackupsModel: ObservableObject {
         lookingStop?.stopNow()
         let stopper = Stopper()
         lookingStop = stopper
-        let request = RestoreRequest(backup: record.backup, items: record.items, place: record.place, new: true, finish: true)
+        let request = RestoreRequest(backup: record.backup, items: record.items, place: record.place, finish: true)
         start(HelperAnswer.restoreLook, input: HelperAnswer.input(request), stopper: stopper) { answer, lines in
             let report = answer == .done ? RestoreNotice.looked(lines, home: self.home) : nil
             DispatchQueue.main.async {
@@ -461,7 +461,7 @@ final class BackupsModel: ObservableObject {
     /// "Finish Restore": the same restore again, over the folder that the record names.
     func finishRestore() {
         guard let record = unfinished, !isRestoring else { return }
-        run(RestoreRequest(backup: record.backup, items: record.items, place: record.place, new: true, finish: true), name: RestoreNotice.name(record), isFinish: true)
+        run(RestoreRequest(backup: record.backup, items: record.items, place: record.place, finish: true), name: RestoreNotice.name(record), isFinish: true)
     }
 
     /// "Leave Unfinished": the record goes, and nothing else.

@@ -27,22 +27,37 @@ final class BackupReadingTests: XCTestCase {
 
     func testAWrongCallStartsNothing() {
         for arguments in [[], ["list"], ["list", one], ["list", "latest", "/a"], ["list", "0123", "/a"], ["list", one, "a"], ["list", one, "/a/../b"],
-                          ["search", "", one], ["search", "a/b", one], ["search", "a"], ["versions", "/", one], ["versions", "/a"],
-                          ["compare", one], ["compare", one, two, two], ["fetch", one, "/a", "-1", "/b"], ["fetch", one, "/a", "x", "/b"],
+                          ["search", "", one], ["search", "a/b", one], ["search", "a"], ["fetch", one, "/a", "-1", "/b"], ["fetch", one, "/a", "x", "/b"],
                           ["fetch", one, "/a", "1", "b"], ["restore"], ["restore", "it"], ["restore", "check", "x"], ["other"]] {
             XCTAssertNil(call.run(arguments), "\(arguments)")
         }
-        for request in ["", "[]", "{}", #"{"backup":"0123abcd","items":["/a"],"place":"/b"}"#, #"{"backup":"0123abcd","items":["/a"],"place":"/b","new":1}"#] {
+        for request in ["", "[]", "{}", #"{"backup":"0123abcd","items":["/a"]}"#, #"{"backup":"0123abcd","items":["/a"],"place":"/b","finish":1}"#] {
             XCTAssertEqual(call.run(["restore", "write"], request: request), 64, request)
         }
         XCTAssertTrue(home.calls().isEmpty)
         XCTAssertTrue(call.lines.isEmpty)
     }
 
+    /// A request that asks for another restore than one into a new folder, as with `"new": false`, must not be taken for one.
+    func testARequestWithNewReplaceOrBeforeIsAWrongCall() throws {
+        let place = home.root.path + "/new", request = #""backup":"0123abcd","items":["/a"],"place":"\#(place)""#
+        for command in ["check", "write", "look"] {
+            for (key, value) in [("new", "false"), ("new", "true"), ("replace", #"["/b/a"]"#), ("before", #""4567abcd""#)] {
+                XCTAssertEqual(call.run(["restore", command], request: "{\(request),\"\(key)\":\(value)}"), 64, "\(command) \(key) \(value)")
+                XCTAssertEqual(call.complaints.last, "\"\(key)\" isn't known")
+            }
+        }
+        XCTAssertTrue(home.calls().isEmpty)
+        XCTAssertTrue(call.lines.isEmpty)
+        XCTAssertEqual(FileLook.at(place), .missing)
+        // Without such a key it goes on to restic, which knows nothing of the item here.
+        XCTAssertEqual(call.run(["restore", "check"], request: "{\(request)}"), 43)
+        XCTAssertEqual(home.calls().count, 1)
+    }
+
     func testWrongSettingsAndAClosedKeychain() throws {
-        let request = #"{"backup":"0123abcd","items":["/a"],"place":"/b","new":true}"#
-        let calls = [["list", one, "/a"], ["search", "a", one], ["versions", "/a", one], ["compare", one, two], ["fetch", one, "/a", "1", home.root.path + "/b"],
-                     ["restore", "check"], ["restore", "write"]]
+        let request = #"{"backup":"0123abcd","items":["/a"],"place":"/b"}"#
+        let calls = [["list", one, "/a"], ["search", "a", one], ["fetch", one, "/a", "1", home.root.path + "/b"], ["restore", "check"], ["restore", "write"]]
         home.secrets.isLocked = true
         for arguments in calls { XCTAssertEqual(call.run(arguments, request: request), 42, "\(arguments)") }
         XCTAssertTrue(call.complaints.allSatisfy { $0.hasPrefix("The Mac's keychain is locked") })
@@ -55,9 +70,9 @@ final class BackupReadingTests: XCTestCase {
     }
 
     func testResticsFailureIsPassedOn() throws {
-        for command in ["ls", "find", "diff", "dump"] { try home.fake(command + ".exit", "12") }
+        for command in ["ls", "find", "dump"] { try home.fake(command + ".exit", "12") }
         try home.fake("snapshots.exit", "12")
-        for arguments in [["list", one, "/a"], ["search", "a", one], ["versions", "/a", one], ["compare", one, two], ["fetch", one, "/a", "1", home.root.path + "/b"]] {
+        for arguments in [["list", one, "/a"], ["search", "a", one], ["fetch", one, "/a", "1", home.root.path + "/b"]] {
             XCTAssertEqual(call.run(arguments), 12, "\(arguments)")
         }
         XCTAssertTrue(call.lines.isEmpty)
@@ -150,52 +165,21 @@ final class BackupReadingTests: XCTestCase {
         XCTAssertEqual(call.lines.last?.backup, two)
     }
 
-    // MARK: - versions
-
-    func testVersionsAreReadFromFiveBackupsAtATime() throws {
-        try home.fake("find.stdout", fixture: "find-path.stdout")
-        let backups = (0..<12).map { String(format: "%08x", $0) }
-        XCTAssertEqual(call.run(["versions", notes + "/changes.txt"] + backups), 0)
-        XCTAssertEqual(home.calls().count, 3)
-        XCTAssertEqual(call.lines.filter { $0.type == .read }.map { $0.backups }, [5, 5, 2])
-        let versions = Array(call.lines.prefix(2))
-        XCTAssertEqual(versions.map { $0.type }, [.version, .version])
-        XCTAssertEqual(versions.map { $0.size }, [35, 20])
-        // Each with the backup it is from, by its whole identifier.
-        XCTAssertEqual(versions.map { $0.backup?.count }, [64, 64])
-        XCTAssertEqual(call.lines[2].incomplete, false)
-        XCTAssertNotEqual(versions[0].backup, versions[1].backup)
-        XCTAssertTrue(home.calls()[0].hasSuffix("--snapshot 00000003 --snapshot 00000004 \(notes)/changes.txt"))
-    }
-
-    func testAFolderOfThatNameIsNoVersion() throws {
-        try home.fake("find.stdout", answer([(one, [match("/a/b", type: "dir"), match("/a/b/c")]), (two, [match("/a/b")])]))
-        XCTAssertEqual(call.run(["versions", "/a/b", one, two]), 0)
-        XCTAssertEqual(call.lines.filter { $0.type == .version }.map { $0.backup }, [two])
-    }
-
-    /// restic finds nothing in any of them when one is gone.
+    /// After a cleanup a backup can be gone. restic ends then as after any other failure.
     func testABackupThatIsGoneIsNamedAndTheOthersAreRead() throws {
         try home.fake("find.1.stderr", fixture: "find-no-backup.stderr")
         try home.fake("find.1.exit", "1")
         try home.fake("find.2.stdout", answer([(one, [match("/a/b")])]))
-        XCTAssertEqual(call.run(["versions", "/a/b", one, two]), 0)
-        XCTAssertEqual(call.lines.map { $0.type }, [.gone, .version, .read])
-        XCTAssertEqual(call.lines[0].backup, two)
-        XCTAssertFalse(home.calls().last!.contains(two))
+        XCTAssertEqual(call.run(["search", "b", two, one]), 0)
+        XCTAssertEqual(call.lines.map { $0.type }, [.gone, .hit, .searched])
+        XCTAssertEqual(call.lines.first?.backup, two)
         // While a cleanup has the repository locked too, and whatever host a backup is of.
         XCTAssertTrue(home.calls()[1].hasPrefix("snapshots --json --no-lock ") && !home.calls()[1].contains("--host"), home.calls()[1])
-        // All are there, so it failed for another reason.
+        // It is there, so it failed for another reason.
         let other = HelperCall(home)
         try home.fake("find.exit", "1")
-        XCTAssertEqual(other.run(["versions", "/a/b", one]), 1)
+        XCTAssertEqual(other.run(["search", "b", one, two]), 1)
         XCTAssertTrue(other.lines.isEmpty)
-    }
-
-    func testVersionsThatResticCouldNotLookFor() throws {
-        try home.fake("find.stdout", "Unable to load tree 01\n" + answer([(one, [match("/a/b")])]))
-        XCTAssertEqual(call.run(["versions", "/a/b", one, two]), 0)
-        XCTAssertEqual(call.lines.map { $0.incomplete }, [nil, true])
     }
 
     func testASearchGoesOnAfterABackupThatIsGone() throws {
@@ -243,51 +227,12 @@ final class BackupReadingTests: XCTestCase {
         let target = home.root.path + "/fetched"
         try home.fake("dump.stdout", fixture: "dump.stdout")
         try home.fake("find.stdout", "[]\n")
-        for arguments in [["list", one, "/none"], ["search", "a", one], ["versions", "/a", one], ["compare", one, two], ["fetch", one, "/a", "18", target]] {
+        for arguments in [["list", one, "/none"], ["search", "a", one], ["fetch", one, "/a", "18", target]] {
             let gone = HelperCall(home)
             gone.isRead = false
             XCTAssertEqual(gone.run(arguments), 130, "\(arguments)")
         }
         XCTAssertEqual(FileLook.at(target), .missing)
-    }
-
-    // MARK: - compare
-
-    func testCompare() throws {
-        try home.fake("diff.stdout", fixture: "diff.stdout")
-        func node(_ name: String, _ type: String, _ size: Int) -> String {
-            #"{"message_type":"node","path":"\#(notes)/\#(name)","type":"\#(type)","size":\#(size),"mtime":"2026-01-05T15:00:03-06:00"}"# + "\n"
-        }
-        // The newer backup, the older one, and what was in the folder that is a file by now.
-        try home.fake("ls.1.stdout", node("changes.txt", "file", 35) + node("new.txt", "file", 16) + node("was a folder", "file", 23) + node("plain.txt", "file", 1))
-        try home.fake("ls.2.stdout", node("changes.txt", "file", 20) + node("goes.txt", "file", 17) + node("was a folder", "dir", 0))
-        try home.fake("ls.3.stdout", node("was a folder", "dir", 0) + node("was a folder/in.txt", "file", 28))
-        XCTAssertEqual(call.run(["compare", one, two]), 0)
-        let compared = call.lines.removeLast().type
-        XCTAssertEqual(call.lines.map { "\($0.change!.rawValue) \(PathText.relative($0.path!, to: notes)!) \($0.kind!.rawValue) \($0.size ?? -1)" },
-                       ["changed /changes.txt file 35", "gone /goes.txt file 17", "new /new.txt file 16", "changed /was a folder file 23",
-                        "gone /was a folder/in.txt file 28"])
-        XCTAssertEqual(compared, HelperLine.Kind.compared)
-        let calls = home.calls().map { $0.components(separatedBy: "/dev/fd/4 ")[1] }
-        XCTAssertEqual(calls, ["\(one) \(two)", "\(two) \(notes)", "\(one) \(notes)", "--recursive \(one) \(notes)/was a folder"])
-    }
-
-    func testTheModifiers() throws {
-        let changes = [("+", "/a/new/"), ("-", "/a/gone"), ("M", "/a/m"), ("T", "/a/t"), ("M?", "/a/rot"), ("TU", "/a/tu"), ("U", "/a/only its date")]
-        try home.fake("diff.stdout", changes.map { #"{"message_type":"change","path":"\#($0.1)","modifier":"\#($0.0)"}"# }.joined(separator: "\n"))
-        XCTAssertEqual(call.run(["compare", one, two]), 0)
-        XCTAssertEqual(call.lines.removeLast().incomplete, false)
-        XCTAssertEqual(call.lines.map { "\($0.change!.rawValue) \($0.path!)" },
-                       ["new /a/new", "gone /a/gone", "changed /a/m", "changed /a/t", "changed /a/rot", "changed /a/tu"])
-        // Nothing changed: nothing is listed.
-        try home.fake("diff.stdout", "")
-        let calls = home.calls().count
-        XCTAssertEqual(call.run(["compare", one, two]), 0)
-        XCTAssertEqual(home.calls().count, calls + 1)
-        // restic couldn't load a folder, and ends well all the same.
-        try home.fake("diff.stderr", "error: tree 0123abcd: not found\n")
-        XCTAssertEqual(call.run(["compare", one, two]), 0)
-        XCTAssertEqual(call.lines.last?.incomplete, true)
     }
 
     // MARK: - fetch

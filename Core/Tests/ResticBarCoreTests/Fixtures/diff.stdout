@@ -1,5 +1,0 @@
-{"message_type":"change","path":"/private/tmp/resticbar-fixtures-restore/data/notes/changes.txt","modifier":"M"}
-{"message_type":"change","path":"/private/tmp/resticbar-fixtures-restore/data/notes/goes.txt","modifier":"-"}
-{"message_type":"change","path":"/private/tmp/resticbar-fixtures-restore/data/notes/new.txt","modifier":"+"}
-{"message_type":"change","path":"/private/tmp/resticbar-fixtures-restore/data/notes/was a folder","modifier":"T"}
-{"message_type":"statistics","source_snapshot":"b1f1f11b44d354a9320c271bc1cb48a4d3a38dfe236e8ed53a6263d79abdd580","target_snapshot":"87772bbe6cef039c85efdb9d73b5aa206a06f5a3a4457e1082f58d855a983381","changed_files":1,"added":{"files":1,"dirs":0,"others":0,"data_blobs":3,"tree_blobs":6,"bytes":11841},"removed":{"files":1,"dirs":0,"others":0,"data_blobs":2,"tree_blobs":7,"bytes":12266}}

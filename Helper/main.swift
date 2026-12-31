@@ -124,7 +124,7 @@ case "silence":
     guard arguments.count == 1 else { wrongCall() }
     exit(Commands.silence(locations: locations, secrets: secrets, web: SystemWebTransport(), say: say))
 
-case "list", "search", "versions", "compare", "fetch", "restore":
+case "list", "search", "fetch", "restore":
     // Whoever reads this may go away: the failed line says so, and restic is stopped cleanly then.
     signal(SIGPIPE, SIG_IGN)
     let cancellation = Cancellation()

@@ -34,7 +34,6 @@ final class BackupItemTests: XCTestCase {
         XCTAssertEqual(plain.size, 18)
         // The date has more than whole seconds, and is kept as restic wrote it.
         XCTAssertGreaterThan(try XCTUnwrap(plain.modified.flatMap(FileTime.init)).nanoseconds, 0)
-        XCTAssertNotNil(plain.changed.flatMap(FileTime.init))
         XCTAssertNil(read.first { $0.kind == .link }?.size)
         XCTAssertNil(read.first { $0.kind == .folder }?.size)
     }
@@ -81,21 +80,17 @@ final class BackupItemTests: XCTestCase {
     }
 
     func testARecordedAnswerIsTakenApartWhereverItIsCut() throws {
-        for name in ["find-every-name", "find-path", "find-name", "find-none"] {
+        for name in ["find-every-name", "find-name", "find-none"] {
             let data = try fixtureData(name + ".stdout")
             let groups = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
             for size in [1, 7, 65536] {
                 let read = parts(data, cutAt: size)
                 XCTAssertFalse(read.hadText, name)
-                var matches: [String] = [], backups: [String] = []
-                for part in read.parts {
-                    switch part {
-                    case .match(let data): matches.append(try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["path"] as? String))
-                    case .backup(let id): backups.append(id)
-                    }
+                var matches: [String] = []
+                for case .match(let data) in read.parts {
+                    matches.append(try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["path"] as? String))
                 }
                 XCTAssertEqual(matches, groups.flatMap { ($0["matches"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String } }, name)
-                XCTAssertEqual(backups, groups.compactMap { $0["snapshot"] as? String }, name)
             }
         }
         XCTAssertEqual(try fixtureData("find-none.stdout"), Data("[]\n".utf8))
@@ -107,6 +102,6 @@ final class BackupItemTests: XCTestCase {
         let answer = text + #"[{"matches":[{"path":"/a"}"# + "" + #","# + text + #"{"path":"/b]}\""}],"hits":2,"snapshot":"0123abcd"}]"#
         let read = parts(Data(answer.utf8), cutAt: 3)
         XCTAssertTrue(read.hadText)
-        XCTAssertEqual(read.parts, [.match(Data(#"{"path":"/a"}"#.utf8)), .match(Data(#"{"path":"/b]}\""}"#.utf8)), .backup("0123abcd")])
+        XCTAssertEqual(read.parts, [.match(Data(#"{"path":"/a"}"#.utf8)), .match(Data(#"{"path":"/b]}\""}"#.utf8))])
     }
 }

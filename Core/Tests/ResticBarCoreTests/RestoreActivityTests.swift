@@ -33,7 +33,6 @@ final class RestoreActivityTests: XCTestCase {
         line.failed = failed
         line.unfinished = unfinished
         line.leftAlone = leftAlone
-        line.replaced = 0
         line.restored = restored
         return line
     }
@@ -218,8 +217,8 @@ final class RestoreActivityTests: XCTestCase {
         // So is one that ended after restic had begun to write, though it named no file: the folder has changed.
         let killed = finish([phase(.restoring)], .failed("resticbar-helper was ended by signal 9"))
         XCTAssertEqual(killed.keeping(first), killed)
-        // And one that said something before it ended early, as of a file that an earlier restore kept aside.
-        let said = finish([HelperLine(.keptAside, path: "/data/alex/Projects/plan.md")], .stopped)
+        // And one that said how a file went before it ended early, without its last line.
+        let said = finish([result(.unfinished, place + "/blobs/1.bin", why: "written")], .stopped)
         XCTAssertEqual(said.keeping(first), said)
         XCTAssertEqual(finish([], .locked).keeping(first).errorWords, "The repository is locked right now. Try again in a while.")
         XCTAssertNil(finish([], .stopped).keeping(first).errorWords)
@@ -264,14 +263,10 @@ final class RestoreActivityTests: XCTestCase {
     func testAStatusIsHowItEndedAndAfterAColonWhatMoreIsKnown() {
         func status(_ kind: RestoreReport.Kind, _ why: String?) -> String { RestoreReport.status(kind, why: why) }
         XCTAssertEqual(status(.restored, nil), "Restored")
-        XCTAssertEqual(status(.replaced, nil), "Replaced")
         XCTAssertEqual(status(.failed, "no space left on device"), "Failed: no space left on device")
         XCTAssertEqual(status(.failed, nil), "Failed")
         XCTAssertEqual(status(.leftAlone, "cantBeRestored"), "Skipped: unsupported file type")
-        XCTAssertEqual(status(.leftAlone, "otherKind"), "Skipped: already exists")
         XCTAssertEqual(status(.leftAlone, nil), "Skipped")
-        XCTAssertEqual(status(.keptAside, "now at ~/x"), "Kept aside: now at ~/x")
-        XCTAssertEqual(status(.leftover, nil), "Left over")
         // After a restic that didn't reach its end, stopped or not: what is known of the file, whichever group it is in.
         for kind in [RestoreReport.Kind.unfinished, .failed] {
             XCTAssertEqual(status(kind, "written"), "Restored: attributes not set")
@@ -285,7 +280,7 @@ final class RestoreActivityTests: XCTestCase {
             XCTAssertEqual(status(kind, "there"), "Restored: not verified")
         }
         XCTAssertEqual(status(.unfinished, nil), "Not restored")
-        XCTAssertEqual(status(.unfinished, "interrupted"), "Not restored: interrupted")
+        XCTAssertEqual(status(.unfinished, "some words"), "Not restored: some words")
     }
 
     func testTheReportsRowsSortByEachColumn() {
@@ -313,11 +308,11 @@ final class RestoreActivityTests: XCTestCase {
         XCTAssertEqual(RestoreReport.sorted(rows, by: RestoreReport.Sort()).map { $0.id }, order(.status, true))
         XCTAssertEqual(RestoreReport.Column.allCases.map { $0.title }, ["Name", "Folder", "Size", "Status"])
         // By status: what needs a look first and the restored last, not by the alphabet, and within a kind by the text.
-        let kinds = ["Restored", "Skipped: unsupported file type", "Skipped: already exists", "Replaced", "Not verified", "Failed: no space", "Incomplete", "Left over", "Kept aside: now at ~/x",
+        let kinds = ["Restored", "Skipped: unsupported file type", "Skipped: another reason", "Not verified", "Failed: no space", "Incomplete",
                      "Not restored", "Restored: attributes not set"].enumerated().map { row($0.offset, "f", "~", 1, $0.element) }
         XCTAssertEqual(RestoreReport.sorted(kinds, by: RestoreReport.Sort(column: .status)).map { $0.reason },
-                       ["Failed: no space", "Not restored", "Incomplete", "Not verified", "Skipped: already exists", "Skipped: unsupported file type", "Kept aside: now at ~/x", "Left over",
-                        "Replaced", "Restored", "Restored: attributes not set"])
+                       ["Failed: no space", "Not restored", "Incomplete", "Not verified", "Skipped: another reason", "Skipped: unsupported file type",
+                        "Restored", "Restored: attributes not set"])
         // The table's rows are every group's, and its last line says how many more files there are than rows.
         let report = RestoreReport(groups: [RestoreReport.Group(kind: .failed, count: 1, rows: [rows[0]]),
                                             RestoreReport.Group(kind: .restored, count: 213_061, rows: [rows[1], rows[3]])])
@@ -328,11 +323,9 @@ final class RestoreActivityTests: XCTestCase {
         // The counts by how the files ended: all of the restored, also those without a row; a failed or unfinished file
         // by its own status, and one without a row as its group has it. In a set order, whatever the groups' order.
         XCTAssertEqual(report.countsText, "1 not restored, \(213_061.formatted()) restored")
-        let every = RestoreReport(groups: [RestoreReport.Group(kind: .restored, count: 5, rows: []), RestoreReport.Group(kind: .leftover, count: 1, rows: []),
-                                           RestoreReport.Group(kind: .keptAside, count: 2, rows: []), RestoreReport.Group(kind: .leftAlone, count: 3, rows: []),
-                                           RestoreReport.Group(kind: .replaced, count: 4, rows: []), RestoreReport.Group(kind: .unfinished, count: 7, rows: [rows[2]]),
-                                           RestoreReport.Group(kind: .failed, count: 2, rows: [])])
-        XCTAssertEqual(every.countsText, "2 failed, 6 not restored, 1 not verified, 3 skipped, 2 kept aside, 1 left over, 4 replaced, 5 restored")
+        let every = RestoreReport(groups: [RestoreReport.Group(kind: .restored, count: 5, rows: []), RestoreReport.Group(kind: .leftAlone, count: 3, rows: []),
+                                           RestoreReport.Group(kind: .unfinished, count: 7, rows: [rows[2]]), RestoreReport.Group(kind: .failed, count: 2, rows: [])])
+        XCTAssertEqual(every.countsText, "2 failed, 6 not restored, 1 not verified, 3 skipped, 5 restored")
         // Of the unfinished, each by its own status, in the set order.
         func unfinished(_ id: Int, _ status: String) -> RestoreReport.Row { RestoreReport.Row(id: id, name: "f", folder: "~", reason: status, path: "/x/f") }
         let stopped = RestoreReport(groups: [RestoreReport.Group(kind: .unfinished, count: 5, rows: [
@@ -345,27 +338,21 @@ final class RestoreActivityTests: XCTestCase {
         var ended = activity()
         ended.take(result(.restored, place + "/a.txt"), now: start)
         ended.take(result(.leftAlone, place + "/socket", why: "cantBeRestored"), now: start)
-        ended.take(result(.unfinished, place + "/u.bin", why: "interrupted"), now: start)
+        ended.take(result(.unfinished, place + "/u.bin", why: "notWritten"), now: start)
         ended.take(result(.failed, place + "/f.bin", why: "chmod: no such file or directory"), now: start)
-        var aside = HelperLine(.keptAside, path: "/data/alex/Projects/notes/plan.md")
-        aside.now = "/data/alex/Library/Application Support/ResticBar/state/restoring/x/plan.md"
-        ended.take(aside, now: start)
-        ended.take(HelperLine(.leftover, path: "/data/alex/Library/Application Support/ResticBar/state/restoring/old"), now: start)
         ended.take(end(failed: 1, unfinished: 1, leftAlone: 1, restored: 1), now: start)
         ended.ended(.failed("exit code 1"))
         let report = ended.report
-        XCTAssertEqual(report?.groups.map { $0.kind }, [.failed, .unfinished, .leftAlone, .keptAside, .leftover, .restored])
-        XCTAssertEqual(report?.groups.map { $0.count }, [1, 1, 1, 1, 1, 1])
+        XCTAssertEqual(report?.groups.map { $0.kind }, [.failed, .unfinished, .leftAlone, .restored])
+        XCTAssertEqual(report?.groups.map { $0.count }, [1, 1, 1, 1])
         XCTAssertEqual(report?.opensByItself, true)
         XCTAssertEqual(report?.groups[0].rows[0].reason, "Failed: chmod: no such file or directory")
         XCTAssertEqual(report?.groups[2].rows[0].reason, "Skipped: unsupported file type")
-        XCTAssertEqual(report?.groups[3].rows[0].reason, "Kept aside: now at ~/Library/Application Support/ResticBar/state/restoring/x/plan.md")
-        XCTAssertEqual(report?.groups[3].rows[0].folder, "~/Projects/notes")
         XCTAssertFalse(ended.endedWell)
         XCTAssertNil(ended.alert)
         XCTAssertEqual(line(ended), "The restore of “notes” didn't finish: 1 file may be incomplete")
         // Each row has a number of its own.
-        XCTAssertEqual(Set(report?.groups.flatMap { $0.rows.map { $0.id } } ?? []).count, 6)
+        XCTAssertEqual(Set(report?.groups.flatMap { $0.rows.map { $0.id } } ?? []).count, 4)
     }
 
     func testFailedFilesAloneAndThingsLeftAlone() {
@@ -388,7 +375,7 @@ final class RestoreActivityTests: XCTestCase {
         var big = activity()
         for index in 0..<1200 { big.take(result(.restored, place + "/file\(index)"), now: start) }
         for index in 0..<51 { big.take(result(.failed, place + "/bad\(index)", why: "x"), now: start) }
-        for index in 0..<50 { big.take(result(.leftAlone, place + "/alone\(index)", why: "otherKind"), now: start) }
+        for index in 0..<50 { big.take(result(.leftAlone, place + "/alone\(index)", why: "cantBeRestored"), now: start) }
         big.take(end(failed: 51, leftAlone: 50, restored: 700_000), now: start)
         big.ended(.failed("x"))
         let groups = big.report?.groups ?? []
@@ -402,12 +389,10 @@ final class RestoreActivityTests: XCTestCase {
     func testARestoreThatIsRefusedOrNeverStartsIsAnAlert() {
         var refused = activity()
         refused.take(phase(.preparing), now: start)
-        refused.take(HelperLine(.leftover, path: "/data/alex/Library/Application Support/ResticBar/state/restoring/old"), now: start)
         refused.ended(.refused("another restore is running"))
         XCTAssertEqual(refused.alert, HelperAnswer.Problem(title: "“notes” can't be restored.", words: "another restore is running", canTryAgain: false))
         XCTAssertFalse(refused.endedWell)
-        // At any end, also a refused one, the report.
-        XCTAssertEqual(refused.report?.groups.map { $0.kind }, [.leftover])
+        XCTAssertNil(refused.report)
         XCTAssertEqual(line(refused), "The restore of “notes” didn't start")
 
         var locked = activity()
@@ -432,8 +417,8 @@ final class RestoreActivityTests: XCTestCase {
         XCTAssertEqual(line(waiting), "The restore of “notes” was stopped")
         // Stopped while it wrote: the end says what isn't finished.
         var writing = activity()
-        writing.take(result(.unfinished, place + "/a.bin", why: "interrupted"), now: start)
-        writing.take(result(.unfinished, place + "/b.bin", why: "interrupted"), now: start)
+        writing.take(result(.unfinished, place + "/a.bin", why: "notWritten"), now: start)
+        writing.take(result(.unfinished, place + "/b.bin", why: "notWritten"), now: start)
         writing.take(end(unfinished: 2), now: start)
         writing.ended(.stopped)
         XCTAssertNil(writing.alert)
@@ -460,7 +445,7 @@ final class RestoreActivityTests: XCTestCase {
     func testFilesNamedAfterARepositoryThatNeverLetTheRestoreBeginSayWhy() {
         // Something was put into the waiting folder, so the helper names each file, and ends with restic's exit code 11.
         var locked = activity()
-        locked.take(result(.failed, place + "/notes/a.txt", why: "interrupted"), now: start)
+        locked.take(result(.failed, place + "/notes/a.txt", why: "notWritten"), now: start)
         locked.take(end(failed: 1), now: start)
         locked.ended(.locked)
         XCTAssertFalse(locked.endedWell)
@@ -528,7 +513,7 @@ final class RestoreActivityTests: XCTestCase {
         errored.ended(.failed("Fatal: There were 1 errors"))
         XCTAssertEqual(errored.panelLine(now: start, calendar: calendar, locale: locale), "Ended with an error")
         var alone = activity()
-        alone.take(result(.leftAlone, place + "/notes/a.txt", why: "otherKind"), now: start)
+        alone.take(result(.leftAlone, place + "/notes/a.txt", why: "cantBeRestored"), now: start)
         alone.take(end(leftAlone: 1, restored: 2), now: start)
         alone.ended(.done)
         XCTAssertEqual(alone.panelLine(now: start, calendar: calendar, locale: locale), "Some items were skipped")

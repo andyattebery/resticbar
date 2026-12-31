@@ -1,7 +1,7 @@
 import Foundation
 
 /// The record of a restore into a new folder: `state/restore.json`. It is there while such a restore runs, and stays after one
-/// that didn't finish. Only there can a file be half written, and no later look can tell such a file from a whole one, so the
+/// that didn't finish. A file there can be half written, and no later look can tell such a file from a whole one, so the
 /// record is what says that the folder isn't to be trusted yet.
 public struct RestoreRecord: Codable, Equatable {
     /// The backup's identifier.
@@ -128,7 +128,7 @@ public struct RestoreRecord: Codable, Equatable {
 
     /// Whether the request asks for this very restore.
     func isOf(_ request: RestoreRequest) -> Bool {
-        request.new && backup == request.backup && place.utf8.elementsEqual(request.place.utf8) && items.count == request.items.count
+        backup == request.backup && place.utf8.elementsEqual(request.place.utf8) && items.count == request.items.count
             && zip(items, request.items).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
     }
 

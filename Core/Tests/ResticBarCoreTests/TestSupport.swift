@@ -291,6 +291,34 @@ func eventually(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
     return condition()
 }
 
+extension OpenFolder {
+    /// The names in it, or nil when it can't be read.
+    var names: [String]? {
+        let copy = openat(descriptor, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard copy >= 0, let stream = fdopendir(copy) else {
+            if copy >= 0 { close(copy) }
+            return nil
+        }
+        defer { closedir(stream) }
+        var names: [String] = []
+        errno = 0
+        while let entry = readdir(stream) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            if name != ".", name != ".." { names.append(name) }
+            errno = 0
+        }
+        return errno == 0 ? names : nil
+    }
+}
+
+/// When anything about a file last changed, its tags and permissions too: the `ctime` of restic's listing.
+func changeTime(_ path: String) -> FileTime? {
+    var status = stat()
+    return lstat(path, &status) == 0 ? FileTime(status.st_ctimespec) : nil
+}
+
 final class FakePower: PowerSource {
     var onMains: Bool
     init(onMains: Bool = true) { self.onMains = onMains }
