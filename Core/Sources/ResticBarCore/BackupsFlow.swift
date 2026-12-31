@@ -4,12 +4,16 @@ import Foundation
 /// draws; which backup is shown when, what "Try Again" asks, and when the list is read again is decided here.
 ///
 /// The list of the backups and the folders are asked for apart from each other: reading the list never stops a click on a
-/// folder, and a click never stops the list.
+/// folder, and a click never stops the list. A search runs beside both, for minutes when it goes through every backup: it goes
+/// on while a folder is looked at, and its results are one more place that Back and Forward know.
 public struct BackupsFlow {
     /// How long an asking goes on before a line with a Stop button shows.
     public static let patience: TimeInterval = 3
-    /// How many helpers the window runs at once, a restore among them: each restic takes some hundred MB.
-    public static let helpersAtOnce = 2
+    /// How long the selection rests on a file before that one is fetched for a Quick Look that is open: the arrow keys go past many.
+    public static let restBeforeAFetch: TimeInterval = 0.25
+    /// How many helpers the window runs at once: a search, a restore, and the reading of a folder. The folders have to open
+    /// while one of the others runs for minutes.
+    public static let helpersAtOnce = 3
 
     /// What follows a click, or an answer.
     public enum Step: Equatable {
@@ -25,7 +29,7 @@ public struct BackupsFlow {
         case step(Step)
     }
 
-    public enum Escape: Equatable { case stop, closeReport, nothing }
+    public enum Escape: Equatable { case stopFetch, stopSearch, leaveResults, stop, closeReport, nothing }
 
     public private(set) var sidebar = BackupSidebar()
     /// The backup whose folders are shown.
@@ -52,6 +56,27 @@ public struct BackupsFlow {
     /// The last reading of the list failed or was stopped: "Try Again" reads it again.
     public private(set) var listIsMissing = false
 
+    /// What stands in the search field.
+    public private(set) var searchText = ""
+    /// The search that stands: it runs, or its results are there to go back to. nil while the field is empty.
+    public private(set) var search: BackupSearch?
+    /// Return was pressed before the list of the backups was there: `searchNow` is due once it is.
+    public private(set) var searchWaitsForTheList = false
+    /// Counts the searches of all backups that the owner asked for. Which backups have results is in the sidebar: one that is hidden
+    /// shows itself then.
+    public private(set) var searchesOfAll = 0
+    /// The last search of one backup and the last of all before the one that stands, the later one first: for the same text typed
+    /// again, and for a click on the other choice.
+    private var kept: [BackupSearch] = []
+    /// The results of the backup whose results show, in the list's order.
+    public private(set) var results: [FolderItem] = []
+    public private(set) var resultSort = FolderBrowser.Sort()
+    public private(set) var resultSelection: Set<String> = []
+    /// The results that are selected, in the list's order.
+    private var selected: [FolderItem] = []
+    /// The file that is fetched for Quick Look, or that couldn't be.
+    public private(set) var fetch: QuickLookFetch?
+
     public init(openDays: Set<String> = [], closedSections: Set<String> = [], sort: FolderBrowser.Sort = FolderBrowser.Sort()) {
         self.openDays = openDays
         self.closedSections = closedSections
@@ -74,6 +99,13 @@ public struct BackupsFlow {
         showsReport = false
         browser.giveUp()
         browser.forget()
+        browser.dropResults()
+        searchText = ""
+        search = nil
+        kept = []
+        searchWaitsForTheList = false
+        setResults([])
+        fetch = nil
     }
 
     /// The state folder changed. True when the list has to be read again: the window is open, has its list, isn't reading it
@@ -126,6 +158,8 @@ public struct BackupsFlow {
         // A backup that was clicked and isn't on screen yet, as the list had it before.
         let clicked = browser.pendingBackup.flatMap { sidebar.backup($0) }
         sidebar = BackupSidebar.make(snapshots: snapshots, settings: settings, now: now, calendar: calendar, locale: locale)
+        // Backups that are gone take their results with them. A search that was kept loses them when it comes back.
+        if let search { found(search) }
         self.settings = settings
         hasListed = true
         listIsMissing = false
@@ -143,6 +177,10 @@ public struct BackupsFlow {
         }
         // A click on a backup that is gone by now, as after a cleanup: the nearest in time takes its place, with the line.
         if let clicked {
+            // The one that is shown can be gone too, and the next one not to be read.
+            picked = picked.flatMap { sidebar.backup($0.id) }
+            // Beneath the results, when Return was pressed after the click.
+            let keepsResults = browser.showsResults && !browser.isLeavingResults
             browser.giveUp()
             let pick = sidebar.after(picked: clicked, calendar: calendar, locale: locale)
             pickNote = pick.note
@@ -150,8 +188,9 @@ public struct BackupsFlow {
                 picked = nil
                 return .shown
             }
-            return show(backup, keepsPage: true)
+            return show(backup, keepsPage: true, keepsResults: keepsResults)
         }
+        // Whatever is picked from here on nobody clicked, so the results of a search stay on screen.
         let pick = picked == nil ? sidebar.first : again ? sidebar.again(lastSection: lastSection) : sidebar.after(picked: picked, calendar: calendar, locale: locale)
         pickNote = pick.note
         // One that is gone isn't picked any more, also while the one in its place is still being read.
@@ -165,24 +204,58 @@ public struct BackupsFlow {
             picked = backup
             return .shown
         }
-        return show(backup, keepsPage: true)
+        return show(backup, keepsPage: true, keepsResults: true)
     }
 
     // MARK: - what is shown
 
     /// Shows a backup: the same folder as before, where it has it.
-    public mutating func show(_ backup: BackupSidebar.Backup, keepsPage: Bool = false) -> Step {
+    public mutating func show(_ backup: BackupSidebar.Backup, keepsPage: Bool = false, keepsResults: Bool = false) -> Step {
         // The owner's click leaves a restore's page. A list that arrives doesn't.
         if !keepsPage { showsReport = false }
-        // An hour's row shows only while its day is open.
-        if let day = sidebar.day(of: backup.id), day.newest.id != backup.id { openDays.insert(day.id) }
-        let set = settings?.sets.first { $0.name == backup.set }
-        return step(browser.pick(FolderBrowser.Target(backup: backup, set: set)))
+        openTheDay(of: backup)
+        return step(browser.pick(target(of: backup), keepsResults: keepsResults))
     }
+
+    /// An hour's row shows only while its day is open.
+    private mutating func openTheDay(of backup: BackupSidebar.Backup) {
+        if let day = sidebar.day(of: backup.id), day.newest.id != backup.id { openDays.insert(day.id) }
+    }
+
+    /// A folder of the backup whose results show.
+    private mutating func show(_ folder: String, of backup: BackupSidebar.Backup, selecting: Set<String> = []) -> Step {
+        openTheDay(of: backup)
+        return step(browser.show(target(of: backup), folder: folder, selecting: selecting))
+    }
+
+    private func target(of backup: BackupSidebar.Backup) -> FolderBrowser.Target {
+        FolderBrowser.Target(backup: backup, set: settings?.sets.first { $0.name == backup.set })
+    }
+
+    /// What the sidebar has: every backup, and while the results of a search of all show, those that have any.
+    public var shownSidebar: BackupSidebar { showsResultsOfAll ? withResults : sidebar }
+
+    /// The results of a search of all backups are on screen, and no backup's folders were asked for, as by a click beside a restore's page.
+    public var showsResultsOfAll: Bool { showsResults && search?.scope == .all && !browser.isLeavingForABackup }
+
+    /// The set that was searched, with those of its backups that have results.
+    private var withResults: BackupSidebar { sidebar.only(Set(search?.withResults ?? []), in: search?.section ?? "") }
 
     /// A row of the sidebar was clicked. The row that is shown, or on its way, asks nothing.
     public mutating func pick(row: String?) -> Step {
-        guard let row, let backup = sidebar.backup(ofRow: row) else { return .nothing }
+        guard let row, let backup = shownSidebar.backup(ofRow: row) else { return .nothing }
+        // Each backup has its own results. A folder that is on its way from the ones before is forgotten.
+        if showsResultsOfAll {
+            browser.forgetWhatLeadsAway()
+            search?.picked = backup.id
+            showTheResults()
+            return .shown
+        }
+        // The results are on screen, with nothing on its way from them: a click on any backup shows its folders.
+        if browser.showsResults, !browser.isLeavingResults {
+            pickNote = nil
+            return show(backup)
+        }
         // A click on a backup leaves the restore's page, also when it is the backup that was shown before.
         if showsReport, backup.id == (browser.pendingBackup ?? browser.target?.backup) {
             showsReport = false
@@ -195,7 +268,12 @@ public struct BackupsFlow {
         return show(backup)
     }
 
-    public mutating func go(to folder: String) -> Step { moved(browser.go(to: folder)) }
+    /// A double-click on a folder, or a click on a part of the path below the list. Below the results that is the path of the
+    /// selected one, in its backup.
+    public mutating func go(to folder: String) -> Step {
+        guard showsResults else { return moved(browser.go(to: folder)) }
+        return resultsBackup.map { show(folder, of: $0) } ?? .nothing
+    }
     public mutating func goForward() -> Step { showsReport ? .nothing : moved(browser.goForward()) }
     public mutating func goUp() -> Step { showsReport ? .nothing : moved(browser.goUp()) }
 
@@ -265,9 +343,352 @@ public struct BackupsFlow {
         return .step(.shown)
     }
 
-    /// Esc and Command-Period: an asking is stopped first, then the report is left.
+    /// Esc and Command-Period, by what has the keyboard. A file on its way to Quick Look is stopped before anything else. With
+    /// results on screen a folder that was asked for from them comes next, then the search, and then the folder comes back.
     public func escape(isAsking: Bool) -> Escape {
-        isAsking ? .stop : showsReport ? .closeReport : .nothing
+        if isFetching { return .stopFetch }
+        if showsReport { return .closeReport }
+        guard browser.showsResults else { return isAsking ? .stop : .nothing }
+        if isAsking, browser.isLeavingResults { return .stop }
+        return search?.isRunning == true ? .stopSearch : .leaveResults
+    }
+
+    /// Whether Esc is the window's own, whatever has the keyboard: while a file is on its way to Quick Look, and on a restore's
+    /// page, where often nothing has it. Else it is the list's. In the search field it always is the field's.
+    public func takesEscape(isTyping: Bool) -> Bool { !isTyping && (isFetching || showsReport) }
+
+    // MARK: - the search
+
+    /// What the window has to do about its search.
+    public enum SearchStep: Equatable {
+        case nothing
+        /// What is on screen changed, and nothing has to be asked.
+        case shown
+        /// One call of the helper's `search`. One that ran before is over.
+        case search(text: String, backups: [String])
+        /// The one that ran is over.
+        case stop
+    }
+
+    /// The results stand in the folders' place, and no restore's page over them.
+    public var showsResults: Bool { browser.showsResults && !showsReport }
+
+    /// The field's text changed. Nothing is searched until Return. An empty field ends the search and brings the folder back.
+    public mutating func typed(_ text: String) -> SearchStep {
+        guard text != searchText else { return .nothing }
+        searchText = text
+        searchWaitsForTheList = false
+        guard text.isEmpty else { return .nothing }
+        putAside()
+        showTheResults()
+        browser.dropResults()
+        return .stop
+    }
+
+    /// The search that stands is over, and what it found is kept.
+    private mutating func putAside() {
+        guard let old = search else { return }
+        kept.removeAll { $0.scope == old.scope }
+        kept.insert(old, at: 0)
+        search = nil
+    }
+
+    /// One of the two choices: it searches there at once. It is about the results on screen: a backup that was clicked and is on its way
+    /// is forgotten.
+    public mutating func choose(_ scope: BackupSearch.Scope, home: String) -> SearchStep {
+        guard showsResults, scope != search?.scope else { return .nothing }
+        browser.forgetWhatLeadsAway()
+        return search(in: scope, home: home)
+    }
+
+    /// Return in the field.
+    public mutating func searchNow(home: String) -> SearchStep {
+        searchWaitsForTheList = !hasListed && !searchText.isEmpty
+        return search(in: nextScope(home: home), home: home)
+    }
+
+    /// While the two choices are on screen, the picked one. Else it is one backup, since all of them take minutes. But where the last
+    /// search was of all of them, and for the same text, what it found shows again.
+    private func nextScope(home: String) -> BackupSearch.Scope {
+        if showsResults, let search { return search.scope }
+        guard let last = search ?? kept.first, let all = asked(in: .all, home: home) else { return .thisBackup }
+        return last.isSame(as: all) ? .all : .thisBackup
+    }
+
+    /// The backup that "This Backup" means. With results on screen it is the one that they are from, and when that is gone the newest
+    /// of its set: Return stays with the set that the title names. Else, and once the owner has gone on from the results, it is the one
+    /// that is shown or on its way. Where none could be read it is the newest of the set that was shown last, or of the first one.
+    private var searchBase: BackupSidebar.Backup? {
+        if browser.showsResults, !browser.isLeavingResults, let search, let base = sidebar.backup(search.shown ?? search.origin) ?? section(search.section)?.backups.first { return base }
+        return (browser.pendingBackup ?? picked?.id).flatMap { sidebar.backup($0) } ?? section(lastSection)?.backups.first ?? sidebar.first.backup
+    }
+
+    private func section(_ id: String?) -> BackupSidebar.Section? { sidebar.sections.first { $0.id == id } }
+
+    /// The search for what stands in the field. nil without a text or a backup.
+    private func asked(in scope: BackupSearch.Scope, home: String) -> BackupSearch? {
+        guard !searchText.isEmpty, let base = searchBase, let section = section(base.section) else { return nil }
+        return BackupSearch(text: searchText, scope: scope, origin: base.id, section: section.id, root: target(of: base).root, home: home, backups: section.backups.map { $0.id })
+    }
+
+    /// For a search that stands, or that was kept, it shows the results that are there, and asks only for the backups that weren't
+    /// read yet, new ones among them.
+    private mutating func search(in scope: BackupSearch.Scope, home: String) -> SearchStep {
+        guard let next = asked(in: scope, home: home) else { return .nothing }
+        showsReport = false
+        browser.showResults()
+        if scope == .all {
+            searchesOfAll += 1
+            closedSections.remove(next.section)
+        }
+        let before = search?.shown, stands = search?.isSame(as: next) == true
+        if stands, search?.isRunning == true { return .shown }
+        var same = stands ? search : kept.first { $0.isSame(as: next) }
+        if !stands { putAside() }
+        same?.takeIn(section(next.section)?.backups.map { $0.id } ?? [])
+        search = same ?? next
+        // What was selected was selected in the results of the backup before.
+        if search?.shown != before { resultSelection = [] }
+        showTheResults()
+        let step = goOnSearching()
+        // The one that ran before is over, also when nothing is left to ask.
+        return step == .shown && !stands ? .stop : step
+    }
+
+    /// "Continue" after a stop, and "Try Again" after a backup that couldn't be read: the search that stands, whatever is in the
+    /// field by now.
+    public mutating func goOnSearching() -> SearchStep {
+        guard let text = search?.text, let rest = search?.goOn() else { return .nothing }
+        return rest.isEmpty ? .shown : .search(text: text, backups: rest)
+    }
+
+    /// The backup whose results show once `found` has what the helper has found up to now.
+    public func shown(in next: BackupSearch) -> String? {
+        var next = next
+        next.picked = search?.picked
+        return next.shown
+    }
+
+    /// What the helper has found up to now. `sorted` are the results of `backup` in the order of `sort`, made off the main thread. True
+    /// when the list changed: most of what comes is about other backups than the one that shows.
+    @discardableResult
+    public mutating func found(_ next: BackupSearch, sorted: [FolderItem]? = nil, of backup: String? = nil, by sort: FolderBrowser.Sort? = nil) -> Bool {
+        guard let before = search else { return false }
+        let day = before.shown.flatMap { withResults.day(of: $0) }
+        var next = next
+        // The copy that takes the lines doesn't know what the owner picked, or that a cleanup has removed backups since.
+        next.picked = before.picked
+        next.keepOnly(Set(sidebar.backups.map { $0.id }))
+        search = next
+        // Its day's row stood for the backup that shows. Now a newer one of that day has results: the day opens, or no row would show
+        // as picked.
+        if let day, day.newest.id == next.shown, withResults.day(of: day.newest.id)?.newest.id != day.newest.id { openDays.insert(day.id) }
+        // A backup only ever gets more results.
+        guard next.shown != before.shown || next.count(in: next.shown) != results.count else { return false }
+        // Nobody asked for another backup's results: nothing is selected in them.
+        if next.shown != before.shown { resultSelection = [] }
+        if let sorted, backup == next.shown, sort == resultSort { setResults(sorted, isSorted: true) } else { showTheResults() }
+        return true
+    }
+
+    public mutating func stopSearch() { search?.stop() }
+
+    /// The list is made anew from what the search has. The selected rows stay so, as far as they are there.
+    private mutating func showTheResults() { setResults(search.map { $0.rows(in: $0.shown) } ?? []) }
+
+    private mutating func setResults(_ rows: [FolderItem], isSorted: Bool = false) {
+        results = isSorted ? rows : FolderBrowser.sorted(rows, by: resultSort)
+        selectResults(resultSelection)
+    }
+
+    public mutating func sortResults(by sort: FolderBrowser.Sort) {
+        resultSort = sort
+        setResults(results)
+    }
+
+    /// The rows that are selected among the results, by their paths. One that isn't there isn't selected.
+    public mutating func selectResults(_ paths: Set<String>) {
+        selected = paths.isEmpty ? [] : results.filter { paths.contains($0.path) }
+        resultSelection = Set(selected.map { $0.path })
+        if !selected.isEmpty { stayWithTheResults() }
+        forgetAnotherFilesFailure()
+    }
+
+    /// Something is about to be done with a row, as after a right-click: from now on the list stays with its backup, whatever is found in a
+    /// newer one.
+    public mutating func stayWithTheResults() {
+        if let shown = search?.shown { search?.picked = shown }
+    }
+
+    /// The backup that the rows of the list are from, folders or results.
+    public var listedBackup: String? { showsResults ? search?.shown : browser.target?.backup }
+
+    /// The rows that are selected in a folder's list.
+    public mutating func select(_ paths: Set<String>) {
+        browser.selection = paths
+        forgetAnotherFilesFailure()
+    }
+
+    /// Esc on the results: the folder comes back, and the text stays in the field.
+    public mutating func leaveResults() -> Step { moved(browser.leaveResults()) }
+
+    /// The line under the toolbar: the two choices, how far the search is, and what stops it or goes on with it.
+    public struct ScopeBar: Equatable {
+        public enum Button: Equatable { case stop, goOn }
+        public var scope: BackupSearch.Scope
+        /// `All Home Backups`.
+        public var allTitle: String
+        public var isRunning: Bool
+        /// For a bar. nil while it runs: a spinner.
+        public var share: Double?
+        public var words: String?
+        public var button: Button?
+    }
+
+    public static let thisTitle = "This Backup"
+
+    private func allTitle(_ section: BackupSidebar.Section?) -> String { "All \(section.flatMap { $0.set == nil ? nil : $0.title } ?? "These") Backups" }
+
+    /// As in Finder it is there with the results alone: not before something was searched for, nor while a folder is looked at.
+    public var scopeBar: ScopeBar? {
+        guard showsResults, let search, let section = section(search.section) else { return nil }
+        let button: ScopeBar.Button?
+        switch search.state {
+        case .running: button = .stop
+        case .stopped: button = .goOn
+        // After a failure "Try Again" stands beside its reason.
+        case .done, .failed: button = nil
+        }
+        return ScopeBar(scope: search.scope, allTitle: allTitle(section), isRunning: search.isRunning, share: search.share, words: search.progressText, button: button)
+    }
+
+    /// A search goes on while a folder is looked at: the small spinner beside the path says so.
+    public var searchesUnseen: Bool { search?.isRunning == true && !browser.showsResults && !showsReport }
+
+    /// Why the search couldn't go on, above the results.
+    public var searchProblem: HelperAnswer.Problem? { showsResults ? search?.problem : nil }
+    /// What the results don't have, above them.
+    public var missingLines: [String] { showsResults ? search?.missingLines ?? [] : [] }
+
+    // MARK: - what can be done with a result
+
+    /// The backup whose results show. Whatever is done with one is done from this backup.
+    private var resultsBackup: BackupSidebar.Backup? { search?.shown.flatMap { sidebar.backup($0) } }
+
+    /// "Show in Enclosing Folder" can be chosen: one result is selected.
+    public var canShowEnclosing: Bool { showsResults && selected.count == 1 && resultsBackup != nil }
+
+    /// The selected result's folder in the same backup, with the result selected and in view.
+    public mutating func showEnclosing() -> Step {
+        guard canShowEnclosing, let one = selected.first, let backup = resultsBackup else { return .nothing }
+        return show(PathText.parent(one.path), of: backup, selecting: [one.path])
+    }
+
+    /// A double-click on a folder among the results shows it. A file is for Quick Look.
+    public mutating func openResult(_ path: String) -> Step {
+        guard showsResults, let one = results.first(where: { $0.path == path }), one.isFolder, let backup = resultsBackup else { return .nothing }
+        return show(path, of: backup)
+    }
+
+    /// The path below the list: of the folder that is shown, and with one row selected as far as that one, as in Finder. Among
+    /// results there is no folder.
+    public var pathParts: [FolderBrowser.PathPart] {
+        if showsResults {
+            guard selected.count == 1, let one = selected.first, let backup = resultsBackup else { return [] }
+            return FolderBrowser.pathParts(to: one, in: target(of: backup))
+        }
+        guard browser.selection.count == 1, let one = browser.selection.first.flatMap(browser.item), let target = browser.target else { return browser.pathParts }
+        return FolderBrowser.pathParts(to: one, in: target)
+    }
+
+    /// The count at the end of the path's line, as Finder has it.
+    public var countText: String {
+        showsResults ? FolderBrowser.countText(results.count, selected: selected.count) : browser.countText
+    }
+
+    // MARK: - Quick Look
+
+    public enum LookStep: Equatable {
+        case nothing
+        /// Its copy is there. A fetch that ran is over.
+        case open(QuickLookFile)
+        /// The helper fetches it. One that ran before is over.
+        case fetch(QuickLookFile)
+        /// Quick Look's window closes. A fetch that ran is over.
+        case close
+    }
+
+    /// The file that Quick Look is for: the one row that is selected, if it is a file.
+    public var lookTarget: QuickLookFile? {
+        guard !showsReport else { return nil }
+        if browser.showsResults {
+            guard selected.count == 1, let one = selected.first, one.kind == .file, let backup = resultsBackup else { return nil }
+            return QuickLookFile(backup: backup.id, path: one.path, size: one.size ?? 0)
+        }
+        guard browser.selection.count == 1, let one = browser.selection.first.flatMap(browser.item), one.kind == .file, let backup = picked, backup.id == browser.target?.backup else { return nil }
+        return QuickLookFile(backup: backup.id, path: one.path, size: one.size ?? 0)
+    }
+
+    public var isFetching: Bool { fetch.map { $0.problem == nil } ?? false }
+
+    /// The space bar, the eye and Command-Y: Quick Look opens for the selected file, and an open one closes, whatever is selected.
+    /// `shown` is the file that its window shows now, and nil while it isn't open.
+    public mutating func look(shown: QuickLookFile?, hasCopy: (QuickLookFile) -> Bool) -> LookStep {
+        guard shown != nil else { return lookAt(shown: nil, hasCopy: hasCopy) }
+        if isFetching { fetch = nil }
+        return .close
+    }
+
+    /// Another file is selected. Quick Look goes over to it, as in Finder, while it is open and while the first file is on its way
+    /// to it. With nothing selected that it could show, it keeps what it has.
+    public mutating func follow(shown: QuickLookFile?, hasCopy: (QuickLookFile) -> Bool) -> LookStep {
+        shown != nil || isFetching ? lookAt(shown: shown, hasCopy: hasCopy) : .nothing
+    }
+
+    /// A double-click, and "Quick Look" in a right-click's menu: Quick Look is for the selected file from now on, open or not.
+    public mutating func lookAt(shown: QuickLookFile?, hasCopy: (QuickLookFile) -> Bool) -> LookStep {
+        guard let file = lookTarget, isFetching ? fetch?.file != file : shown != file else { return .nothing }
+        // It can be the one that shows: then the one that was on its way isn't waited for any more.
+        fetch = nil
+        if shown == file || hasCopy(file) { return .open(file) }
+        fetch = QuickLookFetch(file: file)
+        return .fetch(file)
+    }
+
+    public mutating func fetched(_ bytes: Int, of file: QuickLookFile) {
+        if isFetching, fetch?.file == file { fetch?.bytes = bytes }
+    }
+
+    /// The helper has ended. The file opens if it is still the one that is waited for, and still selected. A fetch that failed is kept,
+    /// for the line that says why.
+    @discardableResult
+    public mutating func fetchEnded(_ answer: HelperAnswer, of file: QuickLookFile, shown: QuickLookFile? = nil, hasCopy: (QuickLookFile) -> Bool = { _ in false }) -> LookStep {
+        guard isFetching, fetch?.file == file else { return .nothing }
+        // Another file was selected while this one came: Quick Look is for that one, however this fetch ended.
+        if let next = lookTarget, next != file { return lookAt(shown: shown, hasCopy: hasCopy) }
+        guard let problem = answer.problem else {
+            fetch = nil
+            return answer == .done ? .open(file) : .nothing
+        }
+        fetch?.problem = HelperAnswer.Problem(title: "“\(file.name)” couldn't be read.", words: problem.words.isEmpty ? problem.title : problem.words, canTryAgain: problem.canTryAgain)
+        return .nothing
+    }
+
+    /// Only while that file is the one that is selected where the window is now.
+    public var fetchProblem: HelperAnswer.Problem? { fetch.flatMap { $0.file == lookTarget ? $0.problem : nil } }
+
+    /// "Try Again" beside that line.
+    public mutating func fetchAgain() -> LookStep {
+        guard let file = fetch?.file else { return .nothing }
+        fetch = QuickLookFetch(file: file)
+        return .fetch(file)
+    }
+
+    public mutating func stopFetching() { fetch = nil }
+
+    /// Another row is selected: the line about a file that couldn't be read is about something else by now.
+    private mutating func forgetAnotherFilesFailure() {
+        if let failed = fetch, failed.problem != nil, failed.file != lookTarget { fetch = nil }
     }
 
     // MARK: - what the window says
@@ -277,11 +698,17 @@ public struct BackupsFlow {
     /// `restore` is its name then.
     public func title(fallback: String, reportOf restore: String? = nil, titled: String = "Last Restore") -> String {
         if showsReport, restore != nil { return titled }
+        // Finder's words for the results of a search.
+        if showsResults { return section(search?.section).map { "Searching “\($0.title)”" } ?? fallback }
         return browser.target == nil ? fallback : browser.pathParts.last?.title ?? fallback
     }
 
     public func subtitle(calendar: Calendar, locale: Locale, reportOf restore: String? = nil) -> String {
         if showsReport, let restore { return "“\(restore)”" }
+        // The backup that the results are from. Of all of them none has any yet, and the one that was searched can be gone since.
+        if showsResults, let search {
+            return resultsBackup.map { sidebar.subtitle($0, calendar: calendar, locale: locale) } ?? (search.scope == .all ? allTitle(section(search.section)) : "")
+        }
         return picked.map { sidebar.subtitle($0, calendar: calendar, locale: locale) } ?? ""
     }
 
@@ -296,30 +723,36 @@ public struct BackupsFlow {
     /// What the restore's page has in the toolbar, in this order.
     public enum PageAction: Equatable { case cancel, finish, leave, showInFinder, dismiss }
 
-    /// "Restore…" can be chosen: a backup's folders are shown, and no other restore is in the way (`RestoreScreen.blocksRestore`).
+    /// "Restore…" can be chosen: there is something to restore, and no other restore is in the way (`RestoreScreen.blocksRestore`).
     public func canStartRestore(blocked: Bool) -> Bool { canOfferRestore && !blocked }
 
-    /// What the picked backup stored stands above the list of its folders, and not above a restore's report.
-    public func showsFacts(reportOf restore: String?) -> Bool { !(showsReport && restore != nil) }
+    /// What the picked backup stored stands above the list of its folders, and not above a restore's report or the results of a search.
+    public func showsFacts(reportOf restore: String?) -> Bool { !(showsReport && restore != nil) && !showsResults }
+
+    /// The lines about the folder that is shown: the picked backup is gone, or the backup doesn't have the folder. Above the
+    /// results of a search they would be about something that isn't on screen.
+    public var folderNotes: [String] { showsResults ? [] : [pickNote, browser.note].compactMap { $0 } }
 
     public func facts(locale: Locale) -> [BackupSidebar.Fact] {
         picked.map { BackupSidebar.facts($0, locale: locale) } ?? []
     }
 
-    /// The row of the sidebar that shows as picked: the backup that is being read, once one is.
+    /// The row of the sidebar that shows as picked: the backup whose results show, or the one that is being read, once one is.
     public var pickedRow: String? {
-        // While the restore's page shows, no backup is the one that is looked at.
-        if showsReport { return nil }
+        if showsResultsOfAll { return search?.shown.flatMap { shownSidebar.row(of: $0, openDays: openDays) } }
+        // While the restore's page or the results of one backup show, no backup is the one that is looked at.
+        if showsReport || (browser.showsResults && !browser.isLeavingResults) { return nil }
         return (browser.pendingBackup ?? picked?.id).flatMap { sidebar.row(of: $0, openDays: openDays) }
     }
 
     public func otherSetLine(calendar: Calendar, locale: Locale) -> FolderBrowser.OtherSetLine? {
-        settings.flatMap { browser.otherSetLine(settings: $0, sidebar: sidebar, calendar: calendar, locale: locale) }
+        showsResults ? nil : settings.flatMap { browser.otherSetLine(settings: $0, sidebar: sidebar, calendar: calendar, locale: locale) }
     }
 
     /// Nothing to show has its own words, in the middle of the table.
     public func emptyWords(isAsking: Bool) -> String? {
         if hasListed, sidebar.isEmpty { return "No backups yet" }
+        if showsResults { return search?.emptyText }
         if !isAsking, !showsReport, browser.items?.isEmpty == true { return "This folder is empty" }
         return nil
     }
@@ -333,15 +766,31 @@ public struct BackupsFlow {
         public var back = false
         public var forward = false
         public var up = false
+        public var find = false
+        public var quickLook = false
+        /// What that command does: Finder's words.
+        public var quickLookTitle = BackupsFlow.lookTitle(closes: false)
+        /// "Show in Enclosing Folder".
+        public var enclosing = false
         /// The name of the command that shows the restore's page, while there is a restore and its page isn't shown.
         public var restorePage: String?
 
         public init() {}
     }
 
-    public func menu(isFront: Bool, restore: String? = nil, blocked: Bool = false) -> Menu {
+    /// The command for Quick Look, in the menu bar and in a right-click's menu.
+    public static func lookTitle(closes: Bool) -> String { closes ? "Close Quick Look" : "Quick Look" }
+
+    /// `isOpen`: Quick Look's window is there, so its command closes it. `isLooking`: that window has the keyboard, so this one isn't
+    /// in front.
+    public func menu(isFront: Bool, isLooking: Bool = false, isOpen: Bool = false, restore: String? = nil, blocked: Bool = false) -> Menu {
         var menu = Menu()
+        menu.quickLook = isLooking
+        menu.quickLookTitle = BackupsFlow.lookTitle(closes: isOpen)
         guard isFront else { return menu }
+        menu.find = hasListed && !sidebar.isEmpty
+        menu.quickLook = isOpen || lookTarget != nil
+        menu.enclosing = canShowEnclosing
         menu.restorePage = showsReport ? nil : restore.map { "Show " + $0 }
         menu.reload = true
         menu.restore = canStartRestore(blocked: blocked)
@@ -353,14 +802,31 @@ public struct BackupsFlow {
 
     // MARK: - a restore
 
-    /// Restore… is for the selection, or for the folder that is shown: so a backup has to be shown, and not the report.
-    public var canOfferRestore: Bool { picked != nil && picked?.id == browser.target?.backup && !showsReport }
+    /// Restore… is for the selection, or for the folder that is shown: so a backup has to be shown, and not the report. Of the
+    /// results of a search it is for those that are selected.
+    public var canOfferRestore: Bool {
+        if showsReport { return false }
+        return browser.showsResults ? !selected.isEmpty && resultsBackup != nil : picked != nil && picked?.id == browser.target?.backup
+    }
 
-    /// The sheet for what is selected, or for the folder that is shown.
+    /// The tooltip of "Restore…": what it does, or why it is grey. `blocked` is the reason that another restore gives.
+    public func restoreTip(blocked: String?) -> String {
+        if let blocked { return blocked }
+        guard showsResults else { return "Restore the selected items, or the folder that is shown" }
+        return selected.isEmpty ? "Select what to restore" : "Restore the selected items"
+    }
+
+    /// The sheet for what is selected, or for the folder that is shown. Of the results it is never the folder beneath them.
     public func offer(home: String, zone: TimeZone, exists: (String) -> Bool) -> RestoreOffer? {
-        guard canOfferRestore, let picked, let target = browser.target else { return nil }
-        let setTitle = settings?.sets.first { $0.name == picked.set }?.title
-        return RestoreOffer(backup: picked.id, time: picked.time, setTitle: setTitle, selection: browser.selection.sorted(), shown: browser.shown,
+        guard canOfferRestore else { return nil }
+        func setTitle(_ backup: BackupSidebar.Backup) -> String? { settings?.sets.first { $0.name == backup.set }?.title }
+        if browser.showsResults {
+            guard let backup = resultsBackup else { return nil }
+            return RestoreOffer(backup: backup.id, time: backup.time, setTitle: setTitle(backup), selection: selected.map { $0.path }, shown: "/", shownTitle: "", contents: [],
+                                home: home, zone: zone, exists: exists)
+        }
+        guard let picked, let target = browser.target else { return nil }
+        return RestoreOffer(backup: picked.id, time: picked.time, setTitle: setTitle(picked), selection: browser.selection.sorted(), shown: browser.shown,
                             shownTitle: browser.pathParts.last?.title ?? target.rootTitle, contents: (browser.items ?? []).map { $0.path },
                             home: home, zone: zone, exists: exists)
     }

@@ -2,42 +2,70 @@ import AppKit
 import ResticBarCore
 import SwiftUI
 
-/// Every backup, in a section for each set. A day with several backups is one row that opens to its hours, and stands for
-/// its newest. Which sections and days are open is the model's, so it lasts.
+/// Every backup, in a section for each set, or those with results after a search of all; and below them the restore.
 struct BackupsSidebar: View {
     @ObservedObject var model: BackupsModel
 
     var body: some View {
+        // Whose results are listed. nil: every backup is.
+        let search = model.flow.showsResultsOfAll ? model.flow.search?.text : nil
         // The panel is a view of its own below the list, not an inset over it: the list ends where the panel begins, so
         // no row scrolls beneath the panel and shows through it.
         VStack(spacing: 0) {
-            backups
+            // A list of its own each time. One that took over the other's rows would go on from the row that was picked there when
+            // somebody presses an arrow key. The one that goes can have had the keyboard.
+            BackupsList(model: model).id(search).onChange(of: search) { model.giveTheListTheKeyboard() }
             // Where Mail has its activity: the one restore there can be, while it runs and after it until it is sent away.
             if model.screen(now: Date()).title != nil { RestorePanel(model: model) }
         }
     }
+}
 
-    private var backups: some View {
-        List(selection: Binding(get: { model.flow.pickedRow }, set: { model.pick(row: $0) })) {
-            ForEach(model.flow.sidebar.sections) { section in
-                Section(section.title, isExpanded: isOpen(section: section.id)) {
-                    ForEach(section.days) { day in
-                        if day.hours.isEmpty {
-                            Label(day.label, systemImage: page(day)).tag(day.id)
-                        } else {
-                            DisclosureGroup(isExpanded: isOpen(day: day.id)) {
-                                ForEach(day.hours) { hour in
-                                    Label { Text(hour.label) } icon: { Image(nsImage: ClockPicture.of(hour.backup.time)).accessibilityHidden(true) }.tag(hour.id)
-                                }
-                            } label: {
+/// The backups. A day with several is one row that opens to its hours, and stands for its newest. Which sections and days are open is
+/// the model's, so it lasts.
+private struct BackupsList: View {
+    @ObservedObject var model: BackupsModel
+    /// The row that shows as picked, one step behind the model's: SwiftUI leaves a lit row on screen for good when a row comes into the
+    /// list and is picked in the same step, as an hour with its day.
+    @State private var lit: String?
+
+    var body: some View {
+        ScrollViewReader { list in
+            List(selection: Binding(get: { lit }, set: { row in
+                lit = row
+                model.pick(row: row)
+                followTheModel(list)
+            })) {
+                ForEach(model.flow.shownSidebar.sections) { section in
+                    Section(section.title, isExpanded: isOpen(section: section.id)) {
+                        ForEach(section.days) { day in
+                            if day.hours.isEmpty {
                                 Label(day.label, systemImage: page(day)).tag(day.id)
+                            } else {
+                                DisclosureGroup(isExpanded: isOpen(day: day.id)) {
+                                    ForEach(day.hours) { hour in
+                                        Label { Text(hour.label) } icon: { Image(nsImage: ClockPicture.of(hour.backup.time)).accessibilityHidden(true) }.tag(hour.id)
+                                    }
+                                } label: {
+                                    Label(day.label, systemImage: page(day)).tag(day.id)
+                                }
                             }
                         }
                     }
                 }
             }
+            .listStyle(.sidebar)
+            .onChange(of: model.flow.pickedRow, initial: true) { followTheModel(list) }
         }
-        .listStyle(.sidebar)
+    }
+
+    /// Lights the picked row and brings it into view, once the list has its rows. Also after a click that changes nothing, as on a day's
+    /// row while its newest hour is picked: the light goes back to where it was.
+    private func followTheModel(_ list: ScrollViewProxy) {
+        DispatchQueue.main.async {
+            lit = model.flow.pickedRow
+            if let lit { list.scrollTo(lit) }
+        }
     }
 
     /// A calendar's page with the day's own date on it.

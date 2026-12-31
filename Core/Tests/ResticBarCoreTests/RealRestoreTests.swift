@@ -163,6 +163,28 @@ final class RealRestoreTests: XCTestCase {
         XCTAssertEqual(FileLook.at(root + "/folder"), .missing)
     }
 
+    /// Several backups at once find what one after the other finds, each result with its own backup.
+    func testASearchOfSeveralBackupsAtOnce() throws {
+        var backups = [try backup()]
+        for index in 1...4 {
+            try write(String(repeating: "x", count: index), notes + "/plain.txt")
+            try write("another", notes + "/plain \(index).txt")
+            backups.append(try backup())
+        }
+        func found(atOnce width: Int) -> [String] {
+            call.lines = []
+            call.width = { _ in width }
+            XCTAssertEqual(call.run(["search", "PLAIN"] + backups.reversed()), 0, "\(call.complaints)")
+            XCTAssertEqual(call.lines.filter { $0.type == .searched }.map { $0.backup ?? "" }.sorted(), backups.sorted())
+            return call.lines.filter { $0.type == .hit }.map { "\($0.backup ?? "") \($0.path ?? "") \($0.size ?? -1) \($0.modified ?? "")" }.sorted()
+        }
+        let oneByOne = found(atOnce: 1), several = found(atOnce: 3)
+        XCTAssertEqual(oneByOne.count, 1 + 2 + 3 + 4 + 5)
+        XCTAssertEqual(several, oneByOne)
+        XCTAssertEqual(Set(several).count, 15)
+        XCTAssertEqual(locks, [])
+    }
+
     /// Stopped in the middle, by the owner and by an app that is gone: no lock is left, and no folder without its record.
     func testStoppedInTheMiddle() throws {
         let big = root + "/Projects/big"

@@ -1,14 +1,29 @@
 import AppKit
 import Foundation
+import QuickLookUI
 import ResticBarCore
 
 /// The window "Backups", and the one restore that can run. `StatusModel` owns it, so a restore goes on when the window is
-/// closed. It starts the helper and hands what comes back to the core's `BackupsFlow`, `RestoreOffer` and
+/// closed. It starts the helper and hands what comes back to the core's `BackupsFlow`, `BackupSearch`, `RestoreOffer` and
 /// `RestoreActivity`, which decide; nothing here does. Everything published is touched on the main thread alone.
 final class BackupsModel: ObservableObject {
-    @Published private(set) var flow: BackupsFlow { didSet { tellTheMenu() } }
+    @Published private(set) var flow: BackupsFlow {
+        didSet {
+            tellTheMenu()
+            // The restore's page was left, whichever way: nobody waits for the look at its folder.
+            if oldValue.showsReport, !flow.showsReport { stopLooking() }
+            // Not from in here: it changes the flow again.
+            if flow.lookTarget != oldValue.lookTarget { DispatchQueue.main.async { self.goWithTheSelection() } }
+        }
+    }
     /// Counts up whenever the table has to draw anew.
     @Published private(set) var tableVersion = 0
+    /// The same for the list of a search's results.
+    @Published private(set) var resultsVersion = 0
+    /// Counts up whenever the search field is to have the keyboard, and whenever the list is.
+    @Published private(set) var finds = 0
+    @Published private(set) var listCalls = 0
+    private var listCall: KeyboardCall?
     /// The list of the backups couldn't be read, and a folder couldn't: each has its own line's worth, so that one asking's
     /// good answer doesn't take the other's failure away. What was read stays on screen.
     @Published private(set) var listProblem: HelperAnswer.Problem?
@@ -29,8 +44,41 @@ final class BackupsModel: ObservableObject {
 
     private func tellTheMenu() {
         let screen = self.screen(now: Date())
-        onMenuChanged(flow.menu(isFront: isFront, restore: screen.title, blocked: screen.blocksRestore != nil))
+        onMenuChanged(flow.menu(isFront: isFront, isLooking: isLooking, isOpen: quickLookURL != nil, restore: screen.title, blocked: screen.blocksRestore != nil))
     }
+
+    /// The copy that macOS's Quick Look window shows. SwiftUI makes it nil when that window is closed.
+    @Published var quickLookURL: URL? {
+        didSet {
+            if quickLookURL == nil, oldValue != nil {
+                // Quick Look was closed, whichever way: a file that is still on its way isn't wanted any more.
+                if flow.isFetching { stopFetching() }
+                closings += 1
+                let mine = closings
+                // Only for the last closing: one that comes in the meantime fades out just then, and would be brought back.
+                for wait in [0.6, 2] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { if self.closings == mine { self.takeAwayWhatIsLeftOfQuickLook() } } }
+            }
+            if (quickLookURL == nil) != (oldValue == nil) { tellTheMenu() }
+        }
+    }
+    private var quickLookFile: QuickLookFile?
+    /// Counts how often Quick Look was closed.
+    private var closings = 0
+    /// Counts the files that were selected: only the last one is fetched for an open Quick Look.
+    private var goings = 0
+    /// Quick Look's window has the keyboard: its command in the menu can be chosen then too.
+    private var isLooking = false { didSet { if isLooking != oldValue { tellTheMenu() } } }
+    /// The fetch for Quick Look has gone on for a while: a line with a bar and a Stop button shows.
+    @Published private(set) var fetchesForLong = false
+    private let copies = QuickLookCopies(folder: Surroundings.quickLookFolder)
+    private var fetching = 0
+    private var fetchStop: Stopper?
+    private var searching = 0
+    private var searchStop: Stopper?
+    /// What the search that runs has found.
+    private var feed: SearchFeed?
+    /// Sorts what a search has found, off the main thread and one telling at a time.
+    private let sorting = DispatchQueue(label: "results")
     /// The sheet, while it is open.
     @Published var offer: RestoreOffer?
     /// The restore that runs, or the last one until the next.
@@ -103,6 +151,15 @@ final class BackupsModel: ObservableObject {
         }
         flow = BackupsFlow(openDays: Set(defaults.stringArray(forKey: BackupsModel.daysKey) ?? []),
                            closedSections: Set(defaults.stringArray(forKey: BackupsModel.sectionsKey) ?? []), sort: sort)
+        // What a crash left.
+        copies.removeAll()
+        // SwiftUI doesn't say whether Quick Look's window has the keyboard.
+        for (name, isKey) in [(NSWindow.didBecomeKeyNotification, true), (NSWindow.didResignKeyNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                if note.object is QLPreviewPanel { self?.isLooking = isKey }
+            }
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { BackupsModel.goesToTheListBehind($0) ? nil : $0 }
     }
 
     private var store: StateStore { StateStore(folder: locations.stateFolder) }
@@ -210,7 +267,15 @@ final class BackupsModel: ObservableObject {
         folderProblem = nil
         closeOffer()
         stopLooking()
+        endTheSearch()
+        // SwiftUI takes Quick Look's window away only while the one it belongs to is there. One that is closing already is left alone.
+        let isOpen = quickLookURL != nil
+        closeQuickLook()
+        if isOpen, QLPreviewPanel.sharedPreviewPanelExists() { QLPreviewPanel.shared().orderOut(nil) }
+        endTheFetch()
+        copies.removeAll()
         flow.windowClosed()
+        resultsVersion += 1
     }
 
     /// The state folder was read just now: a backup may have ended, or a restore's record come or gone. Main thread only.
@@ -294,7 +359,10 @@ final class BackupsModel: ObservableObject {
                 }
                 self.listProblem = nil
                 self.take(self.flow.listed(snapshots, settings: settings, now: Date(), calendar: .current, locale: .autoupdatingCurrent))
+                // Backups that are gone have left the results.
+                self.resultsVersion += 1
                 self.savePreferences()
+                if self.flow.searchWaitsForTheList { self.searchNow() }
             }
         }
     }
@@ -322,9 +390,8 @@ final class BackupsModel: ObservableObject {
         isBrowsing = true
         asking()
         start(HelperAnswer.list(backup: request.backup, paths: request.paths), stopper: stopper) { answer, lines in
-            // The look at the Mac's disk and the texts are made here, off the main thread.
-            let listing = answer == .done ? FolderListing.read(lines, backup: request.backup, asked: request.paths,
-                                                               texts: FolderTexts(calendar: .current, locale: .autoupdatingCurrent), disk: SystemDisk()) : nil
+            // The look at the Mac's disk is made here, off the main thread.
+            let listing = answer == .done ? FolderListing.read(lines, backup: request.backup, asked: request.paths, disk: SystemDisk()) : nil
             DispatchQueue.main.async {
                 guard self.browsing == mine else { return }
                 self.isBrowsing = false
@@ -345,8 +412,17 @@ final class BackupsModel: ObservableObject {
     func pick(row: String?) {
         let before = flow.browser.target?.backup
         let step = flow.pick(row: row)
-        // The same backup as before, as when the restore's page is left: a line about its folders is still true.
-        if step == .shown, flow.browser.target?.backup == before { take(step) } else { move(step) }
+        // The same backup as before, as when the restore's page is left: a line about its folders is still true. After a search of all
+        // it is another backup's results that show.
+        if step == .shown, flow.browser.target?.backup == before, !flow.showsResultsOfAll { take(step) } else { move(step) }
+        resultsVersion += 1
+        stopWhatWasForgotten()
+    }
+
+    /// The owner stays with the results of a search, or has gone back to what was read before, and a folder that was on its way isn't
+    /// wanted any more: nor is its reading.
+    private func stopWhatWasForgotten() {
+        if isBrowsing, !flow.browser.isWaiting, flow.showsResults || flow.browser.unread == nil { stop(BackupsFlow.Stops(folders: true, list: false)) }
     }
     func show(_ backup: BackupSidebar.Backup) { move(flow.show(backup)) }
     func go(to folder: String) { move(flow.go(to: folder)) }
@@ -357,14 +433,16 @@ final class BackupsModel: ObservableObject {
     /// A move of the owner's. When it shows something that was read before, the line about a folder that couldn't be read is
     /// about something else by now.
     private func move(_ step: BackupsFlow.Step) {
-        if step == .shown, folderProblem != nil { folderProblem = nil }
+        // Without a folder on screen it is what the empty window has to say.
+        if step == .shown, folderProblem != nil, flow.browser.target != nil { folderProblem = nil }
         take(step)
+        stopWhatWasForgotten()
     }
     func opened(_ folder: String) { take(flow.opened(folder, isAsking: isBrowsing)) }
     func closed(_ folder: String) { flow.browser.close(folder) }
 
     func select(_ paths: Set<String>) {
-        if flow.browser.selection != paths { flow.browser.selection = paths }
+        if flow.browser.selection != paths { flow.select(paths) }
     }
 
     func sort(by column: FolderBrowser.Column, ascending: Bool) {
@@ -421,9 +499,237 @@ final class BackupsModel: ObservableObject {
         case .stop: stopBrowsing()
         case .closeReport:
             flow.showsReport = false
-            stopLooking()
+            giveTheListTheKeyboard()
+        case .stopFetch: stopFetching()
+        case .stopSearch: stopSearch()
+        case .leaveResults: move(flow.leaveResults())
         case .nothing: break
         }
+    }
+
+    // MARK: - the search
+
+    func typed(_ text: String) { take(flow.typed(text)) }
+    func choose(_ scope: BackupSearch.Scope) {
+        take(flow.choose(scope, home: home))
+        stopWhatWasForgotten()
+    }
+
+    /// Return in the field. From then on the list has the keyboard, so that the arrow keys and the space bar work at once.
+    func searchNow() {
+        take(flow.searchNow(home: home))
+        if flow.showsResults { giveTheListTheKeyboard(.fromTheField) }
+    }
+
+    /// "Continue", and "Try Again" beside the line about a backup that couldn't be read.
+    func goOnSearching() { take(flow.goOnSearching()) }
+
+    func stopSearch() {
+        // What came since the window was told last stays too.
+        let last = feed?.stop()
+        endTheSearch()
+        flow.stopSearch()
+        if let last { show(last, of: searching) }
+    }
+
+    func find() { finds += 1 }
+
+    /// After Return the list takes the keyboard from the field. Else it does only when nothing has it by then: who goes through
+    /// the backups in the sidebar keeps the arrow keys there.
+    enum KeyboardCall {
+        case fromTheField, ifNothingHasIt
+
+        /// Of two that come together the firmer one counts: Return over the results of all exchanges the sidebar's list too.
+        static func firmer(_ one: KeyboardCall?, _ other: KeyboardCall) -> KeyboardCall { one == .fromTheField ? .fromTheField : other }
+    }
+
+    func giveTheListTheKeyboard(_ call: KeyboardCall = .ifNothingHasIt) {
+        listCall = .firmer(listCall, call)
+        listCalls += 1
+    }
+
+    /// The call for the list that asks, once, and only for the one that shows: the one that is on its way out asks too.
+    func takeTheCall(_ list: FolderTable.List) -> KeyboardCall? {
+        guard list == (flow.showsResults ? .results : .folders) else { return nil }
+        defer { listCall = nil }
+        return listCall
+    }
+
+    func selectResults(_ paths: Set<String>) {
+        if flow.resultSelection != paths { flow.selectResults(paths) }
+    }
+
+    func stayWithTheResults() { flow.stayWithTheResults() }
+
+    func sortResults(by column: FolderBrowser.Column, ascending: Bool) {
+        flow.sortResults(by: FolderBrowser.Sort(column: column, ascending: ascending))
+        resultsVersion += 1
+    }
+
+    func openResult(_ path: String) { move(flow.openResult(path)) }
+    func showEnclosing() { move(flow.showEnclosing()) }
+
+    private func take(_ step: BackupsFlow.SearchStep) {
+        switch step {
+        case .nothing: return
+        case .shown: break
+        case .stop: endTheSearch()
+        case .search(let text, let backups):
+            endTheSearch()
+            search(for: text, in: backups)
+        }
+        resultsVersion += 1
+    }
+
+    /// The helper is told to stop, and whatever it still says counts for nothing.
+    private func endTheSearch() {
+        searching += 1
+        searchStop?.stopNow()
+        searchStop = nil
+        feed = nil
+    }
+
+    /// The helper prints a line for everything it finds. They are taken where they come, by a `SearchFeed`, which says when the
+    /// window is told.
+    private func search(for text: String, in backups: [String]) {
+        guard let search = flow.search else { return }
+        let mine = searching
+        let stopper = Stopper()
+        searchStop = stopper
+        let feed = SearchFeed(search, disk: SystemDisk())
+        self.feed = feed
+        start(HelperAnswer.search(text: text, backups: backups), stopper: stopper, keepsLines: false,
+              onLine: { line in if feed.take(line) { self.sorting.async { self.tell(of: feed, mine) } } },
+              then: { answer, _ in self.sorting.async { if let last = feed.ended(answer) { self.show(last, of: mine) } } })
+    }
+
+    /// One telling, and after a pause the next, until nothing came in between. On the queue that sorts, as the end is too: so what
+    /// was asked for first is shown first, and the end last.
+    private func tell(of feed: SearchFeed, _ number: Int) {
+        guard let news = feed.news() else { return }
+        show(news, of: number) { self.sorting.asyncAfter(deadline: .now() + feed.pause) { self.tell(of: feed, number) } }
+    }
+
+    /// Sorts the results of the backup that shows off the main thread, and shows them, unless the search of that number is over by then.
+    private func show(_ search: BackupSearch, of number: Int, then: @escaping () -> Void = {}) {
+        DispatchQueue.main.async {
+            guard self.searching == number else { return }
+            let backup = self.flow.shown(in: search), sort = self.flow.resultSort
+            self.sorting.async {
+                let sorted = FolderBrowser.sorted(search.rows(in: backup), by: sort)
+                DispatchQueue.main.async {
+                    guard self.searching == number else { return }
+                    if self.flow.found(search, sorted: sorted, of: backup, by: sort) { self.resultsVersion += 1 }
+                    then()
+                }
+            }
+        }
+    }
+
+    // MARK: - Quick Look
+
+    /// What Quick Look's window shows now. nil while it isn't open.
+    var shownInQuickLook: QuickLookFile? { quickLookURL == nil ? nil : quickLookFile }
+    var lookTitle: String { BackupsFlow.lookTitle(closes: shownInQuickLook != nil) }
+
+    /// The space bar, the eye and Command-Y: it opens, and closes again.
+    func look() { take(flow.look(shown: shownInQuickLook, hasCopy: hasCopy)) }
+
+    /// A double-click, and a right-click on another file than the one that shows.
+    func lookAt() { take(flow.lookAt(shown: shownInQuickLook, hasCopy: hasCopy)) }
+
+    private func hasCopy(_ file: QuickLookFile) -> Bool { copies.copy(of: file) != nil }
+
+    /// Another file is selected: an open Quick Look goes over to it, at once if the copy is there. The arrow keys go past many files:
+    /// one is fetched once the selection rests on it.
+    private func goWithTheSelection() {
+        goings += 1
+        guard shownInQuickLook != nil || flow.isFetching else { return }
+        let mine = goings
+        let go = { self.take(self.flow.follow(shown: self.shownInQuickLook, hasCopy: self.hasCopy)) }
+        if let file = flow.lookTarget, file == shownInQuickLook || hasCopy(file) { return go() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + BackupsFlow.restBeforeAFetch) { if self.goings == mine { go() } }
+    }
+
+    /// The arrow keys in Quick Look's window go through the list behind it, as in Finder, or through the backups if the sidebar had the
+    /// keyboard: the panel does nothing with them for a single file. Not while the restore's sheet stands before that list.
+    private static func goesToTheListBehind(_ event: NSEvent) -> Bool {
+        guard event.window is QLPreviewPanel, event.specialKey == .upArrow || event.specialKey == .downArrow, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+              let behind = NSApp.windows.first(where: { $0.frameAutosaveName == BackupsWindow.frameName }), behind.attachedSheet == nil, let list = behind.firstResponder as? NSTableView else { return false }
+        list.keyDown(with: event)
+        return true
+    }
+
+    func fetchAgain() { take(flow.fetchAgain()) }
+
+    func stopFetching() {
+        endTheFetch()
+        flow.stopFetching()
+    }
+
+    private func take(_ step: BackupsFlow.LookStep) {
+        guard step != .nothing else { return }
+        // Whatever comes next: one that ran before is over.
+        endTheFetch()
+        switch step {
+        case .nothing: break
+        case .close: closeQuickLook()
+        case .open(let file): open(file)
+        case .fetch(let file): fetch(file)
+        }
+    }
+
+    private func open(_ file: QuickLookFile) {
+        guard let path = copies.copy(of: file) else { return }
+        quickLookFile = file
+        quickLookURL = URL(fileURLWithPath: path)
+    }
+
+    private func closeQuickLook() {
+        quickLookURL = nil
+        quickLookFile = nil
+    }
+
+    /// A panel that is told to go while it comes up can stay, and one that is told so while it fades out comes back: macOS takes the
+    /// second word for the opposite. So a while after the last word it is looked whether one is still there.
+    private func takeAwayWhatIsLeftOfQuickLook() {
+        guard quickLookURL == nil, QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible else { return }
+        panel.orderOut(nil)
+    }
+
+    private func endTheFetch() {
+        fetching += 1
+        fetchStop?.stopNow()
+        fetchStop = nil
+        fetchesForLong = false
+    }
+
+    private func fetch(_ file: QuickLookFile) {
+        let mine = fetching
+        guard let target = copies.place(for: file) else {
+            flow.fetchEnded(.failed("A folder for the copy couldn't be made."), of: file)
+            return
+        }
+        let stopper = Stopper()
+        fetchStop = stopper
+        DispatchQueue.main.asyncAfter(deadline: .now() + BackupsFlow.patience) { if self.fetching == mine { self.fetchesForLong = true } }
+        start(HelperAnswer.fetch(backup: file.backup, file: file.path, size: file.size, target: target), stopper: stopper, keepsLines: false,
+              onLine: { line in
+                  guard line.type == .progress, let bytes = line.bytes else { return }
+                  DispatchQueue.main.async { if self.fetching == mine { self.flow.fetched(bytes, of: file) } }
+              },
+              then: { answer, _ in
+                  DispatchQueue.main.async {
+                      guard self.fetching == mine else {
+                          // The helper makes the file at its start, which can come after the copies were removed.
+                          if self.flow.isOpen { self.copies.discard(target) } else { self.copies.removeAll() }
+                          return
+                      }
+                      if answer == .done { self.copies.keep(file, at: target) } else { self.copies.discard(target) }
+                      self.endTheFetch()
+                      self.take(self.flow.fetchEnded(answer, of: file, shown: self.shownInQuickLook, hasCopy: self.hasCopy))
+                  }
+              })
     }
 
     // MARK: - a restore
@@ -568,6 +874,9 @@ final class BackupsModel: ObservableObject {
 
     func stopAtTheAppsEnd() {
         stopLooking()
+        endTheSearch()
+        endTheFetch()
+        copies.removeAll()
         restoreStop?.stopNow()
     }
 

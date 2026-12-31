@@ -118,6 +118,20 @@ public struct BackupSidebar: Equatable {
 
     public static func setSection(_ name: String) -> String { "set:" + name }
 
+    /// A section with some of its backups alone, as those with results of a search. A day with one of them left stands for that one.
+    /// The section is there also without any.
+    public func only(_ ids: Set<String>, in section: String) -> BackupSidebar {
+        BackupSidebar(sections: sections.filter { $0.id == section }.map { whole in
+            var section = whole
+            section.days = whole.days.compactMap { day in
+                guard !day.hours.isEmpty else { return ids.contains(day.newest.id) ? day : nil }
+                let left = day.hours.filter { ids.contains($0.id) }
+                return left.first.map { Day(id: day.id, label: day.label, newest: $0.backup, hours: left.count == 1 ? [] : left) }
+            }
+            return section
+        })
+    }
+
     // MARK: - finding
 
     public var backups: [Backup] { sections.flatMap { $0.backups } }

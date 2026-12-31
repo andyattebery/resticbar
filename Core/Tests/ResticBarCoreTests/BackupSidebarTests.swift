@@ -82,6 +82,26 @@ final class BackupSidebarTests: XCTestCase {
         XCTAssertEqual(made.day(of: b)?.id, today.id)
     }
 
+    /// Some of a section's backups alone, as those with results: a day with one of them left is one row that stands for it, and a day
+    /// without any isn't there. The section is, also while it has none: it says what is searched.
+    func testSomeOfASectionsBackupsAlone() {
+        let made = sidebar(), home = made.sections[0]
+        let one = made.only([b, d, e], in: home.id)
+        XCTAssertEqual(one.sections.map { $0.title }, ["Home"])
+        XCTAssertEqual(one.sections[0].days.map { $0.id }, [home.days[0].id, home.days[2].id])
+        XCTAssertEqual(one.sections[0].days.map { $0.label }, ["Today", home.days[2].label])
+        XCTAssertEqual(one.sections[0].days[0].newest.id, b)
+        XCTAssertEqual(one.sections[0].days[0].hours, [])
+        XCTAssertEqual(one.backup(ofRow: home.days[0].id)?.id, b)
+        XCTAssertEqual(one.row(of: b), home.days[0].id)
+        // Both of a day are left: it opens to its hours, as before.
+        XCTAssertEqual(made.only([a, b], in: home.id).sections[0].days, [home.days[0]])
+        XCTAssertEqual(made.only(Set(made.backups.map { $0.id }), in: home.id).sections, [home])
+        XCTAssertEqual(made.only([], in: home.id).sections.map { $0.title }, ["Home"])
+        XCTAssertEqual(made.only([], in: home.id).backups, [])
+        XCTAssertTrue(made.only([a], in: "gone").isEmpty)
+    }
+
     func testWhichBackupIsPicked() {
         let made = sidebar()
         XCTAssertEqual(made.first, BackupSidebar.Pick(backup: made.backup(a)))

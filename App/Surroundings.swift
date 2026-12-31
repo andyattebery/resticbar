@@ -8,6 +8,9 @@ enum Surroundings {
     static let locations = Locations()
     static let launchctl: Launchctl = SystemLaunchctl()
     static let backgroundItems: BackgroundItems = SystemBackgroundItems()
+    /// Where the copies for Quick Look go: the Mac's own temporary folder, outside the home folder, so that no backup reads them.
+    static let quickLookFolder = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent(Locations.bundleIdentifier + ".quicklook", isDirectory: true)
 
     /// How many seconds the Mac has been awake since its start. It stands still while the Mac sleeps.
     static func uptime() -> TimeInterval {

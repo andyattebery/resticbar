@@ -88,47 +88,92 @@ public struct BackupReading {
 
     // MARK: - search
 
-    func search(text: String, backups: [String]) -> Int32 {
-        let wanted = PathText.folded(text)
-        for backup in backups {
-            var hits = 0, more = false
-            var splitter = MatchSplitter()
-            let command = ResticCommand.search(settings: settings, text: text, backup: backup)
-            let process = session.process(command)
-            let end = session.cancellation.run(process) { process in
-                process.run(onStdoutBytes: { bytes in
-                    guard !more else { return }
-                    splitter.feed(bytes) { part in
-                        guard case .match(let data) = part, !more, let item = BackupReading.item(data),
-                              // restic also finds whatever is in a folder of such a name.
-                              PathText.folded(PathText.name(item.path)).range(of: wanted, options: .literal) != nil else { return }
-                        if hits == BackupReading.mostHits {
-                            more = true
-                            process.interrupt()
-                            return
-                        }
-                        hits += 1
-                        var line = HelperLine(.hit, item: item)
-                        line.backup = backup
-                        session.lines.write(line)
-                    }
-                }, onStderr: { if !more { session.complain(ResticOutput.readable(line: $0)) } })
+    /// What a search of one backup came to.
+    private enum Searched {
+        /// It was read, and its restic took this much memory.
+        case read(peak: Int)
+        case gone
+        /// What the helper exits with.
+        case failed(Int32)
+    }
+
+    /// The first backup alone. The memory that its restic took says, through `width`, how many of the others run at once.
+    /// The lines of those come as they are found, mixed, and each names its backup.
+    func search(text: String, backups: [String], width: (Int) -> Int = SearchWidth.of) -> Int32 {
+        var rest = backups[...]
+        var peak: Int?
+        while peak == nil, let backup = rest.popFirst() {
+            switch search(text, in: backup) {
+            case .read(let taken): peak = taken
+            // It says nothing of the memory, so the next one runs alone too.
+            case .gone: break
+            case .failed(let code): return code
             }
-            // Stopped here, on purpose: that is no failure.
-            let code = more && !session.cancellation.isCancelled ? 0 : session.code(end)
-            if code != 0, let gone = gone(of: [backup]), !gone.isEmpty {
-                say(gone)
-                continue
-            }
-            guard code == 0 else { return code }
-            var line = HelperLine(.searched)
-            line.backup = backup
-            line.hits = hits
-            line.more = more
-            line.incomplete = splitter.hadText
-            session.lines.write(line)
         }
-        return 0
+        guard let peak, !rest.isEmpty else { return 0 }
+        let queue = SearchQueue(Array(rest))
+        DispatchQueue.concurrentPerform(iterations: max(1, min(width(peak), rest.count))) { _ in
+            while let backup = queue.next() {
+                if case .failed(let code) = search(text, in: backup) { queue.fail(code) }
+            }
+        }
+        return queue.code
+    }
+
+    /// The backups that are still to be searched, for several threads. After a failure there are none.
+    private final class SearchQueue {
+        private let lock = NSLock()
+        private var rest: ArraySlice<String>
+        private var failure: Int32 = 0
+
+        init(_ backups: [String]) { rest = backups[...] }
+
+        func next() -> String? { lock.withLock { failure == 0 ? rest.popFirst() : nil } }
+
+        /// The first failure counts: another one can be the consequence of the same trouble.
+        func fail(_ code: Int32) { lock.withLock { if failure == 0 { failure = code } } }
+
+        var code: Int32 { lock.withLock { failure } }
+    }
+
+    private func search(_ text: String, in backup: String) -> Searched {
+        let wanted = PathText.folded(text)
+        var hits = 0, more = false
+        var splitter = MatchSplitter()
+        let process = session.process(.search(settings: settings, text: text, backup: backup))
+        let end = session.cancellation.run(process) { process in
+            process.run(onStdoutBytes: { bytes in
+                guard !more else { return }
+                splitter.feed(bytes) { part in
+                    guard case .match(let data) = part, !more, let item = BackupReading.item(data),
+                          // restic also finds whatever is in a folder of such a name.
+                          PathText.folded(PathText.name(item.path)).range(of: wanted, options: .literal) != nil else { return }
+                    if hits == BackupReading.mostHits {
+                        more = true
+                        process.interrupt()
+                        return
+                    }
+                    hits += 1
+                    var line = HelperLine(.hit, item: item)
+                    line.backup = backup
+                    session.lines.write(line)
+                }
+            }, onStderr: { if !more { session.complain(ResticOutput.readable(line: $0)) } })
+        }
+        // Stopped here, on purpose: that is no failure.
+        let code = more && !session.cancellation.isCancelled ? 0 : session.code(end)
+        if code != 0, let gone = gone(of: [backup]), !gone.isEmpty {
+            say(gone)
+            return .gone
+        }
+        guard code == 0 else { return .failed(code) }
+        var line = HelperLine(.searched)
+        line.backup = backup
+        line.hits = hits
+        line.more = more
+        line.incomplete = splitter.hadText
+        session.lines.write(line)
+        return .read(peak: process.peakMemory)
     }
 
     private static func item(_ match: Data) -> BackupItem? {

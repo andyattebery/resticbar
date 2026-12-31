@@ -133,7 +133,7 @@ final class RestoreActivityTests: XCTestCase {
         XCTAssertEqual(rows, [RestoreReport.Row(id: 0, name: "1.bin", folder: "~/Big/blobs", reason: "Restored", path: place + "/blobs/1.bin", size: 10_000_000),
                               RestoreReport.Row(id: 1, name: "link", folder: "~/Big/blobs", reason: "Restored", path: place + "/blobs/link", size: nil),
                               RestoreReport.Row(id: 2, name: "hosts", folder: "/private/etc", reason: "Restored", path: place + "/etc/hosts", size: 0)])
-        XCTAssertEqual(rows.map { $0.sizeText }, [TimeText.size(10_000_000), "--", TimeText.size(0)])
+        XCTAssertEqual(rows.map { $0.sizeText }, ["10 MB", "--", "Zero bytes"])
         XCTAssertEqual(ended.report?.countsText, "3 restored")
     }
 

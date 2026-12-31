@@ -1,6 +1,6 @@
 import Foundation
 
-/// One thing in a folder of a backup, with every text the table shows of it. The texts are made once, when the listing is read.
+/// One thing in a folder of a backup, or one result of a search.
 public struct FolderItem: Equatable, Identifiable {
     public var path: String
     public var name: String
@@ -8,34 +8,31 @@ public struct FolderItem: Equatable, Identifiable {
     /// Only a file has one.
     public var size: Int?
     public var modified: FileTime?
-    public var dateText: String
-    public var sizeText: String
     public var onThisMac: OnThisMac.Status?
+    /// Of a result: the folder that it is in, with `~` for the home folder. Empty in a folder's list.
+    public var folder = ""
+
+    public static let noSize = "--"
 
     public var id: String { path }
     public var isFolder: Bool { kind == .folder }
-}
+    public var sizeText: String { size.map(TimeText.fileSize) ?? FolderItem.noSize }
 
-/// Makes the table's texts: a date as `TimeText.full` has it, with one formatter for a whole listing.
-public final class FolderTexts {
-    private let formatter = DateFormatter()
-    public static let noSize = "--"
+    /// From a line of `list`, with a look at the Mac. nil for a line that isn't about an item.
+    static func listed(_ line: HelperLine, disk: DiskLook) -> FolderItem? { line.type == .item ? made(line, disk: disk) : nil }
 
-    public init(calendar: Calendar, locale: Locale) {
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = locale
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
+    /// What a search found, with the folder that it is in.
+    static func found(_ line: HelperLine, home: String, disk: DiskLook) -> FolderItem? {
+        guard var item = made(line, disk: disk) else { return nil }
+        item.folder = PathText.shortened(PathText.parent(item.path), home: home)
+        return item
     }
 
-    /// nil for a line that isn't about an item.
-    public func item(_ line: HelperLine, disk: DiskLook) -> FolderItem? {
-        guard line.type == .item, let path = line.path, let kind = line.kind else { return nil }
+    private static func made(_ line: HelperLine, disk: DiskLook) -> FolderItem? {
+        guard let path = line.path, let kind = line.kind else { return nil }
         let modified = line.modified.flatMap(FileTime.init)
         let size = kind == .file ? line.size ?? 0 : nil
         return FolderItem(path: path, name: path == "/" ? "/" : PathText.name(path), kind: kind, size: size, modified: modified,
-                          dateText: modified.map { formatter.string(from: $0.date) } ?? "", sizeText: size.map(TimeText.size) ?? FolderTexts.noSize,
                           onThisMac: OnThisMac.status(path: path, kind: kind, size: size, modified: modified, disk: disk))
     }
 }
@@ -48,14 +45,14 @@ public struct FolderListing: Equatable {
     public var absent: Set<String>
 
     /// Reads the lines, and looks at the Mac for each item. For a big folder that takes a while: not for the main thread.
-    public static func read(_ lines: [HelperLine], backup: String, asked: [String], texts: FolderTexts, disk: DiskLook) -> FolderListing {
+    public static func read(_ lines: [HelperLine], backup: String, asked: [String], disk: DiskLook) -> FolderListing {
         let wanted = Set(asked)
         var folders: [String: [FolderItem]] = [:]
         var found: Set<String> = []
         var seen: Set<String> = []
         for line in lines {
             // Each thing once, should a folder and the one above it both name it.
-            guard line.type == .item, let path = line.path, seen.insert(path).inserted, let item = texts.item(line, disk: disk) else { continue }
+            guard line.type == .item, let path = line.path, seen.insert(path).inserted, let item = FolderItem.listed(line, disk: disk) else { continue }
             if wanted.contains(item.path), item.isFolder { found.insert(item.path) }
             let above = PathText.parent(item.path)
             if item.path != "/", wanted.contains(above) { folders[above, default: []].append(item) }
@@ -68,6 +65,9 @@ public struct FolderListing: Equatable {
 
 /// The right side of the window with the backups, as plain state: which backup and which folder are shown, which folders
 /// are opened in place, which rows are selected, what has been read, and the rows in the order they show.
+///
+/// The results of a search are one more place that Back and Forward go through. While they show, `shown` is the folder beneath
+/// them: the one that was shown last.
 public struct FolderBrowser {
     /// The backup that is shown, with where its folders begin.
     public struct Target: Equatable {
@@ -103,7 +103,13 @@ public struct FolderBrowser {
         public var paths: [String]
     }
 
-    public enum Column: String, Equatable { case name, modified, size, onThisMac }
+    /// `folder` is of the results of a search alone.
+    public enum Column: String, Equatable, CaseIterable {
+        case name, folder, modified, size, onThisMac
+
+        /// What the first click on its heading gives, as in Finder: the newest and the largest first, and words from A on.
+        public var startsAscending: Bool { self != .modified && self != .size }
+    }
 
     public struct Sort: Equatable {
         public var column: Column
@@ -123,10 +129,11 @@ public struct FolderBrowser {
         public var id: String { item.path }
     }
 
-    /// One part of the path below the table.
+    /// One part of the path below the table: a folder, or at its end the item that is selected.
     public struct PathPart: Equatable, Identifiable {
         public var title: String
         public var path: String
+        public var kind = ItemKind.folder
         public var id: String { path }
     }
 
@@ -139,7 +146,14 @@ public struct FolderBrowser {
         var move: Move
         /// Another section's backup: without the folder it shows its own root, and no line says so.
         var otherSection: Bool
+        /// It changes only the folder beneath the results of a search, when they show.
+        var keepsResults = false
+        /// The rows to select once the folder is there. Empty: those that were selected stay so.
+        var selecting: Set<String> = []
     }
+
+    /// The results' entry in `back` and `forward`. No folder has it.
+    private static let results = ""
 
     public private(set) var target: Target?
     /// The folder that is shown.
@@ -149,6 +163,10 @@ public struct FolderBrowser {
     public var sort = Sort()
     /// A line above the table: this backup doesn't have the folder that was asked for.
     public private(set) var note: String?
+    /// The results of a search show, and not a folder.
+    public private(set) var showsResults = false
+    /// Counts up whenever the selected row has to come into view, as a result that is shown in its folder.
+    public private(set) var revealed = 0
 
     private var pending: Pending?
     /// What was asked for when a call failed or was stopped, for "Try Again".
@@ -167,11 +185,13 @@ public struct FolderBrowser {
     /// Another backup is picked. With a backup of the same section the folder that is shown is kept, and so are the opened
     /// folders and the selection, as far as that backup has them: the answer is one call for the folder, every folder above
     /// it up to the root, and every opened folder. nil: all of it has been read before, and is shown now.
-    public mutating func pick(_ next: Target) -> Request? {
+    /// It leaves the results of a search for the folder, unless `keepsResults`: a backup that the list picks by itself, because
+    /// the old one is gone, takes nothing off the screen.
+    public mutating func pick(_ next: Target, keepsResults: Bool = false) -> Request? {
         let other = target.map { $0.section != next.section } ?? true
         var wanted = target == nil ? next.root : (pending?.wanted ?? shown)
         if !PathText.isWithin(wanted, next.root) { wanted = next.root }
-        pending = Pending(target: next, wanted: wanted, move: .flip, otherSection: other)
+        pending = Pending(target: next, wanted: wanted, move: .flip, otherSection: other, keepsResults: keepsResults)
         return ask(for: opened.filter { PathText.isWithin($0, next.root) })
     }
 
@@ -180,13 +200,90 @@ public struct FolderBrowser {
 
     public var canGoBack: Bool { !back.isEmpty }
     public var canGoForward: Bool { !forward.isEmpty }
-    public var canGoUp: Bool { target.map { shown != $0.root && PathText.isWithin(shown, $0.root) } ?? false }
+    public var canGoUp: Bool { !showsResults && (target.map { shown != $0.root && PathText.isWithin(shown, $0.root) } ?? false) }
 
-    /// Back and Forward go through the folders that were looked at, not through the backups.
-    public mutating func goBack() -> Request? { back.last.flatMap { move(to: $0, .back) } }
-    public mutating func goForward() -> Request? { forward.last.flatMap { move(to: $0, .forward) } }
+    /// Back and Forward go through the folders that were looked at and the results of a search, not through the backups.
+    public mutating func goBack() -> Request? {
+        guard back.last == FolderBrowser.results else { return back.last.flatMap { move(to: $0, .back) } }
+        back.removeLast()
+        forward += here
+        enterResults()
+        return nil
+    }
+
+    public mutating func goForward() -> Request? {
+        guard forward.last == FolderBrowser.results else { return forward.last.flatMap { move(to: $0, .forward) } }
+        forward.removeLast()
+        back += here
+        enterResults()
+        return nil
+    }
+
     /// "Enclosing Folder" stops at the root.
     public mutating func goUp() -> Request? { canGoUp ? move(to: PathText.parent(shown), .go) : nil }
+
+    // MARK: - the results of a search
+
+    /// The results take the folder's place, and Back leads to the folder. They are there once, wherever they were before.
+    public mutating func showResults() {
+        // The results were asked for last. A folder that is still on its way comes beneath them.
+        pending?.keepsResults = true
+        guard !showsResults else { return }
+        remember(back.filter { $0 != FolderBrowser.results } + here, [])
+        enterResults()
+    }
+
+    /// The folder that is shown, for the way back to it. Before the first one there is none.
+    private var here: [String] { target == nil ? [] : [shown] }
+
+    private mutating func enterResults() {
+        showsResults = true
+        forgetWhatLeadsAway()
+    }
+
+    /// The owner stays with the results. A folder that they had asked for before isn't wanted any more. What the list picked by itself is,
+    /// and so is the first folder of all, whoever asked for it: it comes beneath the results.
+    public mutating func forgetWhatLeadsAway() {
+        if target == nil { pending?.keepsResults = true }
+        if pending?.keepsResults == false { pending = nil }
+    }
+
+    /// Esc: back to what was shown before the results, or to the folder beneath them.
+    public mutating func leaveResults() -> Request? {
+        guard showsResults else { return nil }
+        if canGoBack { return goBack() }
+        forward.append(FolderBrowser.results)
+        showsResults = false
+        return nil
+    }
+
+    /// The search is over: the results are no place any more, and the folder beneath them shows.
+    public mutating func dropResults() {
+        showsResults = false
+        remember(back.filter { $0 != FolderBrowser.results }, forward.filter { $0 != FolderBrowser.results })
+        forgetWhatShows()
+    }
+
+    /// No way leads to the folder that shows: only the results stood between it and itself, or a folder that the next backup
+    /// doesn't have.
+    private mutating func forgetWhatShows() {
+        while back.last == shown { back.removeLast() }
+        while forward.last == shown { forward.removeLast() }
+    }
+
+    /// Sets the places before and after, without one that stands twice in a row.
+    private mutating func remember(_ before: [String], _ after: [String]) {
+        func once(_ places: [String]) -> [String] { places.reduce(into: []) { if $0.last != $1 { $0.append($1) } } }
+        back = once(before)
+        forward = once(after)
+    }
+
+    /// A folder of a backup, as a result's own, with these rows selected and brought into view.
+    public mutating func show(_ next: Target, folder: String, selecting: Set<String>) -> Request? {
+        guard PathText.isWithin(folder, next.root) else { return nil }
+        pending = Pending(target: next, wanted: folder, move: .go, otherSection: false, selecting: selecting)
+        return ask(for: [])
+    }
 
     private mutating func move(to folder: String, _ move: Move) -> Request? {
         guard let target, PathText.isWithin(folder, target.root) else { return nil }
@@ -252,6 +349,10 @@ public struct FolderBrowser {
     public var isWaiting: Bool { pending != nil }
     /// The backup that will be shown once it is read, for the sidebar's highlight.
     public var pendingBackup: String? { pending?.target.backup }
+    /// The owner asked for a folder from the results of a search, and it isn't read yet.
+    public var isLeavingResults: Bool { showsResults && pending?.keepsResults == false }
+    /// The same by a click on a backup in the sidebar, and not on a result.
+    public var isLeavingForABackup: Bool { isLeavingResults && pending?.move == .flip }
 
     /// The window is closed: what was read is dropped. What is shown and opened stays for the next opening.
     public mutating func forget() {
@@ -271,17 +372,25 @@ public struct FolderBrowser {
         }
         self.pending = nil
         gaveUp = nil
-        let before = shown
+        let before = showsResults ? FolderBrowser.results : shown
         let hadTarget = target != nil
+        // A folder of another backup that a result leads to is no flip: nobody has selected anything in it yet.
+        let keepsSelection = pending.selecting.isEmpty && (pending.move != .go || target?.backup == pending.target.backup)
         target = pending.target
         shown = folder
         note = nil
         if folder != pending.wanted, !pending.otherSection {
             note = "This backup doesn't have “\(name(of: pending.wanted))”. This is “\(name(of: folder))”, the nearest folder above it that it has."
         }
-        if hadTarget {
+        // What comes beneath the results is no place that was gone to. Before the first folder only they can be one.
+        if !(showsResults && pending.keepsResults), hadTarget || showsResults {
             switch pending.move {
-            case .flip: break
+            case .flip:
+                // From the results, a click on a backup leads to its folders, and Back to the results.
+                if showsResults {
+                    back.append(before)
+                    forward = []
+                }
             case .go:
                 if before != folder {
                     back.append(before)
@@ -295,13 +404,16 @@ public struct FolderBrowser {
                 if before != folder { back.append(before) }
             }
         }
-        // Another set's backup has another root: a folder outside it can't be gone back to.
-        back = back.filter { PathText.isWithin($0, pending.target.root) }
-        forward = forward.filter { PathText.isWithin($0, pending.target.root) }
+        if !pending.keepsResults { showsResults = false }
+        // Another set's backup has another root: a folder outside it can't be gone back to. The results can.
+        back = back.filter { $0 == FolderBrowser.results || PathText.isWithin($0, pending.target.root) }
+        forward = forward.filter { $0 == FolderBrowser.results || PathText.isWithin($0, pending.target.root) }
+        if !showsResults { forgetWhatShows() }
         // Kept where this backup has them. A folder that hasn't been read yet stays opened: its triangle asks for it.
         opened = opened.filter { !absent.contains(FolderBrowser.key(backup, $0)) && PathText.isWithin($0, pending.target.root) }
         let there = Set(rows.map { $0.id })
-        selection = selection.filter(there.contains)
+        selection = (keepsSelection ? selection : pending.selecting).filter(there.contains)
+        if !pending.selecting.isEmpty { revealed += 1 }
     }
 
     private func name(of folder: String) -> String {
@@ -312,6 +424,11 @@ public struct FolderBrowser {
 
     /// What is directly in the folder that is shown. nil before anything was read.
     public var items: [FolderItem]? { target.flatMap { listings[FolderBrowser.key($0.backup, shown)] } }
+
+    /// One thing in a folder that was read, by its path.
+    func item(at path: String) -> FolderItem? {
+        target.flatMap { listings[FolderBrowser.key($0.backup, PathText.parent(path))]?.first { $0.path == path } }
+    }
 
     /// Opened folders that the window still has to ask for, as after a flip to a backup where one wasn't read.
     public var unread: Request? {
@@ -340,12 +457,14 @@ public struct FolderBrowser {
         target.flatMap { listings[FolderBrowser.key($0.backup, folder)] }.map { FolderBrowser.sorted($0, by: sort) }
     }
 
-    /// Names as Finder sorts them, folders among files. Where two are alike in the column, the name decides. What has no
-    /// value in the column is at the end both ways, by name.
+    /// Names as Finder sorts them, folders among files. Where two are alike in the column, the name decides, then the folder. What
+    /// has no value in the column is at the end both ways, by name.
     public static func sorted(_ items: [FolderItem], by sort: Sort) -> [FolderItem] {
         func byName(_ one: FolderItem, _ other: FolderItem) -> Bool {
             let order = one.name.localizedStandardCompare(other.name)
-            return order == .orderedSame ? one.path < other.path : order == .orderedAscending
+            if order != .orderedSame { return order == .orderedAscending }
+            let folders = one.folder.localizedStandardCompare(other.folder)
+            return folders == .orderedSame ? one.path < other.path : folders == .orderedAscending
         }
         func rank(_ status: OnThisMac.Status?) -> Int { status == .different ? 1 : 2 }
         /// What has no value in the column, as a folder has no size, comes last, whichever way it is sorted.
@@ -355,6 +474,7 @@ public struct FolderBrowser {
             case .modified: return item.modified != nil
             case .size: return item.size != nil
             case .onThisMac: return item.onThisMac != nil
+            case .folder: return !item.folder.isEmpty
             }
         }
         func compare(_ one: FolderItem, _ other: FolderItem) -> ComparisonResult {
@@ -364,6 +484,7 @@ public struct FolderBrowser {
             case .modified: return order(one.modified ?? FileTime(seconds: Int.min, nanoseconds: 0), other.modified ?? FileTime(seconds: Int.min, nanoseconds: 0))
             case .size: return order(one.size ?? -1, other.size ?? -1)
             case .onThisMac: return order(rank(one.onThisMac), rank(other.onThisMac))
+            case .folder: return one.folder.localizedStandardCompare(other.folder)
             }
         }
         return items.sorted { one, other in
@@ -378,16 +499,22 @@ public struct FolderBrowser {
     }
 
     /// The path below the table: the root under its title, then each folder down to the one that is shown.
-    public var pathParts: [PathPart] {
-        guard let target else { return [] }
+    public var pathParts: [PathPart] { target.map { FolderBrowser.pathParts(of: shown, in: $0) } ?? [] }
+
+    static func pathParts(of folder: String, in target: Target) -> [PathPart] {
         var parts = [PathPart(title: target.rootTitle, path: target.root)]
-        guard let below = PathText.relative(shown, to: target.root) else { return parts }
+        guard let below = PathText.relative(folder, to: target.root) else { return parts }
         var path = target.root
         for part in PathText.parts(below) {
             path = PathText.join(path, part)
             parts.append(PathPart(title: part, path: path))
         }
         return parts
+    }
+
+    /// The path as far as one item, as Finder has it for the row that is selected.
+    static func pathParts(to item: FolderItem, in target: Target) -> [PathPart] {
+        pathParts(of: PathText.parent(item.path), in: target) + [PathPart(title: item.name, path: item.path, kind: item.kind)]
     }
 
     /// `5 items`, at the end of the path's line, as Finder counts: every row of the list, also those of folders that are
@@ -403,8 +530,12 @@ public struct FolderBrowser {
             }
         }
         add(shown)
-        if selected > 0 { return "\(selected) of \(count) selected" }
-        return count == 1 ? "1 item" : "\(count) items"
+        return FolderBrowser.countText(count, selected: selected)
+    }
+
+    static func countText(_ count: Int, selected: Int) -> String {
+        if selected > 0 { return "\(selected.formatted()) of \(count.formatted()) selected" }
+        return count == 1 ? "1 item" : "\(count.formatted()) items"
     }
 
     /// The set of the settings, other than the shown backup's own, that backs up the folder that is shown: the folder is one

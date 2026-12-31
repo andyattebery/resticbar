@@ -22,8 +22,7 @@ final class BackupsFlowTests: XCTestCase {
         let lines = request.paths.flatMap { path -> [HelperLine] in
             absent.contains(path) ? [HelperLine(.absent, path: path)] : [WindowTest.item(path, .folder), WindowTest.item(path + "/sub", .folder), WindowTest.item(path + "/a.txt")]
         }
-        let texts = FolderTexts(calendar: WindowTest.calendar, locale: WindowTest.locale)
-        return flow.took(FolderListing.read(lines, backup: request.backup, asked: request.paths, texts: texts, disk: FakeDisk()))
+        return flow.took(FolderListing.read(lines, backup: request.backup, asked: request.paths, disk: FakeDisk()))
     }
 
     private func opened() -> BackupsFlow {
@@ -190,7 +189,8 @@ final class BackupsFlowTests: XCTestCase {
         XCTAssertFalse(flow.isListDue(repository: later, isListing: false))
     }
 
-    func testTheRestoresPageHasNoBackAndEscStopsAnAskingFirst() {
+    /// Esc closes the page at once, also while something is being read: the same key does one thing.
+    func testTheRestoresPageHasNoBackAndEscClosesIt() {
         var flow = opened()
         answer(&flow, flow.go(to: home + "/sub"))
         XCTAssertTrue(flow.canGoBack)
@@ -213,7 +213,7 @@ final class BackupsFlowTests: XCTestCase {
         flow.showsReport = true
         XCTAssertFalse(flow.canGoUp)
         XCTAssertEqual(flow.goUp(), .nothing)
-        XCTAssertEqual(flow.escape(isAsking: true), .stop)
+        XCTAssertEqual(flow.escape(isAsking: true), .closeReport)
         XCTAssertEqual(flow.escape(isAsking: false), .closeReport)
         XCTAssertFalse(flow.canGoBack)
         flow.showsReport = false
@@ -248,8 +248,7 @@ final class BackupsFlowTests: XCTestCase {
         XCTAssertNil(full.emptyWords(isAsking: false))
         let step = full.go(to: home + "/empty")
         guard case .ask(let request) = step else { return XCTFail("\(step)") }
-        let texts = FolderTexts(calendar: WindowTest.calendar, locale: WindowTest.locale)
-        _ = full.took(FolderListing.read([WindowTest.item(home + "/empty", .folder)], backup: request.backup, asked: request.paths, texts: texts, disk: FakeDisk()))
+        _ = full.took(FolderListing.read([WindowTest.item(home + "/empty", .folder)], backup: request.backup, asked: request.paths, disk: FakeDisk()))
         XCTAssertEqual(full.emptyWords(isAsking: false), "This folder is empty")
         XCTAssertNil(full.emptyWords(isAsking: true))
     }
@@ -386,6 +385,19 @@ final class BackupsFlowTests: XCTestCase {
         XCTAssertEqual(lost.pickNote?.hasSuffix("is no longer in the repository. This is the one nearest in time."), true)
     }
 
+    /// The backup that is shown and the one that was clicked are both gone by the next list, and the one in their place can't be read:
+    /// the folder stays on screen, but nothing is picked, and nothing is restored from a backup that isn't there.
+    func testTheShownAndTheClickedBackupAreGone() {
+        var flow = opened()
+        _ = flow.pick(row: flow.sidebar.row(of: mid))
+        let step = listed(&flow, snapshots.filter { $0.id != new && $0.id != mid })
+        guard case .ask(let request) = step else { return XCTFail("\(step)") }
+        XCTAssertEqual(request.backup, old)
+        flow.failed()
+        XCTAssertNil(flow.picked)
+        XCTAssertFalse(flow.canOfferRestore)
+    }
+
     func testABackupThatIsGoneFromTheListIsNotPickedAndNotRestoredFrom() {
         // The picked backup is gone from a new list while a click on another one is still being answered: its folders are
         // on screen, and it isn't picked any more.
@@ -465,6 +477,7 @@ final class BackupsFlowTests: XCTestCase {
         var flow = opened()
         XCTAssertEqual(flow.menu(isFront: false), BackupsFlow.Menu())
         var top = BackupsFlow.Menu()
+        top.find = true
         top.reload = true
         top.restore = true
         XCTAssertEqual(flow.menu(isFront: true), top)

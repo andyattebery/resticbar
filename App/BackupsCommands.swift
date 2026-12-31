@@ -10,6 +10,15 @@ struct BackupsCommands: SwiftUI.Commands {
     var body: some SwiftUI.Commands {
         SidebarCommands()
         CommandGroup(before: .saveItem) {
+            Button("Find") { model.find() }
+                .keyboardShortcut("f")
+                .disabled(!can.find)
+            Button(can.quickLookTitle) { model.look() }
+                .keyboardShortcut("y")
+                .disabled(!can.quickLook)
+            Button("Show in Enclosing Folder") { model.showEnclosing() }
+                .disabled(!can.enclosing)
+            Divider()
             Button("Restore…") { model.offerRestore() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!can.restore)

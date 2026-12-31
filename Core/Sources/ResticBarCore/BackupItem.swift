@@ -152,6 +152,12 @@ enum PathText {
         return folder == "/" ? path : String(decoding: path.utf8.dropFirst(folder.utf8.count), as: UTF8.self)
     }
 
+    /// The path with `~` for the home folder.
+    static func shortened(_ path: String, home: String) -> String {
+        guard home != "/", isWithin(path, home) else { return path }
+        return "~" + (relative(path, to: home) ?? "")
+    }
+
     static func parts(_ path: String) -> [String] {
         path.utf8.split(separator: 47).map { String(decoding: $0, as: UTF8.self) }
     }

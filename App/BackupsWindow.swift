@@ -1,4 +1,5 @@
 import AppKit
+import QuickLook
 import ResticBarCore
 import SwiftUI
 
@@ -6,9 +7,12 @@ import SwiftUI
 /// this window only shows what it has.
 struct BackupsWindow: View {
     static let title = "Backups"
+    /// The name under which AppKit keeps the window's frame.
+    static let frameName = "backups"
     @ObservedObject var model: BackupsModel
     /// Whether the sidebar shows: with it hidden, the restore's panel is hidden too.
     @State private var columns = NavigationSplitViewVisibility.automatic
+    @FocusState private var fieldHasTheKeyboard: Bool
 
     var body: some View {
         let screen = model.screen(now: Date())
@@ -16,7 +20,7 @@ struct BackupsWindow: View {
             BackupsSidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
         } detail: {
-            BackupsDetail(model: model)
+            BackupsDetail(model: model, isTyping: fieldHasTheKeyboard)
                 .toolbar {
                     if model.flow.showsNavigation {
                     ToolbarItem(placement: .navigation) {
@@ -59,21 +63,41 @@ struct BackupsWindow: View {
                         }
                     }
                     ToolbarItem(placement: .primaryAction) {
+                        Button { model.look() } label: { Label(model.lookTitle, systemImage: Symbols.show) }
+                            .disabled(model.flow.lookTarget == nil && model.shownInQuickLook == nil)
+                            .help(model.lookTitle)
+                    }
+                    // Between a picture and a name: without it the two are one group.
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                    ToolbarItem(placement: .primaryAction) {
                         Button { model.offerRestore() } label: { Label("Restore…", systemImage: Symbols.restore) }
                             // An ordinary toolbar button with its name: no Mac app has a tinted one there.
                             .labelStyle(.titleAndIcon)
                             .disabled(!model.flow.canStartRestore(blocked: screen.blocksRestore != nil))
-                            .help(screen.blocksRestore ?? "Restore the selected items, or the folder that is shown")
+                            .help(model.flow.restoreTip(blocked: screen.blocksRestore))
                     }
                     }
                 }
         }
+        // At the toolbar's end. Nothing is searched while somebody types: one search takes seconds, or minutes.
+        .searchable(text: Binding(get: { model.flow.searchText }, set: { model.typed($0) }), placement: .toolbar, prompt: "Search")
+        .searchFocused($fieldHasTheKeyboard)
+        .onSubmit(of: .search) { model.searchNow() }
+        .onChange(of: model.finds) { fieldHasTheKeyboard = true }
+        .onChange(of: model.flow.searchesOfAll) { if columns == .detailOnly { columns = .all } }
+        // After Esc in the field, or a click on its cross, nothing has the keyboard.
+        .onChange(of: fieldHasTheKeyboard) { if !fieldHasTheKeyboard { model.giveTheListTheKeyboard() } }
+        // macOS's own window. SwiftUI makes the value nil when it is closed. It also writes back what the window shows once that has
+        // come up, which can be after it was closed again: only the model says which file it is for.
+        .quickLookPreview(Binding(get: { model.quickLookURL }, set: { if $0 == nil { model.quickLookURL = nil } }))
         // As in a Finder window: the folder that is shown, with the backup it is from beneath it.
         .navigationTitle(model.title)
         .navigationSubtitle(model.subtitle)
-        // With the toolbar the window is never smaller than 780 by 420.
-        .frame(minWidth: 780, minHeight: 360)
-        .background(WindowFrame(name: "backups", onKey: { model.setFront($0) }))
+        // With the toolbar's 52 points the window is never smaller than 880 by 420: narrower, and "Restore…" goes behind the
+        // toolbar's arrows while something stands in the search field. Nothing else sets a smallest size: one that is the same as
+        // this makes it 20 points higher.
+        .frame(minWidth: 880, minHeight: 368)
+        .background(WindowFrame(name: BackupsWindow.frameName, onKey: { model.setFront($0) }))
         .sheet(isPresented: Binding(get: { model.offer != nil }, set: { if !$0 { model.closeOffer() } })) {
             RestoreSheet(model: model)
         }
@@ -99,10 +123,12 @@ struct BackupsWindow: View {
 /// The right side: the backup's facts, the lines that apply, and the table with the path below it, or a restore's page.
 private struct BackupsDetail: View {
     @ObservedObject var model: BackupsModel
+    /// The search field has the keyboard.
+    let isTyping: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Right under the toolbar, with the title and the backup's name: what that backup stored.
+            // With the title and the backup's name: what that backup stored.
             if model.showsFacts {
                 BackupFacts(facts: model.facts)
                 Divider()
@@ -112,24 +138,38 @@ private struct BackupsDetail: View {
             if model.showsReport {
                 RestorePage(model: model)
             } else {
-                FolderTable(model: model)
-                    .overlay {
-                        if let words = model.emptyWords { Text(words).foregroundStyle(.secondary) }
-                    }
+                Group {
+                    // Two lists, each with its own columns and their widths.
+                    if model.flow.showsResults { FolderTable(model: model, list: .results) } else { FolderTable(model: model, list: .folders) }
+                }
+                .overlay {
+                    // The words of a search have its text, which can be long.
+                    if let words = model.emptyWords { Text(words).foregroundStyle(.secondary).multilineTextAlignment(.center).padding() }
+                }
                 // Where Finder has its path bar: below the list, with the count of items at its end.
                 Divider()
                 HStack {
-                    PathBar(parts: model.browser.pathParts) { model.go(to: $0) }
-                    if model.isAsking {
+                    PathBar(parts: model.flow.pathParts) { model.go(to: $0) }
+                    if model.isAsking || model.flow.isFetching || model.flow.searchesUnseen {
                         // Always in this place, and without words: it follows a click.
-                        ProgressView().controlSize(.small).accessibilityLabel("Reading the backup")
+                        ProgressView().controlSize(.small).accessibilityLabel(model.isAsking || model.flow.isFetching ? "Reading the backup" : "Searching")
                     }
-                    Text(model.browser.countText).font(.subheadline).foregroundStyle(.secondary).fixedSize()
+                    Text(model.flow.countText).font(.subheadline).foregroundStyle(.secondary).fixedSize()
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 4)
                 .background(.bar)
             }
+        }
+        // Right under the toolbar, where the search field is: where it looks, and how far it is.
+        .safeAreaBar(edge: .top, spacing: 0) { if let bar = model.flow.scopeBar { ScopeBar(model: model, bar: bar) } }
+        // Only a button hears Esc also when nothing in the window has the keyboard. This one doesn't show.
+        .background {
+            Button("Stop") { model.escape() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(!model.flow.takesEscape(isTyping: isTyping))
+                .opacity(0)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -150,11 +190,27 @@ private struct Notices: View {
                     Button("Stop") { model.stopBrowsing() }
                 }
             }
-            if let note = model.flow.pickNote {
-                Notice(symbol: Symbols.information, color: .secondary, title: note, text: "") {}
+            if model.fetchesForLong, let fetch = model.flow.fetch {
+                HStack {
+                    Title(symbol: Symbols.information, color: .secondary, text: fetch.title)
+                    ProgressView(value: fetch.share).frame(minWidth: 60, maxWidth: 200).accessibilityLabel(fetch.title)
+                    Text(fetch.words).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                    Spacer(minLength: 0)
+                    Button("Stop") { model.stopFetching() }
+                }
             }
-            if let note = model.browser.note {
-                Notice(symbol: Symbols.information, color: .secondary, title: note, text: "") {}
+            if let problem = model.flow.fetchProblem {
+                Notice(symbol: Symbols.warning, color: .orange, title: problem.title, text: problem.words) {
+                    if problem.canTryAgain { Button("Try Again") { model.fetchAgain() } }
+                }
+            }
+            if let problem = model.flow.searchProblem {
+                Notice(symbol: Symbols.warning, color: .orange, title: problem.title, text: problem.words) {
+                    if problem.canTryAgain { Button("Try Again") { model.goOnSearching() } }
+                }
+            }
+            ForEach(model.flow.missingLines + model.flow.folderNotes, id: \.self) { line in
+                Notice(symbol: Symbols.information, color: .secondary, title: line, text: "") {}
             }
             if let line = model.otherSetLine {
                 Notice(symbol: Symbols.information, color: .secondary, title: line.text, text: "") {
@@ -176,8 +232,66 @@ private struct Notices: View {
     }
 
     private var hasAny: Bool {
-        model.problem != nil || model.asksForLong || model.flow.pickNote != nil || model.browser.note != nil || model.otherSetLine != nil
+        model.problem != nil || model.asksForLong || model.fetchesForLong || model.flow.fetchProblem != nil || model.flow.searchProblem != nil
+            || !model.flow.missingLines.isEmpty || !model.flow.folderNotes.isEmpty || model.otherSetLine != nil
             || (model.unreadableRecord != nil && RestoreNotice.isShown(restoring: model.isRestoring))
+    }
+}
+
+/// Where the search looks, how far it is, and what stops it or goes on with it: a line under the toolbar in the style of Finder's, with
+/// macOS's own buttons for one. SwiftUI's own scopes show only while the field has the keyboard, and have no room for the rest.
+private struct ScopeBar: View {
+    @ObservedObject var model: BackupsModel
+    let bar: BackupsFlow.ScopeBar
+
+    var body: some View {
+        // In a narrow window the word in front goes first: the two choices say enough. It never asks for more than there is,
+        // or the whole window's content would slide out at its side.
+        ViewThatFits(in: .horizontal) {
+            line(isNamed: true)
+            line(isNamed: false)
+        }
+        .controlSize(.small)
+        .padding(.horizontal)
+        .padding(.vertical, 5)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func line(isNamed: Bool) -> some View {
+        HStack(spacing: 8) {
+            if isNamed { Text("Search:").font(ScopeBar.words).foregroundStyle(.secondary).fixedSize() }
+            HStack(spacing: 2) {
+                choice(BackupsFlow.thisTitle, .thisBackup)
+                choice(bar.allTitle, .all)
+            }
+            Spacer(minLength: 8)
+            if bar.isRunning {
+                if let share = bar.share {
+                    ProgressView(value: share).frame(minWidth: 40, idealWidth: 80, maxWidth: 160).accessibilityLabel("Searching the backups")
+                } else {
+                    ProgressView().accessibilityLabel("Searching the backup")
+                }
+            }
+            if let words = bar.words { Text(words).foregroundStyle(.secondary).monospacedDigit().lineLimit(1) }
+            switch bar.button {
+            case .stop?: action("Stop") { model.stopSearch() }
+            case .goOn?: action("Continue") { model.goOnSearching() }
+            case nil: EmptyView()
+            }
+        }
+    }
+
+    /// As Finder's. The style of the buttons takes a font from its label alone.
+    private static let words = Font.callout.bold()
+
+    /// A click on the one that is picked changes nothing.
+    private func choice(_ title: String, _ scope: BackupSearch.Scope) -> some View {
+        Toggle(isOn: Binding(get: { bar.scope == scope }, set: { if $0 { model.choose(scope) } })) { Text(title).font(ScopeBar.words) }
+            .toggleStyle(.button).buttonStyle(.accessoryBar).fixedSize()
+    }
+
+    private func action(_ title: String, _ does: @escaping () -> Void) -> some View {
+        Button(action: does) { Text(title).font(.body) }.buttonStyle(.accessoryBarAction).fixedSize()
     }
 }
 
@@ -256,7 +370,6 @@ private struct WindowFrame: NSViewRepresentable {
             if window.frameAutosaveName != name { window.setFrameAutosaveName(name) }
             // The first time it opens in the middle of the screen. A remembered frame is AppKit's to fit to the screens there are.
             if isFirst { window.center() }
-            window.minSize = NSSize(width: 780, height: 420)
             for (notification, isKey) in [(NSWindow.didBecomeKeyNotification, true), (NSWindow.didResignKeyNotification, false), (NSWindow.willCloseNotification, false)] {
                 observers.append(NotificationCenter.default.addObserver(forName: notification, object: window, queue: .main) { [onKey] _ in onKey(isKey) })
             }

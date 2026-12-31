@@ -19,12 +19,15 @@ public struct RestoreReport: Equatable {
         public var path: String
         /// A file's size in the backup. nil for a link, a folder, and what the helper gives no size for.
         public var size: Int?
-        public var sizeText: String { size.map(TimeText.size) ?? FolderTexts.noSize }
+        public var sizeText: String { size.map(TimeText.fileSize) ?? FolderItem.noSize }
     }
 
     /// The table's columns.
     public enum Column: String, Equatable, CaseIterable {
         case name, folder, size, status
+
+        /// What the first click on its heading gives, as in the folders' table.
+        public var startsAscending: Bool { self != .size }
 
         public var title: String {
             switch self {

@@ -23,10 +23,9 @@ How the code does this is in [ARCHITECTURE.md](ARCHITECTURE.md).
 | It shows results from the server's side | yes |
 | Cancel | yes |
 | Pause | yes |
-| The window with the backups: every backup, its folders, and a restore into a new folder | yes |
+| The window with the backups: every backup, its folders, a search by name, a look at a file, and a restore into a new folder | yes |
 | It reads a backup and restores from it, in the background program | yes |
 | It has a settings window | yes |
-| The window with the backups: a search by name, and a look at a file before it is restored | no |
 | It can be set up without an installer | no |
 
 A change that builds a part changes its row.
@@ -188,16 +187,16 @@ A menu bar item with a menu, and windows behind it:
 
 ```
 ┌─────────────┬────────────────────────────────────────────────────┐
-│ ● ● ●  [▯]  │ ‹ ›  notes                            [Restore…]   │
+│ ● ● ●  [▯]  │ ‹ ›  notes            [eye]  [Restore…]  [Search]  │
 │             │      Home, Jan 5, 2026 at 3:00 PM                  │
 │ Home        │ Files    │ Size      │ Added     │ ID              │
 │ ▾ Today     │ 686,825  │ 119.0 GB  │ 278.0 MB  │ 0123abcd        │
 │     3:00 PM ├────────────────────────────────────────────────────┤
 │     2:00 PM │ Name        Date Modified           Size  On This Mac │
-│ ▸ Yesterday │ ▾ drafts    Jan 4, 2026 at 9:12 AM    --            │
-│   Sat, Jan 3│     intro.md Jan 3, 2026 at 3:02 PM  4.1 KB         │
-│ Containers  │   plan.md   Jan 5, 2026 at 1:40 PM  11.0 KB  Different │
-│   Yesterday │   old.txt   Jan 1, 2026 at 8:00 AM   2.0 KB  Missing │
+│ ▸ Yesterday │ ▾ drafts    Yesterday at 9:12 AM        --          │
+│   Sat, Jan 3│     intro.md Jan 3, 2026 at 3:02 PM    4 KB         │
+│ Containers  │   plan.md   Today at 1:40 PM           11 KB  Different │
+│   Yesterday │   old.txt   Jan 1, 2026 at 8:00 AM     2 KB  Missing │
 │             ├────────────────────────────────────────────────────┤
 │             │ Home ▸ Projects ▸ notes                   4 items  │
 └─────────────┴────────────────────────────────────────────────────┘
@@ -206,35 +205,68 @@ A menu bar item with a menu, and windows behind it:
 - **The sidebar** has every backup the repository has under the settings' host name, in a section for each set, newest first. Backups whose paths no set has are in a section named by their paths.
   - A day with several backups is one row that opens to its hours, and stands for its newest backup. While it is open, the picked backup's own hour is the row that shows as picked, the newest's too. A day has a calendar's page with its date on it, and an hour a small clock that shows its time: an outline before noon, filled from noon on.
   - A section can be closed. Which sections and days are open is remembered, and so is the sidebar's width. The toolbar's button hides the sidebar.
-- **The toolbar** has the sidebar's button, Back and Forward as one control with a line between them, the title, and "Restore…" as an ordinary button with its name.
-- **The window's title** is the folder that is shown, as in a Finder window, with the picked backup beneath it. Until a folder is shown it is "Backups".
+  - While the results of a search of all backups show, it has only the backups with results ("Search by name").
+- **The toolbar** has the sidebar's button, Back and Forward as one control with a line between them, the title, "Quick Look" as the picture of an eye, "Restore…" as an ordinary button with its name, and at its end the search field.
+- **The window's title** is the folder that is shown, as in a Finder window, with the picked backup beneath it. Until a folder is shown it is "Backups". Over the results of a search it is `Searching “Home”`, in Finder's words, and beneath it stands the backup that they are from, or `All Home Backups` while no backup has any.
 - **What the picked backup stored** is in a band right under the toolbar, each value under its label: files, size, what was added, and its identifier, which can be copied.
 - **The folders** of the picked backup are a table like Finder's list view: Name, Date Modified, Size, On This Mac.
   - Folders and files have the Mac's own pictures, as in Finder, a file's by the ending of its name.
-  - A triangle opens a folder in place. A double-click on a folder makes it the folder that is shown.
-  - A click on a column's header sorts by it, and a second click turns the order round. Names sort as in Finder. What has no value in a column, as a folder has no size and most rows no word under "On This Mac", comes last whichever way the column is sorted. After a click on a header the selected row is in view, or the top of the list. The columns' widths and the order are remembered.
+  - As in Finder, the names are in the text's own colour and everything beside them is grey, and so is each heading but the one that the list is sorted by. "Name" stands above the names. A date is `Today at 1:40 PM`, `Yesterday at 9:12 AM` or the whole date with its time, and a size is `4 KB`, `1.3 MB` or `Zero bytes`.
+  - A triangle opens a folder in place. A double-click on a folder makes it the folder that is shown, and one on a file opens it in Quick Look.
+  - A click on a column's header sorts by it, dates and sizes with the newest and the largest first, as in Finder, and a second click turns the order round. Names sort as in Finder. What has no value in a column, as a folder has no size and most rows no word under "On This Mac", comes last whichever way the column is sorted. After a click on a header the selected row is in view, or the top of the list. The columns' widths and the order are remembered. The columns can be dragged into another order, but "Name" stays the first, as in Finder.
   - **On This Mac** compares an item with the Mac as it is now, by its path: `Missing` when nothing is there, `Different` for a file whose size or date of last change differs or where something of another kind is, and nothing otherwise. A folder is only ever `Missing`.
   - Several rows can be selected. Copy takes their whole paths. Closing a folder takes what was selected inside it out of the selection.
-- **The path** of the folder that is shown is below the table, where Finder has its path bar, in the Mac's own path control. A click on a part goes there. Too long, the folders in the middle are cut short, and its tooltip has all of it. At the end of that line is the count of the list's rows, as Finder counts them, those of folders that are opened in place too: `5 items`, or `2 of 5 selected`.
+- **The path** of the folder that is shown is below the table, where Finder has its path bar, in the Mac's own path control. While one row is selected it leads on to that one, as in Finder. A click on a folder in it goes there. Too long, the folders in the middle are cut short, and its tooltip has all of it. At the end of that line is the count of the list's rows, as Finder counts them, those of folders that are opened in place too: `5 items`, or `2 of 5 selected`.
 - **Flipping through time.** Picking another backup of the same set shows the same folder in that backup, with the same folders opened and the same rows selected, as far as that backup has them. If it doesn't have the folder, the nearest folder above it is shown, and a line says so. A backup of another set shows the same folder if it has it, and its own top folder otherwise.
 - A folder that another set backs up says so in a line, with a link to that set's backup nearest in time.
 - **When it opens** for the first time, it shows the newest backup of the first set, at that set's top folder. Opened again while the app runs, it shows the folder it showed last, in the newest backup of that set. If the list of backups can't be read then, or a row is clicked before it is read, the window stays with the backup it has.
 - **The list of backups is read again** when the window opens, on "Reload", after a restore, and when a backup of a set has ended while the window is open. A new backup doesn't change which one is picked. If the picked one is gone, as after a cleanup, the one nearest in time takes its place, and a line says so.
-- **Waiting.** Until a folder is read, what was shown stays, with a small spinner at the end of the path's line. After three seconds a line with a Stop button appears. Esc and Command-Period stop too. A stop ends the reading of a folder, and the reading of the list of backups when nothing else is being read. A reading of the list that was stopped isn't started again by itself for the same backup: "Reload" reads it. Stopped before the first list was read, a line says that the backups weren't read, with "Try Again".
+- **Waiting.** Until a folder is read, what was shown stays, with a small spinner at the end of the path's line. It is there too while a search goes on and a folder is looked at. After three seconds of reading a line with a Stop button appears. Esc and Command-Period stop too, while the list shows a folder. A stop ends the reading of a folder, and the reading of the list of backups when nothing else is being read. A reading of the list that was stopped isn't started again by itself for the same backup: "Reload" reads it. Stopped before the first list was read, a line says that the backups weren't read, with "Try Again".
 - **When the repository can't be asked,** a line above the table says so in plain words, with "Try Again". A locked repository, a wrong password and an address without a repository are each named as that. For anything else restic's own words stand beneath. What was read stays on screen.
 - An empty folder, and a repository without backups, say so in the middle of the table.
-- Nothing of a backup is kept on disk. What was read is kept while the window is open.
-- The window opens at 1040 × 640 points in the middle of the screen, is never smaller than 780 × 420, and opens again at the size and place it was left, also after a quit.
+- What was read is kept while the window is open, and nothing of a backup is kept on disk but the copies for Quick Look ("A look at a file"), which go with the window.
+- The window opens at 1040 × 640 points in the middle of the screen, is never smaller than 880 × 420, and opens again at the size and place it was left, also after a quit.
 
-**Its menu commands,** while it is in front: File has "Restore…" (Shift-Command-R); View has "Reload" (Command-R) and the sidebar; Go has "Back" (Command-[), "Forward" (Command-]) and "Enclosing Folder" (Command-Up). Back and Forward go through the folders that were shown, not through the backups. A command that can't apply is grey, as all of Go and "Restore…" are on a restore's page.
+**Its menu commands,** while it is in front: File has "Find" (Command-F), "Quick Look" (Command-Y), "Show in Enclosing Folder" and "Restore…" (Shift-Command-R); View has "Reload" (Command-R) and the sidebar; Go has "Back" (Command-[), "Forward" (Command-]) and "Enclosing Folder" (Command-Up). Back and Forward go through the folders that were shown and the results of a search, not through the backups. A command that can't apply is grey, as all of Go, "Restore…" and "Quick Look" are on a restore's page. While Quick Look's window is open, its command is "Close Quick Look", as in Finder. While that window has the keyboard, the others are grey.
+
+### Search by name
+
+- **The search field,** at the toolbar's end, takes a part of a file's or a folder's name, and Return starts the search, or as soon as the list of backups is there. The text is taken as it is: `*`, `?` and `[` are letters like any other, and upper and lower case are alike, as are the two ways to write an accent. No name has a `/`, so a text with one finds nothing.
+- **Where it looks.** Return searches the backup that is shown. With the results, and only with them, a line under the toolbar has two choices, in the style of Finder's: "This Backup" and "All Home Backups", by the set's title. A click on the other one searches there at once, and another text that is typed over the results is searched where the picked one says.
+- **The results take the folders' place** as they are found: a list with the columns Name, Folder, Date Modified, Size and On This Mac. A click on a header sorts it, as in the folders' table.
+- **After a search of all backups the sidebar has only the backups with results,** as they are found, below their set's title, and the list has the results of the one that is picked there. That is the newest until another one is clicked, or a result is selected or right-clicked. A click on another one shows its results, with the same rows selected, as far as it has them. A day with one such backup stands for that one. For a search of all a sidebar that is hidden shows itself, and the set's section opens. With a folder or a restore's page on screen it has every backup again.
+- The set's top folder, and what is above it, isn't among the results: there would be nowhere to go on from it.
+- **One backup takes seconds, all of them minutes.** The newest is searched first, alone, and then as many of the others at once as fit into an eighth of the Mac's memory and half of its cores.
+- **The search goes on while a folder is looked at,** and Back brings its results back. "Stop" keeps what was found, and "Continue" goes on with the backups that are left. When a backup can't be read, the search ends with a line that says why, and "Try Again" goes on the same way.
+- Return on the same text shows the results that are there, and searches only backups that have come since. The way back to the other choice searches nothing twice either.
+- After Return, and after Esc in the field, the keyboard is in the list, so the arrow keys and the space bar work at once. Command-F goes back to the field.
+- An empty field ends the search. What was found is kept for the same text typed again, with the choice that it was found with, until another such search or until the window closes. Nothing of it is kept on disk.
+
+**What can be done with a result,** in the toolbar, the File menu and a right-click:
+
+| | Nothing is selected | One | Several |
+|---|---|---|---|
+| "Restore…" | grey: `Select what to restore` | from the backup whose results show | the same |
+| "Quick Look" | grey | a file, from that backup. Grey for a folder and for a link | grey |
+| "Show in Enclosing Folder" | grey | its folder in that backup, with the result selected and in view | grey |
+
+Below the results is the path of the one that is selected, and a click on a folder in it shows that folder in the same backup. At the end of that line is the count: `12 items`, or `1 of 12 selected`. A double-click on a folder among the results shows it, and one on a file opens it in Quick Look.
+
+### A look at a file
+
+- "Quick Look", the space bar or a double-click show the selected file in macOS's own Quick Look window, before anything is restored. It is for one file at a time, not for a folder or a link.
+- The background program fetches the file from the backup first. The same file opens at once the next time, until the window closes.
+- **It is for the file that is selected, as in Finder.** With another row, or the same row in another backup, it goes over to that file. The up and down arrow keys do that in its own window too: they go through the list behind it, or through the backups if the sidebar had the keyboard. A file has to be fetched, all of it, however big it is: so what it showed stays until the next one is there, and who goes past many files with the arrow keys fetches only the one where they rest. With a folder, a link, several rows or none selected it keeps what it has.
+- The space bar closes it again, whatever is selected, and so do the eye, Command-Y and Esc in its window. However it is closed, a file that is on its way meanwhile doesn't open any more.
+- The copies are in the Mac's temporary folder, which no backup reads, and only the owner can read them. They can't be written to: Quick Look can hand one to another program, and what that saved there would be lost. They are deleted when the window closes and when the app quits, and what a crash left at the app's next start.
 
 ### A restore from the window
 
-- **"Restore…"**, in the toolbar, the File menu and a right-click on a row, is for the selected rows, or for the folder that is shown when nothing is selected. It opens a sheet on the window.
+- **"Restore…"**, in the toolbar, the File menu and a right-click on a row, is for the selected rows, or for the folder that is shown when nothing is selected. Over the results of a search it is for selected results alone. It opens a sheet on the window.
 - **The sheet** says what is restored, how many files and how much, from which backup, and where to. Until the background program has counted, a spinner stands in the counts' place and "Restore" is grey. What would be skipped is listed behind a triangle. Return restores, Esc cancels.
 - **The place is always a new folder,** `~/Restored/<the backup's time> <the set's title>`, as `2026-01-05 15-04 Home`, with a number behind it while a folder of that name exists. Nothing that exists is touched. A `/` or a `:` in a set's title becomes a `-`, and backups that belong to no set get `Backup`.
 - **The sheet closes when the restore starts.** From then on the restore has a panel at the bottom of the sidebar, where Mail has its activity: "Current Restore", a bar, and one short line. The lines: `Starting the restore`, `Restoring 120 of 214 files`, `Checking the restored files`. A count never passes its total, whatever restic reports. While restic says nothing for 10 seconds, as when the repository is locked: `Waiting since 8:31 AM`. While it runs, the panel has a small button that cancels it. With the sidebar hidden, the toolbar has a button with the panel's name in its place, and the View menu has "Show Current Restore", "Show Unfinished Restore" or "Show Last Restore", by the panel's name; without a restore it is a grey "Show Restore".
-- **A click on the panel shows the restore's own page** in the place of a backup's folders, as a click on a backup shows that backup. The window's title is then the panel's name, "Current Restore", "Unfinished Restore" or "Last Restore", with the restore's name beneath it. The page has what is known of the restore as labelled values at its upper left, and no sentence that describes a state: `Status`, as `Restoring 120 of 214 files`; `To`, the folder; `From`, the backup, as `Home, Jan 5, 2026 at 3:00 PM`; and `Error` after one, with restic's own words, or where there are none the plain reason, as `The repository is locked right now. Try again in a while.` A restore that was stopped before a file was written says so there, as a value. What the picked backup stored isn't shown there, and no backup shows as picked. A click on any backup, also the one that was shown before, or Esc, brings the folders back.
+- **A click on the panel shows the restore's own page** in the place of a backup's folders, as a click on a backup shows that backup. The window's title is then the panel's name, "Current Restore", "Unfinished Restore" or "Last Restore", with the restore's name beneath it. The page has what is known of the restore as labelled values at its upper left, and no sentence that describes a state: `Status`, as `Restoring 120 of 214 files`; `To`, the folder; `From`, the backup, as `Home, Jan 5, 2026 at 3:00 PM`; and `Error` after one, with restic's own words, or where there are none the plain reason, as `The repository is locked right now. Try again in a while.` A restore that was stopped before a file was written says so there, as a value. What the picked backup stored isn't shown there, and no backup shows as picked. A click on any backup, also the one that was shown before, brings the folders back. Esc closes the page, and what was there before it shows again: the folders, or the results of a search.
 - **The page's toolbar** has what can be done with that restore, as pictures, each with its name as its tooltip: "Cancel Restore" while it runs; afterwards, for a restore that didn't finish, "Finish Restore" and "Leave Unfinished", and for any other "Show in Finder" after a good end, and "Dismiss". "Finish Restore" clicked there stays on the page. Back, Forward and "Restore…" aren't in the toolbar on that page.
 - The menu has the restore's line, and "Cancel Restore". Closing the window doesn't stop a restore. The icon doesn't change for one.
 - **"Cancel Restore"** stops at once while the restore hasn't begun to write. Once files are being written, it asks first: the file that is being written may be left incomplete, and the restore can be finished later.
@@ -246,7 +278,7 @@ A menu bar item with a menu, and windows behind it:
   - **After a stop while files were written,** the status says what is known of each file without reading it: `Restored: attributes not set` for one whose content restic had written by then, `Not restored` for every other, and `Restored: not verified` when restic had ended and only its check was cut short. restic sets dates and permissions at its end, which a stop doesn't reach, so the restore counts as unfinished, and "Finish Restore" reads the files all. The same is said of each file when restic ended by itself before its end, and `Error` has restic's last words.
   - **After a finish that was stopped,** a file that the finish didn't get to has `Not verified`: the restore before it may have restored it, and this run doesn't know. A finish that is refused, or that ends before restic has said anything of a file, leaves the report of the restore before it on the page.
   - **There are no groups and no headings in it.** How many files ended in which way is a value above the table, `Files`, as `6 not restored, 6 restored`, in the same order as a sort by status. A file that is there and wasn't compared with the backup counts as not verified, not as restored. Of what was restored the first 1,000 files have a row, and the table's last line says how many more there are.
-  - A click on a column's header sorts the rows by it, and a second click turns the order round, as in the folders' table: names as in Finder, and what has no value in the column last either way. A name or a folder that is too long is cut in its middle, and its tooltip has all of it.
+  - A click on a column's header sorts the rows by it, sizes with the largest first, and a second click turns the order round, as in the folders' table: names as in Finder, and what has no value in the column last either way. A name or a folder that is too long is cut in its middle, and its tooltip has all of it.
   - Rows can be selected, and Copy takes the restored files' whole paths.
   - The page opens by itself when the report has anything but what was restored. A restore that ended while its files were being written, without saying how, says so, and not that it didn't start.
 - **A restore that can't start,** or that ended with an error that names no file, says what and why in an alert, and the page keeps the line.
@@ -301,11 +333,52 @@ A restore into a new folder that was stopped, or that ended with the app, can le
 | The backup doesn't have the folder that was shown | the nearest folder above it is shown, and a line says so |
 | The folder is one that another set backs up | a line with a link to that set's backup nearest in time |
 
+**A search.** "The scope bar" is the line under the toolbar with the two choices.
+
+| State | The scope bar | The sidebar | The list | The title, and beneath it |
+|---|---|---|---|---|
+| Nothing is in the field | none | every backup, with the one that is shown picked | the folder | the folder, its backup |
+| Something is typed, and Return isn't pressed | none | the same | the folder, with what the backup stored above it | the folder, its backup |
+| One backup is searched | the choices, a spinner, Stop | every backup, none picked | the results as they come | `Searching “Home”`, the backup |
+| All backups are searched | the choices, a bar, `12 of 87 backups`, Stop | the set's title, and below it the backups with results as they are found, one of them picked | the picked one's results as they come | `Searching “Home”`, and the picked backup, or `All Home Backups` while none has results |
+| Done | the choices | the same | the results, or `No results for “budget”` in the middle | the same |
+| Stopped | the choices, `Stopped at 12 of 87 backups`, Continue. For one backup `Stopped`, Continue | the same | the results so far | the same |
+| A backup couldn't be read | the choices, `Stopped at 12 of 87 backups` | the same | the results so far, and above them a line that says why, with "Try Again" | the same |
+| A backup has more than 5,000 results, or restic couldn't load a folder of it | as the search stands | the same | above the results `Only the first 5,000 results of each backup are shown.` or `Some folders couldn't be read, so results may be missing.` | the same |
+| The text is changed, and Return isn't pressed | as the search stands | the same | the results of the text before | the same |
+| A folder is looked at meanwhile: after "Show in Enclosing Folder", a double-click on a folder, a click on the path or Back, and in a search of one backup a click on a backup | none. While the search goes on, the small spinner at the end of the path's line | every backup, with the folder's picked | the folder, with what its backup stored above it. Back or Forward goes to the results, as to a folder | the folder, its backup |
+| A restore's page is looked at meanwhile | none: the page isn't about a backup. The search goes on | every backup, none picked | the page. Esc brings the results back, and so does Return in the field | the page's |
+| A new backup arrives | the total stays as it was. Return on the same text searches the new one too | unchanged, until that one is searched and has results | unchanged | unchanged |
+| A cleanup removed backups | the total without them | without them. If the picked one is gone, the newest with results is picked, and nothing is selected | the picked one's results. When one backup is searched and that one is gone, `This backup is gone` stands in the middle | the same |
+
+While the results of one backup show, a click on any backup in the sidebar shows its folders. While those of all show, a click there shows that backup's results. Above results there is neither what a backup stored nor a line about a folder or about a picked backup that is gone.
+
+**Quick Look.**
+
+| State | What shows |
+|---|---|
+| The file is being fetched | a small spinner at the end of the path's line. After three seconds a line above the list: `Reading “movie.mov”`, a bar, `120.0 MB of 461.0 MB`, and "Stop" |
+| It is there | macOS's own Quick Look window, with the file's name |
+| Another file is selected | the file before, until the other one is there. Before the first one is there, the other one is fetched in its place |
+| It couldn't be fetched | a line above the list: `“movie.mov” couldn't be read.`, why, and "Try Again". It shows only where that file is selected, and goes when another row is |
+| The window with the backups is closed, or the app quits | Quick Look closes, and the copies are deleted |
+
+**The keys.**
+
+| The keyboard is | Esc, or Command-Period | The space bar |
+|---|---|---|
+| in the search field | empties it, which ends the search | a space |
+| in the list, with results | stops a folder that is on its way from them, else a search that runs, else brings the folder back | opens Quick Look, or closes it |
+| in the list, with a folder | stops a reading of folders or of the list of backups. The search isn't touched | the same |
+| on a restore's page | closes the page | nothing |
+| in Quick Look's window | closes it, and stops a fetch | the same, and so does Command-Y |
+| anywhere but in the search field, while a file is fetched for Quick Look | stops the fetch, before anything else | nothing, or closes Quick Look if it is open |
+
 **A restore.** There is at most one, and the sidebar's panel is its place. "Page" is what a click on the panel shows in the place of the folders. Each row from "No restore" down to "After Leave Unfinished", but the sheet's three, is a case of the test `RestoreStatesTests`.
 
 | State | The sidebar's panel | The restore's page | The page's toolbar | "Restore…" | The icon's menu |
 |---|---|---|---|---|---|
-| No restore | none | none | | can be chosen while a backup's folders show | no line about a restore |
+| No restore | none | none | | can be chosen while a backup's folders show, or results are selected | no line about a restore |
 | The sheet is open and still counts | as before the sheet | | | the sheet's "Restore" is grey, with a spinner | |
 | The sheet has counted | as before the sheet | | | the sheet's "Restore" answers Return | |
 | The sheet's check refused or failed | as before the sheet | | | the sheet says why, and its "Restore" is grey | |
@@ -327,9 +400,9 @@ Besides these: with the sidebar hidden, the toolbar has a button with the panel'
 
 ## It reads a backup and restores from it
 
-The background program does what the window with the backups needs. The window uses the listing and the restore. The rest are commands for a terminal for now.
+The background program does what the window with the backups needs. Each of these is a command for a terminal too.
 
-- **It reads a backup:** what is in a folder of it; everything whose name holds a text, without regard to case or to how an accent is written; and one file's content, into a new file. None of these waits while the repository is locked. A search ends at 5,000 hits in a backup, and says so.
+- **It reads a backup:** what is in a folder of it; everything whose name holds a text, without regard to case or to how an accent is written; and one file's content, into a new file. None of these waits while the repository is locked. A search goes through several backups at once, ends at 5,000 results in a backup, and says so.
 - **Before a restore it says what would happen:** how many files are selected and how much that is, and what of it will be left alone.
 - **A restore goes into a new folder,** and restores everything that was selected. Only "Finish Restore" goes over a folder that exists: that of the restore it finishes.
 - A restore that is stopped can leave a file half written.
@@ -424,8 +497,3 @@ Each gets a specification of its own first. Their order isn't decided.
 - This needs macOS's Local Network permission. Apple says it is recorded for an app and covers a program the app starts, but only promises that macOS tracks it reliably for an app signed with a certificate from Apple. So this starts with a test of its own: that the direct address is reached once the app is allowed, and that this lasts through a new restic and a rebuild of the app.
 - The fallback is macOS's system-wide setting `AllowedEthernetLocalNetworkAddresses`, and its twin for Wi-Fi, set by the installer. Every program on the Mac may then reach those addresses, and it takes one restart.
 - The repository's server then has to answer on the local network as well.
-
-### The rest of the window with the backups
-- A search by name.
-- A look at a file before it is restored.
-- What the background program does for these is in "It reads a backup and restores from it".

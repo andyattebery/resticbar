@@ -4,7 +4,6 @@ import XCTest
 final class FolderBrowserTests: XCTestCase {
     private let one = "aaaaaaaa11", two = "bbbbbbbb22", other = "cccccccc33"
     private let home = "/data/alex"
-    private var texts: FolderTexts { FolderTexts(calendar: WindowTest.calendar, locale: WindowTest.locale) }
 
     private func target(_ backup: String, section: String = "set:home", root: String = "/data/alex", title: String = "Home") -> FolderBrowser.Target {
         FolderBrowser.Target(backup: backup, section: section, root: root, rootTitle: title)
@@ -33,7 +32,7 @@ final class FolderBrowserTests: XCTestCase {
     private func answer(_ browser: inout FolderBrowser, _ request: FolderBrowser.Request?, from tree: [String: [HelperLine]], disk: DiskLook = FakeDisk(),
                         file: StaticString = #filePath, line: UInt = #line) -> FolderBrowser.Request? {
         guard let request else { return nil }
-        browser.take(FolderListing.read(lines(tree, asked: request.paths), backup: request.backup, asked: request.paths, texts: texts, disk: disk))
+        browser.take(FolderListing.read(lines(tree, asked: request.paths), backup: request.backup, asked: request.paths, disk: disk))
         return request
     }
 
@@ -69,38 +68,37 @@ final class FolderBrowserTests: XCTestCase {
         var all = lines(tree, asked: asked)
         // Something deeper that came along, and a line that is about no item.
         all += [WindowTest.item(home + "/Projects/notes/plan.md"), HelperLine(.phase)]
-        let listing = FolderListing.read(all, backup: one, asked: asked, texts: texts, disk: FakeDisk())
+        let listing = FolderListing.read(all, backup: one, asked: asked, disk: FakeDisk())
         XCTAssertEqual(listing.folders.keys.sorted(), [home, home + "/Projects"])
         XCTAssertEqual(listing.folders[home]?.map { $0.name }, ["Projects", "b.txt", "Library"])
         XCTAssertEqual(listing.absent, [home + "/gone", home + "/b.txt"])
         // The root has no line of its own, and an empty folder none for what is in it.
-        let root = FolderListing.read([WindowTest.item("/data", .folder)], backup: one, asked: ["/", "/data"], texts: texts, disk: FakeDisk())
+        let root = FolderListing.read([WindowTest.item("/data", .folder)], backup: one, asked: ["/", "/data"], disk: FakeDisk())
         XCTAssertEqual(root.folders["/"]?.map { $0.path }, ["/data"])
         XCTAssertEqual(root.folders["/data"], [])
         XCTAssertTrue(root.absent.isEmpty)
         // A backup always has its root, also when nothing is in it.
-        let bare = FolderListing.read([], backup: one, asked: ["/"], texts: texts, disk: FakeDisk())
+        let bare = FolderListing.read([], backup: one, asked: ["/"], disk: FakeDisk())
         XCTAssertEqual(bare.folders, ["/": []])
         XCTAssertTrue(bare.absent.isEmpty)
     }
 
-    func testAnItemsTextsAreMadeOnceAndItIsComparedWithTheMac() throws {
+    func testAnItemIsComparedWithTheMac() throws {
         let modified = try XCTUnwrap(FileTime("2026-12-26T13:40:00.5Z"))
         var line = WindowTest.item(home + "/plan.md", size: 11_000)
         line.modified = "2026-12-26T13:40:00.5Z"
         let disk = FakeDisk(there: [home + "/plan.md": DiskItem(kind: .file, size: 11_000, modified: modified), home + "/drafts": DiskItem(kind: .folder, size: 0, modified: modified)])
-        let item = try XCTUnwrap(texts.item(line, disk: disk))
-        XCTAssertEqual(item.name, "plan.md")
-        XCTAssertEqual(item.dateText, TimeText.full(modified.date, calendar: WindowTest.calendar, locale: WindowTest.locale))
-        XCTAssertEqual(item.sizeText, TimeText.size(11_000))
+        let item = try XCTUnwrap(FolderItem.listed(line, disk: disk))
+        XCTAssertEqual([item.name, item.sizeText, item.folder], ["plan.md", "11 KB", ""])
+        XCTAssertEqual(item.modified, modified)
         XCTAssertNil(item.onThisMac)
         line.size = 11_001
-        XCTAssertEqual(texts.item(line, disk: disk)?.onThisMac, .different)
-        XCTAssertEqual(texts.item(line, disk: FakeDisk())?.onThisMac, .missing)
-        let folder = try XCTUnwrap(texts.item(WindowTest.item(home + "/drafts", .folder), disk: disk))
+        XCTAssertEqual(FolderItem.listed(line, disk: disk)?.onThisMac, .different)
+        XCTAssertEqual(FolderItem.listed(line, disk: FakeDisk())?.onThisMac, .missing)
+        let folder = try XCTUnwrap(FolderItem.listed(WindowTest.item(home + "/drafts", .folder), disk: disk))
         XCTAssertEqual([folder.sizeText, folder.onThisMac?.rawValue ?? ""], ["--", ""])
         XCTAssertNil(folder.size)
-        XCTAssertNil(texts.item(HelperLine(.absent, path: "/a"), disk: disk))
+        XCTAssertNil(FolderItem.listed(HelperLine(.absent, path: "/a"), disk: disk))
     }
 
     // MARK: - opening and going
@@ -221,12 +219,12 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertNil(browser.note)
         XCTAssertEqual(browser.rows.map { $0.item.name }, ["drafts", "intro.md", "outline.md", "plan.md"])
         XCTAssertEqual(browser.selection, [drafts + "/intro.md", notes + "/plan.md"])
-        XCTAssertEqual(browser.rows.last?.item.sizeText, TimeText.size(9000))
+        XCTAssertEqual(browser.rows.last?.item.sizeText, "9 KB")
         // And back: everything was read before.
         XCTAssertNil(browser.pick(target(one)))
         XCTAssertEqual(browser.target?.backup, one)
         XCTAssertEqual(browser.rows.count, 4)
-        XCTAssertEqual(browser.rows.last?.item.sizeText, TimeText.size(11_000))
+        XCTAssertEqual(browser.rows.last?.item.sizeText, "11 KB")
         // The history is the folders', not the backups'.
         XCTAssertNil(browser.goBack())
         XCTAssertEqual(browser.shown, home)
@@ -321,7 +319,7 @@ final class FolderBrowserTests: XCTestCase {
     func testSortingByEachColumnWithFoldersAmongFiles() {
         func item(_ name: String, _ kind: ItemKind = .file, size: Int? = nil, seconds: Int = 0, _ status: OnThisMac.Status? = nil) -> FolderItem {
             FolderItem(path: "/f/" + name, name: name, kind: kind, size: kind == .file ? size ?? 0 : nil, modified: FileTime(seconds: seconds, nanoseconds: 0),
-                       dateText: "", sizeText: "", onThisMac: status)
+                       onThisMac: status)
         }
         let items = [item("file10.txt", size: 30, seconds: 5), item("File2.txt", size: 10, seconds: 9, .missing), item("archive", .folder, seconds: 7, .missing),
                      item("b.txt", size: 10, seconds: 1, .different), item("Zebra", .folder, seconds: 3)]
@@ -341,11 +339,28 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertEqual(names(.onThisMac, false), ["archive", "File2.txt", "b.txt", "file10.txt", "Zebra"])
     }
 
+    /// The first click on a heading gives the newest or the largest first, as in Finder, and words from A on.
+    func testTheFirstClickOnAHeading() {
+        XCTAssertEqual(FolderBrowser.Column.allCases.filter { !$0.startsAscending }, [.modified, .size])
+        XCTAssertEqual(RestoreReport.Column.allCases.filter { !$0.startsAscending }, [.size])
+    }
+
     func testTheRowsFollowTheSortOrderInEveryOpenedFolder() {
         var browser = browserAtNotes()
         answer(&browser, browser.open(home + "/Projects/notes/drafts"), from: tree)
         browser.sort = FolderBrowser.Sort(column: .size, ascending: false)
         XCTAssertEqual(browser.rows.map { $0.item.name }, ["plan.md", "old.txt", "drafts", "intro.md"])
+    }
+
+    /// What is selected in a folder that is opened in place stays so when that folder is gone to.
+    func testASelectionInAFolderThatIsOpened() {
+        let drafts = home + "/Projects/notes/drafts"
+        var browser = browserAtNotes()
+        answer(&browser, browser.open(drafts), from: tree)
+        browser.selection = [drafts + "/intro.md"]
+        answer(&browser, browser.go(to: drafts), from: tree)
+        XCTAssertEqual(browser.shown, drafts)
+        XCTAssertEqual(browser.selection, [drafts + "/intro.md"])
     }
 
     func testForgettingKeepsWhatIsShown() {
@@ -411,5 +426,319 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertEqual(browser.retry(), triangle)
         XCTAssertNil(browser.pendingBackup)
         XCTAssertEqual(browser.target?.backup, one)
+    }
+
+    // MARK: - the results of a search among the folders
+
+    /// Back and Forward go through the results as through a folder, and the results stay until the folder is there.
+    func testTheResultsAreAPlaceAmongTheFolders() {
+        var browser = browserAtNotes()
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertTrue(browser.canGoUp)
+        browser.showResults()
+        XCTAssertTrue(browser.showsResults)
+        XCTAssertFalse(browser.canGoForward)
+        XCTAssertFalse(browser.canGoUp)
+        XCTAssertNil(browser.goBack())
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        XCTAssertNil(browser.goForward())
+        XCTAssertTrue(browser.showsResults)
+        // A folder from the results: they stay until it is read.
+        let request = browser.go(to: home + "/Library")
+        XCTAssertEqual(request?.paths, [home + "/Library"])
+        XCTAssertTrue(browser.showsResults)
+        answer(&browser, request, from: tree)
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.shown, home + "/Library")
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+        XCTAssertNil(browser.goForward())
+        XCTAssertEqual(browser.shown, home + "/Library")
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertNil(browser.goBack())
+        // What was shown before the results is still before them.
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home)
+        XCTAssertFalse(browser.canGoBack)
+    }
+
+    /// They are one place: shown again, they aren't there twice.
+    func testTheResultsAreThereOnce() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        browser.showResults()
+        answer(&browser, browser.go(to: home + "/Library"), from: tree)
+        browser.showResults()
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home + "/Library")
+        XCTAssertNil(browser.goBack())
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        // Also not the folder, when they are asked for from the one that they were asked for from before.
+        browser.showResults()
+        XCTAssertNil(browser.go(to: home + "/Projects/notes"))
+        browser.showResults()
+        XCTAssertNil(browser.goBack())
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home)
+    }
+
+    func testAClickThatFailsLeavesTheResults() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        XCTAssertNotNil(browser.go(to: home + "/Library"))
+        browser.giveUp()
+        XCTAssertTrue(browser.showsResults)
+        answer(&browser, browser.retry(), from: tree)
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.shown, home + "/Library")
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+    }
+
+    /// Back to the results while a folder is still being read: its answer doesn't take them away.
+    func testBackToTheResultsDropsWhatWasOnItsWay() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        XCTAssertNil(browser.go(to: home))
+        let late = browser.go(to: home + "/Library")
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+        XCTAssertFalse(browser.isWaiting)
+        answer(&browser, late, from: tree)
+        XCTAssertTrue(browser.showsResults)
+    }
+
+    /// A click on a backup shows its folders, and Back the results. That holds for the backup that is beneath them too.
+    func testAClickOnABackupFromTheResults() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        XCTAssertNil(browser.pick(target(one)))
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+        answer(&browser, browser.pick(target(two)), from: tree)
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.target?.backup, two)
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+        // Another set's backup has another root. The folders outside it can't be gone back to, and the results can.
+        let containers = [home + "/Library/Containers": [WindowTest.item(home + "/Library/Containers/app", .folder)]]
+        answer(&browser, browser.pick(target(other, section: "set:containers", root: home + "/Library/Containers", title: "Containers")), from: containers)
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+        XCTAssertFalse(browser.canGoBack)
+        // Nothing is before them: Esc shows what is beneath them, and Forward the results.
+        XCTAssertNil(browser.leaveResults())
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.shown, home + "/Library/Containers")
+        XCTAssertNil(browser.goForward())
+        XCTAssertTrue(browser.showsResults)
+        // What was ahead of the results isn't any more, as after every other move.
+        var ahead = browserAtNotes()
+        ahead.showResults()
+        answer(&ahead, ahead.go(to: home + "/Library"), from: tree)
+        XCTAssertNil(ahead.goBack())
+        XCTAssertTrue(ahead.canGoForward)
+        answer(&ahead, ahead.pick(target(two)), from: tree)
+        XCTAssertFalse(ahead.showsResults)
+        XCTAssertFalse(ahead.canGoForward)
+    }
+
+    /// The backup that was shown is gone, and the list picks the nearest: the folder beneath changes, and the results stay.
+    func testABackupThatTheListPicksLeavesTheResultsWhereTheyAre() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        let request = browser.pick(target(two), keepsResults: true)
+        XCTAssertNotNil(request)
+        XCTAssertTrue(browser.showsResults)
+        answer(&browser, request, from: tree)
+        XCTAssertTrue(browser.showsResults)
+        XCTAssertEqual(browser.target?.backup, two)
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        XCTAssertFalse(browser.showsResults)
+        // With the results elsewhere on the way it is the same.
+        let again = browser.pick(target(one), keepsResults: true)
+        browser.showResults()
+        XCTAssertNil(again)
+        XCTAssertEqual(browser.target?.backup, one)
+        XCTAssertTrue(browser.showsResults)
+    }
+
+    func testWhatTheListPickedIsStillOnItsWayAfterTheResultsAreShown() {
+        var browser = browserAtNotes()
+        let request = browser.pick(target(two), keepsResults: true)
+        browser.showResults()
+        XCTAssertTrue(browser.isWaiting)
+        answer(&browser, request, from: tree)
+        XCTAssertEqual(browser.target?.backup, two)
+        XCTAssertTrue(browser.showsResults)
+    }
+
+    /// The owner stays with the results: only a folder that would take their place is forgotten, not one that comes beneath them.
+    func testAFolderThatIsForgotten() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        XCTAssertNotNil(browser.pick(target(two), keepsResults: true))
+        browser.forgetWhatLeadsAway()
+        XCTAssertTrue(browser.isWaiting)
+        XCTAssertNotNil(browser.pick(target(two)))
+        XCTAssertTrue(browser.isLeavingResults)
+        browser.forgetWhatLeadsAway()
+        XCTAssertFalse(browser.isWaiting)
+    }
+
+    /// "Show in Enclosing Folder": the result's folder in the result's backup, with the result selected and brought into view.
+    func testAResultIsShownInItsFolder() {
+        var browser = browserAtNotes()
+        browser.selection = [home + "/Projects/notes/old.txt"]
+        browser.showResults()
+        let before = browser.revealed
+        let request = browser.show(target(two), folder: home + "/Projects/notes", selecting: [home + "/Projects/notes/plan.md"])
+        XCTAssertEqual(request?.backup, two)
+        XCTAssertTrue(browser.showsResults)
+        XCTAssertEqual(browser.revealed, before)
+        answer(&browser, request, from: tree)
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.target?.backup, two)
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        XCTAssertEqual(browser.selection, [home + "/Projects/notes/plan.md"])
+        XCTAssertEqual(browser.revealed, before + 1)
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+        // A part of the path below a result: the folder, with nothing selected in it that wasn't, and nothing brought into view.
+        XCTAssertNil(browser.show(target(two), folder: home + "/Projects", selecting: []))
+        XCTAssertEqual(browser.shown, home + "/Projects")
+        XCTAssertEqual(browser.revealed, before + 1)
+        // A folder outside the backup's root is nowhere to go.
+        XCTAssertNil(browser.show(target(two), folder: "/elsewhere", selecting: []))
+        XCTAssertEqual(browser.shown, home + "/Projects")
+        XCTAssertFalse(browser.isWaiting)
+    }
+
+    /// The search is over: the results are no place any more, wherever they were among the folders.
+    func testTheResultsAreDropped() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        browser.dropResults()
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home)
+        XCTAssertFalse(browser.canGoBack)
+        browser.showResults()
+        answer(&browser, browser.go(to: home + "/Library"), from: tree)
+        browser.dropResults()
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home)
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertFalse(browser.canGoBack)
+        browser.dropResults()
+        XCTAssertEqual(browser.shown, home)
+        browser.showResults()
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.canGoForward)
+        browser.dropResults()
+        XCTAssertFalse(browser.canGoForward)
+    }
+
+    /// The folder that shows once the results are gone is on neither side of itself, whichever way they were come to.
+    func testAFolderIsNotBesideItselfOnceTheResultsAreDropped() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        answer(&browser, browser.go(to: home + "/Library"), from: tree)
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+        browser.dropResults()
+        XCTAssertEqual(browser.shown, home + "/Library")
+        XCTAssertFalse(browser.canGoForward)
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        // A folder that leads to the results and that a result leads to is on both sides of them.
+        browser.showResults()
+        XCTAssertNil(browser.go(to: home + "/Projects/notes"))
+        XCTAssertNil(browser.goBack())
+        XCTAssertTrue(browser.showsResults)
+        browser.dropResults()
+        XCTAssertFalse(browser.canGoForward)
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home)
+        XCTAssertFalse(browser.canGoBack)
+    }
+
+    /// The same when the field is emptied while a folder shows that was come to from the results.
+    func testNoWayLeadsToTheFolderThatShows() {
+        // A click on a backup from the results shows the folder that was shown before them.
+        var browser = browserAtNotes()
+        browser.showResults()
+        answer(&browser, browser.pick(target(two)), from: tree)
+        browser.dropResults()
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.shown, home)
+        XCTAssertFalse(browser.canGoBack)
+        // Back over the results to the folder before them, which is also the one ahead.
+        var ahead = browserAtNotes()
+        ahead.showResults()
+        XCTAssertNil(ahead.go(to: home + "/Projects/notes"))
+        XCTAssertNil(ahead.goBack())
+        XCTAssertNil(ahead.goBack())
+        XCTAssertFalse(ahead.showsResults)
+        ahead.dropResults()
+        XCTAssertFalse(ahead.canGoForward)
+        // Another backup doesn't have the folder: the nearest above it shows, which was the place before.
+        var flipped = browserAtNotes()
+        answer(&flipped, flipped.go(to: home + "/Projects/notes/drafts"), from: tree)
+        var other = tree
+        other[home + "/Projects/notes/drafts"] = nil
+        other[home + "/Projects/notes"] = [WindowTest.item(home + "/Projects/notes/plan.md")]
+        answer(&flipped, flipped.pick(target(two)), from: other)
+        XCTAssertEqual(flipped.shown, home + "/Projects/notes")
+        XCTAssertNil(flipped.goBack())
+        XCTAssertEqual(flipped.shown, home)
+    }
+
+    /// Esc goes back to where the results were asked from, also when another folder was looked at since and is beneath them now.
+    func testEscGoesToThePlaceBeforeTheResults() {
+        var browser = browserAtNotes()
+        browser.showResults()
+        answer(&browser, browser.go(to: home + "/Library"), from: tree)
+        XCTAssertNil(browser.goBack())
+        XCTAssertNil(browser.leaveResults())
+        XCTAssertFalse(browser.showsResults)
+        XCTAssertEqual(browser.shown, home + "/Projects/notes")
+        XCTAssertTrue(browser.canGoForward)
+    }
+
+    func testACountHasItsCommas() {
+        XCTAssertEqual(FolderBrowser.countText(5000, selected: 0), "\(5000.formatted()) items")
+        XCTAssertEqual(FolderBrowser.countText(12_345, selected: 1200), "\(1200.formatted()) of \(12_345.formatted()) selected")
+        XCTAssertEqual(FolderBrowser.countText(1, selected: 0), "1 item")
+        XCTAssertEqual(FolderBrowser.countText(1, selected: 1), "1 of 1 selected")
+        XCTAssertNotEqual(5000.formatted(), "5000", "a Mac without separators would prove nothing here")
+    }
+
+    // MARK: - the order of the results
+
+    /// Files of one name stand by their folder, as Finder sorts it, whatever way the names go.
+    func testTheOrderOfResults() {
+        func item(_ path: String, _ seconds: Int, folder: String) -> FolderItem {
+            var item = FolderItem(path: path, name: PathText.name(path), kind: .file, size: 1, modified: FileTime(seconds: seconds, nanoseconds: 0), onThisMac: nil)
+            item.folder = folder
+            return item
+        }
+        // By the folder as Finder sorts it, and not by the path's letters, which have 10 before 9.
+        let items = [item("/h/b10/plan", 1, folder: "~/b10"), item("/h/b9/plan", 9, folder: "~/b9"), item("/h/z/an", 5, folder: "~/z")]
+        func order(_ column: FolderBrowser.Column, _ ascending: Bool = true) -> [String] { FolderBrowser.sorted(items, by: FolderBrowser.Sort(column: column, ascending: ascending)).map { $0.path } }
+        XCTAssertEqual(order(.name), ["/h/z/an", "/h/b9/plan", "/h/b10/plan"])
+        XCTAssertEqual(order(.folder), ["/h/b9/plan", "/h/b10/plan", "/h/z/an"])
+        XCTAssertEqual(order(.folder, false), ["/h/z/an", "/h/b10/plan", "/h/b9/plan"])
+        XCTAssertEqual(order(.modified), ["/h/b10/plan", "/h/z/an", "/h/b9/plan"])
     }
 }

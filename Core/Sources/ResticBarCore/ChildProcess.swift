@@ -23,6 +23,10 @@ public final class ChildProcess {
     /// 0 before the start, and again once the end was collected: macOS may give the number to another program then.
     private var pid: pid_t = 0
     private var interruptWanted = false
+    private var peak = 0
+
+    /// The most memory that the program took, in bytes. 0 until its end was collected.
+    public var peakMemory: Int { lock.withLock { peak } }
 
     /// restic, with the repository's address and password.
     public convenience init(command: ResticCommand, access: RepositoryAccess, environment: [String: String]? = nil) {
@@ -235,9 +239,12 @@ public final class ChildProcess {
         defer { lock.unlock() }
         defer { pid = 0 }
         var status: Int32 = 0
-        while waitpid(child, &status, 0) == -1 {
+        var usage = rusage()
+        while wait4(child, &status, 0, &usage) == -1 {
             guard errno == EINTR else { return .notStarted("its end couldn't be learned: \(ChildProcess.words(errno))") }
         }
+        // In bytes on a Mac.
+        peak = usage.ru_maxrss
         let signal = status & 0x7f
         return signal == 0 ? .exit((status >> 8) & 0xff) : .signal(signal)
     }

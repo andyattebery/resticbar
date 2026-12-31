@@ -2,10 +2,15 @@ import AppKit
 import ResticBarCore
 import SwiftUI
 
-/// An outline view with what the Edit menu and the keyboard ask of a list: Copy for its selected rows, and Esc.
+/// An outline view with what the Edit menu and the keyboard ask of a list: Copy for its selected rows, Esc, and for a list whose
+/// files can be looked at the space bar.
 final class CopyingOutlineView: NSOutlineView {
     var copyText: () -> String = { "" }
     var onCancel: () -> Void = {}
+    /// nil: the space bar is as in any list.
+    var onSpace: (() -> Void)?
+    /// It had the keyboard and is taken out of the window: the list that takes its place gets it.
+    var onLeavingWithTheKeyboard: () -> Void = {}
 
     @objc func copy(_ sender: Any?) {
         let text = copyText()
@@ -20,6 +25,35 @@ final class CopyingOutlineView: NSOutlineView {
 
     /// Esc and Command-Period.
     override func cancelOperation(_ sender: Any?) { onCancel() }
+
+    override func keyDown(with event: NSEvent) {
+        guard let onSpace, event.charactersIgnoringModifiers == " ", event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else { return super.keyDown(with: event) }
+        if !event.isARepeat { onSpace() }
+    }
+
+    private var call: BackupsModel.KeyboardCall?
+
+    /// Not in the middle of a drawing, and for a list that is just coming once it is in the window.
+    func takeTheKeyboard(_ call: BackupsModel.KeyboardCall) {
+        self.call = .firmer(self.call, call)
+        DispatchQueue.main.async { [weak self] in self?.answerTheCall() }
+    }
+
+    private func answerTheCall() {
+        guard let call, let window else { return }
+        self.call = nil
+        if call == .fromTheField || window.firstResponder === window { window.makeFirstResponder(self) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if call != nil { DispatchQueue.main.async { [weak self] in self?.answerTheCall() } }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, let window, window.isVisible, window.firstResponder === self { onLeavingWithTheKeyboard() }
+        super.viewWillMove(toWindow: newWindow)
+    }
 }
 
 /// The table on a restore's page: what happened to each file, or what was selected. The same kind of table as the folders
@@ -82,18 +116,21 @@ struct RestoreTable: NSViewRepresentable {
         private var sort = RestoreReport.Sort()
         private var isFilling = false
         private var hasSizedColumns: Bool
+        private var observers: [NSObjectProtocol] = []
         var onCancel: () -> Void = {}
+
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
         init(label: String, autosaveName: String?) {
             hasSizedColumns = autosaveName.map { UserDefaults.standard.object(forKey: "NSTableView Columns v3 " + $0) != nil } ?? false
             super.init()
             for column in RestoreReport.Column.allCases {
                 let made = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.rawValue))
-                made.title = column.title
+                if column == .name { made.headerCell = FinderList.NameHeading(column.title, inset: 0) } else { made.title = column.title }
                 // In the smallest window a name keeps this much, and the table scrolls sideways for the rest.
                 made.minWidth = column == .name ? 160 : 60
                 made.width = column == .name ? 280 : column == .size ? 90 : column == .folder ? 190 : 244
-                made.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: true)
+                made.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: column.startsAscending)
                 if column == .size { made.headerCell.alignment = .right }
                 made.resizingMask = column == .name ? [.autoresizingMask, .userResizingMask] : .userResizingMask
                 outline.addTableColumn(made)
@@ -123,11 +160,13 @@ struct RestoreTable: NSViewRepresentable {
             isFilling = true
             outline.sortDescriptors = [NSSortDescriptor(key: sort.column.rawValue, ascending: sort.ascending)]
             isFilling = false
+            FinderList.colourHeadings(of: outline)
             scroll.documentView = outline
             scroll.hasVerticalScroller = true
             scroll.hasHorizontalScroller = true
             scroll.autohidesScrollers = true
             scroll.drawsBackground = false
+            observers.append(FinderList.fitsBesideTheScrollBar(scroll, outline))
         }
 
         /// Other rows: the table is filled anew, with the selected rows still selected.
@@ -158,7 +197,7 @@ struct RestoreTable: NSViewRepresentable {
             let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
             func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) + 28 }
             if let size = outline.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(RestoreReport.Column.size.rawValue)) {
-                size.width = [size.title, TimeText.size(888_800_000_000), TimeText.size(888), FolderTexts.noSize].map(width).max() ?? size.width
+                size.width = ([size.title] + [888_880_000_000, 888_800_000, 888, 0].map(TimeText.fileSize)).map(width).max() ?? size.width
             }
             if let status = outline.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(RestoreReport.Column.status.rawValue)) {
                 let words = ["written", "unchecked", "notWritten", "notReached"].map { RestoreReport.status(.unfinished, why: $0) }
@@ -194,7 +233,7 @@ struct RestoreTable: NSViewRepresentable {
             guard let row = node.row else {
                 guard column == .name else { return nil }
                 let cell = Coordinator.cell(outlineView, "more", truncates: .byTruncatingTail)
-                cell.textField?.textColor = .secondaryLabelColor
+                cell.textField?.textColor = FinderList.beside
                 cell.textField?.stringValue = node.more ?? ""
                 return cell
             }
@@ -202,6 +241,7 @@ struct RestoreTable: NSViewRepresentable {
             let cell = Coordinator.cell(outlineView, column.rawValue, truncates: column == .status ? .byTruncatingTail : .byTruncatingMiddle)
             let text = Coordinator.text(row, column)
             cell.textField?.stringValue = text
+            if column != .name { cell.textField?.textColor = FinderList.beside }
             if column == .size {
                 cell.textField?.alignment = .right
                 cell.textField?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -230,9 +270,13 @@ struct RestoreTable: NSViewRepresentable {
 
         // MARK: - what the owner does in it
 
+        /// As in the folders' table, "Name" stays the first.
+        func outlineView(_ outlineView: NSOutlineView, shouldReorderColumn column: Int, toColumn target: Int) -> Bool { column != 0 && target != 0 }
+
         func outlineView(_ outlineView: NSOutlineView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
             guard !isFilling, let first = outlineView.sortDescriptors.first, let column = first.key.flatMap(RestoreReport.Column.init) else { return }
             sort = RestoreReport.Sort(column: column, ascending: first.ascending)
+            FinderList.colourHeadings(of: outline)
             fill()
             outline.scrollRowToVisible(outline.selectedRowIndexes.first ?? 0)
         }

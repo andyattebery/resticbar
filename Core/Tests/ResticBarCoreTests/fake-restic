@@ -7,10 +7,14 @@
 #   <command>.stdout  printed to stdout
 #   <command>.stderr  printed to stderr
 #   <command>.hold    if it exists: only the first line of <command>.stdout is printed, then the stand-in
-#                     waits until it gets SIGINT, appends INT to calls.log and exits 130
+#                     waits until it gets SIGINT, appends INT to calls.log and exits 130. Without one it exits 99 after
+#                     30 seconds: bash can drop a signal, and a test must not hang on that
+#   holding.log       every call that begins to wait appends a line here
 #   <command>.kill    if it exists: the stand-in ends itself with SIGKILL after printing
 #   <command>.exit    the exit code; 0 if the file isn't there
 #   <command>.run     if it exists: a bash script that is run first, with the stand-in's own arguments
+#   exit.<pid>        made by <command>.run with its $PPID: the exit code of this one call. With several calls at once
+#                     nothing can go by a call's number, which is told by counting
 # For the n-th call of a command, a file called <command>.<n>.stdout and so on comes before the one without a number.
 DIR=$(cd "$(dirname "$0")" && pwd)
 CMD=other
@@ -31,10 +35,13 @@ echo "$*" >> "$DIR/calls.log"
 if [ -e /dev/fd/3 ] || [ -e /dev/fd/4 ]; then echo "$(cat /dev/fd/3) $(cat /dev/fd/4)" >> "$DIR/given.log"
 else echo nothing >> "$DIR/given.log"; fi
 [ -f "$(own run)" ] && /bin/bash "$(own run)" "$@"
+[ -f "$DIR/exit.$$" ] && exit "$(cat "$DIR/exit.$$")"
 [ -f "$(own stderr)" ] && cat "$(own stderr)" >&2
 if [ -f "$(own hold)" ]; then
   [ -f "$(own stdout)" ] && head -1 "$(own stdout)"
-  while :; do sleep 0.1; done
+  echo x >> "$DIR/holding.log"
+  for ((i = 0; i < 300; i++)); do sleep 0.1; done
+  exit 99
 fi
 [ -f "$(own stdout)" ] && cat "$(own stdout)"
 [ -f "$(own kill)" ] && kill -KILL $$

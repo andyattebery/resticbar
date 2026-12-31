@@ -1,11 +1,10 @@
 import AppKit
-import UniformTypeIdentifiers
 import ResticBarCore
 import SwiftUI
 
-/// The path of the folder that is shown, as the Mac's own path control. Its items are made by hand: a backup's folders
-/// aren't files on this Mac. A click on one goes there. Too long, the middle folders are cut short, and the tooltip has
-/// the whole path.
+/// The path of the folder that is shown, and of the item that is selected, as the Mac's own path control. Its items are made by
+/// hand: what a backup has isn't on this Mac. A click on a folder goes there. Too long, the middle folders are cut short, and the
+/// tooltip has the whole path.
 struct PathBar: NSViewRepresentable {
     let parts: [FolderBrowser.PathPart]
     let go: (String) -> Void
@@ -37,19 +36,12 @@ struct PathBar: NSViewRepresentable {
         control.pathItems = parts.map { part in
             let item = NSPathControlItem()
             item.title = part.title
-            // The Mac's own picture of a folder, as Finder's path bar has it.
-            item.image = PathBar.folder
+            // The Mac's own pictures, as Finder's path bar has them.
+            item.image = FinderList.picture(of: part.title, isFolder: part.kind == .folder, size: 13)
             return item
         }
         control.toolTip = parts.map { $0.title }.joined(separator: " ▸ ")
     }
-
-    private static let folder: NSImage = {
-        // A copy: the list has the same picture at another size.
-        let image = NSWorkspace.shared.icon(for: .folder).copy() as? NSImage ?? NSImage()
-        image.size = NSSize(width: 13, height: 13)
-        return image
-    }()
 
     final class Coordinator: NSObject {
         var parts: [FolderBrowser.PathPart]
@@ -61,7 +53,7 @@ struct PathBar: NSViewRepresentable {
         }
 
         @objc func clicked(_ sender: NSPathControl) {
-            guard let item = sender.clickedPathItem, let index = sender.pathItems.firstIndex(of: item), parts.indices.contains(index) else { return }
+            guard let item = sender.clickedPathItem, let index = sender.pathItems.firstIndex(of: item), parts.indices.contains(index), parts[index].kind == .folder else { return }
             go(parts[index].path)
         }
     }

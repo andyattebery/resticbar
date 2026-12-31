@@ -24,7 +24,7 @@ public enum Commands {
         resticbar-helper checks               asks Healthchecks for the server's checks, and prints them as JSON
         resticbar-helper silence              one round of work on the silence of a pause
         resticbar-helper list <backup> <path>…       what is in these folders of a backup
-        resticbar-helper search <text> <backup>…     what has the text in its name, one backup after the other
+        resticbar-helper search <text> <backup>…     what has the text in its name, several backups at once
         resticbar-helper fetch <backup> <file> <size> <target>
                                               one file's content into a new file
         resticbar-helper restore check        says what the restore on its input, as JSON, would do
@@ -105,9 +105,9 @@ public enum Commands {
     }
 
     /// The commands that read a backup or restore from one. nil: a wrong call, and nothing was started.
-    /// `input` is read only by `restore`.
+    /// `input` is read only by `restore`. `width` says how many backups a search reads at once, by the memory that the first took.
     public static func backup(arguments: [String], input: () -> Data, locations: Locations, secrets: SecretStore, lines: LineWriter,
-                              cancellation: Cancellation, environment: [String: String]? = nil,
+                              cancellation: Cancellation, environment: [String: String]? = nil, width: (Int) -> Int = SearchWidth.of,
                               complain: @escaping (String) -> Void = toStderr) -> Int32? {
         guard let call = BackupCall(arguments: arguments) else { return nil }
         // Nobody reads: what is running is stopped.
@@ -128,7 +128,7 @@ public enum Commands {
         let code: Int32
         switch call {
         case .list(let backup, let paths): code = reading.list(backup: backup, paths: paths)
-        case .search(let text, let backups): code = reading.search(text: text, backups: backups)
+        case .search(let text, let backups): code = reading.search(text: text, backups: backups, width: width)
         case .fetch(let backup, let file, let size, let target): code = reading.fetch(backup: backup, file: file, size: size, target: target)
         case .restore(let writes):
             let run = RestoreRun(request: request!, session: session, locations: locations)
@@ -140,11 +140,15 @@ public enum Commands {
         return code == 0 && cancellation.isCancelled ? Outcome.exitCancelled : code
     }
 
-    /// The line on this process's stderr.
+    /// The line on this process's stderr. Several restics can have something to say at once, and each line comes whole.
     public static func toStderr(_ text: String) {
+        stderrLock.lock()
+        defer { stderrLock.unlock() }
         // Not with `FileHandle`, which ends the process when nobody reads any more.
         _ = LineWriter.write(Data((text + "\n").utf8), to: STDERR_FILENO)
     }
+
+    private static let stderrLock = NSLock()
 
     private static func access(_ secrets: SecretStore, complain: (String) -> Void) -> RepositoryAccess? {
         switch RepositoryAccess.read(from: secrets) {

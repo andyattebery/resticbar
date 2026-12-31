@@ -165,6 +165,157 @@ final class BackupReadingTests: XCTestCase {
         XCTAssertEqual(call.lines.last?.backup, two)
     }
 
+    // MARK: - a search of several backups
+
+    /// restic's answers by the backup that it is asked about, since several are asked at once. `more` is run before each answer,
+    /// with the backup as $B and the stand-in's folder as $D.
+    private func answerByBackup(_ found: [String: [String]], more: String = "") throws {
+        for (backup, matches) in found { try home.fake("found." + backup, answer([(backup, matches)])) }
+        try home.fake("find.run", """
+            D=$(dirname "$0"); B=""; P=""
+            for a in "$@"; do [ "$P" = --snapshot ] && B=$a; P=$a; done
+            \(more)
+            [ -f "$D/found.$B" ] && cat "$D/found.$B"
+            """)
+    }
+
+    private let five = ["0123abcd", "11111111", "22222222", "33333333", "44444444"]
+
+    /// The backups that restic was asked to search, in the order of its starts.
+    private var searchedBackups: [String] {
+        home.calls().filter { $0.hasPrefix("find ") }.map { $0.components(separatedBy: "--snapshot ")[1].components(separatedBy: " ")[0] }
+    }
+
+    /// The first alone, which says how much memory one takes, and then as many at once as that allows.
+    func testFiveBackupsThreeAtOnce() throws {
+        try answerByBackup(Dictionary(uniqueKeysWithValues: five.map { ($0, [match("/a/x of \($0)"), match("/a/x")]) }), more: """
+            touch "$D/running.$$"; ls "$D" | grep -c '^running' >> "$D/at-once.log"; sleep 0.4; rm "$D/running.$$"
+            """)
+        var peaks: [Int] = [], startedBeforeTheFirstEnded = 0
+        call.width = { peaks.append($0); return 3 }
+        call.onLine = { [home] in if $0.type == .searched, $0.backup == "0123abcd" { startedBeforeTheFirstEnded = home!.calls().count } }
+        XCTAssertEqual(call.run(["search", "x"] + five), 0, "\(call.complaints)")
+        XCTAssertEqual(startedBeforeTheFirstEnded, 1)
+        XCTAssertEqual(peaks.count, 1)
+        XCTAssertGreaterThan(peaks.first ?? 0, 0)
+        XCTAssertEqual(searchedBackups.first, five[0])
+        XCTAssertEqual(searchedBackups.sorted(), five)
+        // Every result has its own backup, and each backup is said to be searched once, after its results.
+        for backup in five {
+            let own = call.lines.filter { $0.backup == backup }
+            XCTAssertEqual(own.map { $0.type }, [.hit, .hit, .searched], backup)
+            XCTAssertEqual(own.first?.path, "/a/x of \(backup)")
+            XCTAssertEqual(own.last?.hits, 2)
+        }
+        let atOnce = try String(contentsOf: home.resticFolder.appendingPathComponent("at-once.log"), encoding: .utf8).split(separator: "\n").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        XCTAssertEqual(atOnce.max(), 3, "\(atOnce)")
+        XCTAssertEqual(home.given().count, 5)
+    }
+
+    /// No further one starts, the one that runs beside it goes to its end, and the helper ends with that failure's code.
+    func testOneThatFailsAmongSeveral() throws {
+        try answerByBackup(Dictionary(uniqueKeysWithValues: (five + ["55555555"]).map { ($0, [match("/a/x")]) }), more: """
+            if [ $B = 0123abcd ]; then echo "made-up trouble" >&2; echo 12 > "$D/exit.$PPID"; exit; fi
+            [ $B = 22222222 ] && sleep 0.6
+            """)
+        call.width = { _ in 2 }
+        XCTAssertEqual(call.run(["search", "x", "11111111", "0123abcd", "22222222", "33333333", "44444444"]), 12)
+        XCTAssertEqual(searchedBackups.sorted(), ["0123abcd", "11111111", "22222222"])
+        XCTAssertEqual(call.lines.filter { $0.type == .searched }.map { $0.backup }, ["11111111", "22222222"])
+        XCTAssertEqual(call.lines.filter { $0.type == .gone }.count, 0)
+        XCTAssertEqual(call.complaints, ["made-up trouble"])
+    }
+
+    /// The code is that of the first failure, whatever goes wrong after it.
+    func testTheFirstOfTwoFailuresCounts() throws {
+        try home.fake("snapshots.stdout", "[" + ["11111111", "22222222", "33333333"].map {
+            #"{"time":"2026-01-05T15:00:03-06:00","paths":["/a"],"hostname":"example-mac","id":"\#($0)","short_id":"\#($0)"}"#
+        }.joined(separator: ",") + "]")
+        try answerByBackup(["11111111": [match("/a/x")]], more: """
+            [ $B = 22222222 ] && { echo 12 > "$D/exit.$PPID"; exit; }
+            [ $B = 33333333 ] && { sleep 0.6; echo 10 > "$D/exit.$PPID"; exit; }
+            """)
+        call.width = { _ in 2 }
+        XCTAssertEqual(call.run(["search", "x", "11111111", "22222222", "33333333"]), 12)
+        XCTAssertEqual(searchedBackups.sorted(), ["11111111", "22222222", "33333333"])
+    }
+
+    /// One of those that run beside each other is gone: it is named, and the others are read to their end.
+    func testOneOfSeveralThatIsGone() throws {
+        try answerByBackup(Dictionary(uniqueKeysWithValues: five.map { ($0, [match("/a/x")]) }), more: """
+            [ $B = 22222222 ] && { echo 1 > "$D/exit.$PPID"; exit; }
+            """)
+        call.width = { _ in 2 }
+        XCTAssertEqual(call.run(["search", "x"] + five), 0, "\(call.complaints)")
+        XCTAssertEqual(call.lines.filter { $0.type == .gone }.map { $0.backup }, ["22222222"])
+        XCTAssertEqual(Set(call.lines.filter { $0.type == .searched }.map { $0.backup }), Set(five.filter { $0 != "22222222" }))
+        XCTAssertEqual(searchedBackups.sorted(), five)
+    }
+
+    /// Each restic that runs gets the signal, also after another one has ended, and no further one is started.
+    func testAStopWithThreeRunning() throws {
+        try answerByBackup([five[0]: [match("/a/x")], five[1]: [match("/a/x")]], more: #"[ $B = 11111111 ] && echo 0 > "$D/exit.$PPID""#)
+        call.width = { _ in 3 }
+        // From the first one's end on they wait for the signal, but for the second, which ends and makes room for the fifth.
+        call.onLine = { [home] in if $0.type == .searched { try? home!.fake("find.hold", "") } }
+        let cancellation = call.cancellation
+        DispatchQueue.global().async {
+            // Once all three wait for it: bash can drop a signal that comes earlier.
+            _ = eventually { self.home.calls().count == 5 && self.home.holding == 3 }
+            Thread.sleep(forTimeInterval: 0.1)
+            cancellation.cancel()
+        }
+        XCTAssertEqual(call.run(["search", "x"] + five + ["55555555"]), 130)
+        XCTAssertEqual(home.calls().filter { $0 == "INT" }.count, 3)
+        XCTAssertEqual(searchedBackups.count, 5)
+        XCTAssertEqual(call.lines.filter { $0.type == .searched }.map { $0.backup }, [five[0], five[1]])
+    }
+
+    /// Nobody reads any more while three run: the next one that finds something notices, and each of them is stopped.
+    func testAnAppThatIsGoneWhileThreeRun() throws {
+        // The first line has a match already, so one that waits for the signal has said something.
+        try home.fake("find.stdout", #"[{"matches":["# + match("/a/x") + ",\n" + match("/a/x2") + #"],"hits":2,"snapshot":"0123abcd"}]"# + "\n")
+        call.width = { _ in 3 }
+        call.onLine = { [home, call] in
+            guard $0.type == .searched else { return }
+            call!.isRead = false
+            try? home!.fake("find.hold", "")
+        }
+        // Once all three wait for the signal: bash can drop one that comes earlier.
+        call.onUnread = { [home] in
+            _ = eventually { home!.calls().count >= 4 && home!.holding >= 3 }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertEqual(call.run(["search", "x"] + five), 130)
+        XCTAssertTrue(call.cancellation.isCancelled)
+        XCTAssertEqual(home.calls().filter { $0 == "INT" }.count, 3)
+        XCTAssertEqual(searchedBackups.count, 4)
+    }
+
+    /// One that is gone says nothing of the memory: the next one runs alone too.
+    func testAFirstBackupThatIsGone() throws {
+        try answerByBackup(Dictionary(uniqueKeysWithValues: five.map { ($0, [match("/a/x")]) }), more: """
+            [ $B = 44444444 ] && { echo 1 > "$D/exit.$PPID"; exit; }
+            """)
+        var searchedWhenAsked: [Int] = []
+        call.width = { [call] _ in searchedWhenAsked.append(call!.lines.filter { $0.type == .searched }.count); return 3 }
+        XCTAssertEqual(call.run(["search", "x", "44444444", "0123abcd", "11111111", "22222222"]), 0)
+        XCTAssertEqual(call.lines.first?.type, .gone)
+        XCTAssertEqual(call.lines.first?.backup, "44444444")
+        XCTAssertEqual(searchedWhenAsked, [1])
+        XCTAssertEqual(call.lines.filter { $0.type == .searched }.count, 3)
+    }
+
+    /// A single backup asks for no width, and neither does a search whose only backup is gone.
+    func testOneBackupAsksForNoWidth() throws {
+        try home.fake("find.stdout", answer([(one, [match("/a/x")])]))
+        call.width = { _ in XCTFail("a width was asked for"); return 1 }
+        XCTAssertEqual(call.run(["search", "x", one]), 0)
+        try home.fake("find.exit", "1")
+        XCTAssertEqual(call.run(["search", "x", two]), 0)
+        XCTAssertEqual(call.lines.last?.type, .gone)
+    }
+
     /// After a cleanup a backup can be gone. restic ends then as after any other failure.
     func testABackupThatIsGoneIsNamedAndTheOthersAreRead() throws {
         try home.fake("find.1.stderr", fixture: "find-no-backup.stderr")
@@ -222,6 +373,31 @@ final class BackupReadingTests: XCTestCase {
         XCTAssertEqual(code, 130)
     }
 
+    /// Several restics can complain at once, and a line longer than a pipe takes in one piece still comes whole.
+    func testLinesOfSeveralOnStderrComeWhole() {
+        let standardError = dup(STDERR_FILENO)
+        var ends: [Int32] = [0, 0]
+        XCTAssertEqual(pipe(&ends), 0)
+        dup2(ends[1], STDERR_FILENO)
+        close(ends[1])
+        let read = DispatchGroup()
+        var text = Data()
+        read.enter()
+        DispatchQueue.global().async {
+            text = FileHandle(fileDescriptor: ends[0], closeOnDealloc: true).readDataToEndOfFile()
+            read.leave()
+        }
+        DispatchQueue.concurrentPerform(iterations: 8) { number in
+            for _ in 0..<60 { Commands.toStderr(String(repeating: "\(number)", count: 9000)) }
+        }
+        dup2(standardError, STDERR_FILENO)
+        close(standardError)
+        read.wait()
+        let lines = String(decoding: text, as: UTF8.self).split(separator: "\n")
+        XCTAssertEqual(lines.count, 480)
+        XCTAssertTrue(lines.allSatisfy { $0.count == 9000 && Set($0).count == 1 })
+    }
+
     /// The line that nobody reads can be the very last.
     func testTheLastLineCountsToo() throws {
         let target = home.root.path + "/fetched"
@@ -244,6 +420,17 @@ final class BackupReadingTests: XCTestCase {
         XCTAssertEqual(call.lines, [HelperLine(.fetched, path: target)])
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: target)), try fixtureData("dump.stdout"))
         XCTAssertEqual(FileLook.at(target).look?.mode, 0o600)
+    }
+
+    /// How far it is, at most twice a second, for the bar while a big file is on its way.
+    func testAFetchSaysHowFarItIs() throws {
+        let target = home.root.path + "/fetched"
+        try home.fake("dump.run", "printf 12345; sleep 0.7; printf 678; sleep 0.1; printf 9")
+        XCTAssertEqual(call.run(["fetch", one, "/a", "9", target]), 0)
+        XCTAssertEqual(call.lines.map { $0.type }, [.progress, .fetched])
+        XCTAssertEqual(call.lines.first?.bytes, 8)
+        XCTAssertEqual(call.lines.first?.totalBytes, 9)
+        XCTAssertEqual(try String(contentsOfFile: target, encoding: .utf8), "123456789")
     }
 
     func testAnotherSizeOrAFailureLeavesNoFile() throws {
@@ -315,13 +502,20 @@ final class HelperCall {
     var isRead = true
     let cancellation = Cancellation()
     var onLine: ((HelperLine) -> Void)?
+    /// Called before a line that nobody reads is given back as such.
+    var onUnread: (() -> Void)?
     var environment: [String: String]?
+    /// How many backups a search reads at once after the first. One, for the tests that go by the number of a call.
+    var width: (Int) -> Int = { _ in 1 }
 
     init(_ home: TestHome) { self.home = home }
 
     var writer: LineWriter {
         LineWriter { data in
-            guard self.isRead, let line = HelperLine(json: String(decoding: data, as: UTF8.self)) else { return false }
+            guard self.isRead, let line = HelperLine(json: String(decoding: data, as: UTF8.self)) else {
+                self.onUnread?()
+                return false
+            }
             self.lock.withLock { self.lines.append(line) }
             self.onLine?(line)
             return true
@@ -332,6 +526,6 @@ final class HelperCall {
 
     func run(_ arguments: [String], request: String = "") -> Int32? {
         Commands.backup(arguments: arguments, input: { Data(request.utf8) }, locations: home.locations, secrets: home.secrets, lines: writer,
-                        cancellation: cancellation, environment: environment, complain: complain)
+                        cancellation: cancellation, environment: environment, width: width, complain: complain)
     }
 }

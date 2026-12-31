@@ -108,11 +108,12 @@ public final class LineWriter {
     }
 }
 
-/// The one stop for a command that starts restic several times. It can be asked for from any thread.
+/// The one stop for a command that starts restic several times, or several at once. It can be asked for from any thread.
 public final class Cancellation {
     private let lock = NSLock()
     private var wanted = false
-    private var child: ChildProcess?
+    /// Every restic that runs now.
+    private var children: [ObjectIdentifier: ChildProcess] = [:]
 
     public init() {}
 
@@ -122,13 +123,13 @@ public final class Cancellation {
         return wanted
     }
 
-    /// The restic that runs now gets SIGINT, and no other is started.
+    /// Each restic that runs now gets SIGINT, and no other is started.
     public func cancel() {
         lock.lock()
         wanted = true
-        let running = child
+        let running = Array(children.values)
         lock.unlock()
-        running?.interrupt()
+        running.forEach { $0.interrupt() }
     }
 
     func run(_ process: ChildProcess, _ start: (ChildProcess) -> ChildProcess.End) -> ChildProcess.End {
@@ -137,11 +138,11 @@ public final class Cancellation {
             lock.unlock()
             return .exit(Outcome.exitCancelled)
         }
-        child = process
+        children[ObjectIdentifier(process)] = process
         lock.unlock()
         defer {
             lock.lock()
-            child = nil
+            children[ObjectIdentifier(process)] = nil
             lock.unlock()
         }
         return start(process)

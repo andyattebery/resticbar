@@ -6,14 +6,28 @@ public enum TimeText {
     private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
     /// A time's clock as the locale has it: "3:00 PM", or "15:00" where the locale's hours run to 23.
-    public static func clock(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+    public static func clock(_ date: Date, calendar: Calendar, locale: Locale) -> String { clockFormatter(calendar, locale).string(from: date) }
+
+    fileprivate static func clockFormatter(_ calendar: Calendar, _ locale: Locale) -> DateFormatter {
+        let formatter = plainFormatter(calendar, locale)
+        // The locale's own form for hour and minute: "j" is the hour as the locale counts it.
+        formatter.setLocalizedDateFormatFromTemplate("jm")
+        return formatter
+    }
+
+    fileprivate static func fullFormatter(_ calendar: Calendar, _ locale: Locale) -> DateFormatter {
+        let formatter = plainFormatter(calendar, locale)
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }
+
+    private static func plainFormatter(_ calendar: Calendar, _ locale: Locale) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.locale = locale
-        // The locale's own form for hour and minute: "j" is the hour as the locale counts it.
-        formatter.setLocalizedDateFormatFromTemplate("jm")
-        return formatter.string(from: date)
+        return formatter
     }
 
     /// "today 3:00 PM", "yesterday 3:00 PM", "Sunday 8:34 AM" for two to six days before, else the whole date.
@@ -43,15 +57,7 @@ public enum TimeText {
     }
 
     /// A whole date and its time as the locale writes them: "Jan 5, 2026 at 3:00 PM", or "5 Jan 2026 at 15:00".
-    public static func full(_ date: Date, calendar: Calendar, locale: Locale) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = locale
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
-    }
+    public static func full(_ date: Date, calendar: Calendar, locale: Locale) -> String { fullFormatter(calendar, locale).string(from: date) }
 
     /// restic's seconds remaining, as "about 3 minutes left".
     public static func timeLeft(seconds: Int) -> String {
@@ -77,6 +83,11 @@ public enum TimeText {
         return String(format: "%.1f %@", value, units[unit - 1])
     }
 
+    /// A file's size in a list, in the form that Finder's list has: "31 KB", "1.3 MB", "1.23 GB", and "Zero bytes".
+    public static func fileSize(_ bytes: Int) -> String {
+        bytes == 0 ? "Zero bytes" : ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
     /// restic's share done, from 0 to 1, as a whole percentage, rounded down. 0.29 is 29, though 0.29 * 100 is a hair less.
     public static func percent(_ share: Double) -> Int {
         guard share.isFinite else { return 0 }
@@ -89,5 +100,26 @@ public enum TimeText {
         calendar.timeZone = zone
         let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         return String(format: "%04d-%02d-%02d %02d:%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0)
+    }
+}
+
+/// The dates in a list, in the form that Finder's list has: "Today at 3:00 PM", "Yesterday at 3:00 PM", else the whole date. They
+/// are made when a row is drawn, with one formatter of each kind for a whole list.
+public final class ListDates {
+    private let calendar: Calendar
+    private let clock: DateFormatter, full: DateFormatter
+
+    public init(calendar: Calendar, locale: Locale) {
+        self.calendar = calendar
+        clock = TimeText.clockFormatter(calendar, locale)
+        full = TimeText.fullFormatter(calendar, locale)
+    }
+
+    public func text(_ date: Date, now: Date) -> String {
+        // By the calendar's days: one can have 23 hours, and begin at one o'clock.
+        for (days, word) in [(0, "Today"), (-1, "Yesterday"), (1, "Tomorrow")] {
+            if let day = calendar.date(byAdding: .day, value: days, to: now), calendar.isDate(date, inSameDayAs: day) { return word + " at " + clock.string(from: date) }
+        }
+        return full.string(from: date)
     }
 }

@@ -64,6 +64,9 @@ public enum HelperAnswer: Equatable {
     // MARK: - what the helper is started with
 
     public static func list(backup: String, paths: [String]) -> [String] { ["list", backup] + paths }
+    public static func search(text: String, backups: [String]) -> [String] { ["search", text] + backups }
+    /// `size` is what the backup's listing says. `target` is a new file.
+    public static func fetch(backup: String, file: String, size: Int, target: String) -> [String] { ["fetch", backup, file, String(size), target] }
     public static let restoreCheck = ["restore", "check"]
     public static let restoreWrite = ["restore", "write"]
     public static let restoreLook = ["restore", "look"]

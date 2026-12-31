@@ -92,8 +92,13 @@ final class TestHome {
     }
 
     /// What the stand-in was called with, one entry for each call.
-    func calls() -> [String] {
-        let text = (try? String(contentsOf: resticFolder.appendingPathComponent("calls.log"), encoding: .utf8)) ?? ""
+    func calls() -> [String] { noted("calls.log") }
+
+    /// How many calls have begun to wait for a signal so far.
+    var holding: Int { noted("holding.log").count }
+
+    private func noted(_ name: String) -> [String] {
+        let text = (try? String(contentsOf: resticFolder.appendingPathComponent(name), encoding: .utf8)) ?? ""
         return text.split(separator: "\n").map(String.init)
     }
 

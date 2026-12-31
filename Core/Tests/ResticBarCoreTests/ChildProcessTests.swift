@@ -44,6 +44,20 @@ final class ChildProcessTests: XCTestCase {
         XCTAssertEqual(result.err, ["two"])
     }
 
+    /// What the program took at most is how a search knows how many fit at once.
+    func testThePeakOfItsMemory() {
+        func peak(_ command: String) -> Int {
+            let child = ChildProcess(executable: "/bin/bash", arguments: ["-c", command])
+            XCTAssertEqual(child.peakMemory, 0, "nothing is known before the end")
+            XCTAssertEqual(child.run(onStdout: { _ in }, onStderr: { _ in }), .exit(0))
+            return child.peakMemory
+        }
+        let small = peak("true"), big = peak("printf -v text '%50000000s' ''")
+        XCTAssertGreaterThan(small, 100_000)
+        XCTAssertLessThan(small, 30_000_000)
+        XCTAssertGreaterThan(big, small + 40_000_000)
+    }
+
     /// Each secret comes whole, and then the end: the program that reads it doesn't wait for more.
     func testTheTwoSecretsComeInDescriptors3And4() {
         let result = run(shell("cat /dev/fd/3; echo; cat /dev/fd/4; echo; cat", access: access))

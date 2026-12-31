@@ -68,6 +68,58 @@ final class TimeTextTests: XCTestCase {
         XCTAssertEqual(TimeText.full(time, calendar: utcCalendar, locale: Locale(components: parts)), "Jan 5, 2026 at 21:00")
     }
 
+    /// A date in a list, as Finder's list has it. The days are the calendar's, and not 24 hours.
+    func testADateInAList() {
+        let dates = ListDates(calendar: utcCalendar, locale: twelve), now = at("2026-01-05T21:00:03Z")
+        let rows = [
+            ("2026-01-05T15:00:00Z", "Today at 3:00 PM"), ("2026-01-05T00:00:00Z", "Today at 12:00 AM"), ("2026-01-05T23:59:59Z", "Today at 11:59 PM"),
+            ("2026-01-04T23:59:59Z", "Yesterday at 11:59 PM"), ("2026-01-04T00:00:00Z", "Yesterday at 12:00 AM"), ("2026-01-03T23:59:59Z", "Jan 3, 2026 at 11:59 PM"),
+            ("2026-01-06T00:00:00Z", "Tomorrow at 12:00 AM"), ("2026-01-07T00:00:00Z", "Jan 7, 2026 at 12:00 AM"), ("2025-01-05T15:00:00Z", "Jan 5, 2025 at 3:00 PM"),
+        ]
+        for (time, text) in rows { XCTAssertEqual(plain(dates.text(at(time), now: now)), text, time) }
+        // What was today is yesterday once the next day has begun: the text is made when a row is drawn.
+        XCTAssertEqual(plain(dates.text(at("2026-01-05T15:00:00Z"), now: at("2026-01-06T00:00:00Z"))), "Yesterday at 3:00 PM")
+        // The clock is the locale's, and the day begins in the calendar's zone.
+        XCTAssertEqual(ListDates(calendar: utcCalendar, locale: twentyFour).text(at("2026-01-05T15:00:00Z"), now: now), "Today at 15:00")
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let there = ListDates(calendar: tokyo, locale: twentyFour)
+        XCTAssertEqual(["2026-01-05T15:00:00Z", "2026-01-05T14:59:00Z"].map { there.text(at($0), now: now) }, ["Today at 00:00", "Yesterday at 23:59"])
+        // Cairo's April 24 begins at one o'clock and has 23 hours.
+        var cairo = Calendar(identifier: .gregorian)
+        cairo.timeZone = TimeZone(identifier: "Africa/Cairo")!
+        let spring = ListDates(calendar: cairo, locale: twentyFour)
+        XCTAssertEqual(["2026-04-23T06:00:00Z", "2026-04-24T06:00:00Z", "2026-04-25T06:00:00Z"].map { spring.text(at($0), now: at("2026-04-24T08:00:00Z")) },
+                       ["Yesterday at 08:00", "Today at 09:00", "Tomorrow at 09:00"])
+    }
+
+    /// The same words as macOS's own formatter has, which Finder asks. That one knows no other time than the Mac's.
+    func testADateInAListIsAsMacOSHasIt() {
+        let now = Date()
+        for locale in [twelve, twentyFour] {
+            let theirs = DateFormatter()
+            theirs.locale = locale
+            theirs.dateStyle = .medium
+            theirs.timeStyle = .short
+            theirs.doesRelativeDateFormatting = true
+            for days in -3...3 {
+                let time = Calendar.current.date(byAdding: .day, value: days, to: now)!
+                XCTAssertEqual(ListDates(calendar: .current, locale: locale).text(time, now: now), theirs.string(from: time))
+            }
+        }
+    }
+
+    /// A size in a list, as Finder's list has it: whole kilobytes, one decimal from a megabyte on, two from a gigabyte on, and no
+    /// zeros at the end.
+    func testASizeInAList() {
+        let rows = [
+            (0, "Zero bytes"), (1, "1 byte"), (2, "2 bytes"), (999, "999 bytes"), (1000, "1 KB"), (1499, "1 KB"), (1500, "2 KB"), (31_000, "31 KB"), (999_499, "999 KB"),
+            (999_500, "1 MB"), (1_250_000, "1.3 MB"), (10_000_000, "10 MB"), (461_300_000, "461.3 MB"), (1_234_567_890, "1.23 GB"), (2_000_000_000_000, "2 TB"),
+        ]
+        let point = Locale.current.decimalSeparator ?? "."
+        for (bytes, text) in rows { XCTAssertEqual(TimeText.fileSize(bytes).replacingOccurrences(of: point, with: "."), text) }
+    }
+
     func testTheTimeLeft() {
         let rows: [(Int, String)] = [
             (0, "less than a minute left"), (59, "less than a minute left"), (60, "about 1 minute left"),

@@ -44,6 +44,9 @@ final class HelperAnswerTests: XCTestCase {
     func testTheArguments() throws {
         XCTAssertEqual(HelperAnswer.list(backup: "0123abcd", paths: ["/a", "/a/b c"]), ["list", "0123abcd", "/a", "/a/b c"])
         XCTAssertEqual(BackupCall(arguments: HelperAnswer.list(backup: "0123abcd", paths: ["/a"])), .list(backup: "0123abcd", paths: ["/a"]))
+        XCTAssertEqual(BackupCall(arguments: HelperAnswer.search(text: "-a b", backups: ["0123abcd", "4567abcd"])), .search(text: "-a b", backups: ["0123abcd", "4567abcd"]))
+        XCTAssertEqual(BackupCall(arguments: HelperAnswer.fetch(backup: "0123abcd", file: "/a/b c", size: 0, target: "/t/b c")),
+                       .fetch(backup: "0123abcd", file: "/a/b c", size: 0, target: "/t/b c"))
         XCTAssertEqual(BackupCall(arguments: HelperAnswer.restoreCheck), .restore(writes: false))
         XCTAssertEqual(BackupCall(arguments: HelperAnswer.restoreWrite), .restore(writes: true))
         XCTAssertEqual(BackupCall(arguments: HelperAnswer.restoreLook), .restoreLook)
