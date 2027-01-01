@@ -108,7 +108,7 @@ public enum Commands {
     /// `input` is read only by `restore`. `width` says how many backups a search reads at once, by the memory that the first took.
     public static func backup(arguments: [String], input: () -> Data, locations: Locations, secrets: SecretStore, lines: LineWriter,
                               cancellation: Cancellation, environment: [String: String]? = nil, width: (Int) -> Int = SearchWidth.of,
-                              complain: @escaping (String) -> Void = toStderr) -> Int32? {
+                              clock: @escaping () -> Date = Date.init, complain: @escaping (String) -> Void = toStderr) -> Int32? {
         guard let call = BackupCall(arguments: arguments) else { return nil }
         // Nobody reads: what is running is stopped.
         lines.onGone = { cancellation.cancel() }
@@ -129,7 +129,7 @@ public enum Commands {
         switch call {
         case .list(let backup, let paths): code = reading.list(backup: backup, paths: paths)
         case .search(let text, let backups): code = reading.search(text: text, backups: backups, width: width)
-        case .fetch(let backup, let file, let size, let target): code = reading.fetch(backup: backup, file: file, size: size, target: target)
+        case .fetch(let backup, let file, let size, let target): code = reading.fetch(backup: backup, file: file, size: size, target: target, clock: clock)
         case .restore(let writes):
             let run = RestoreRun(request: request!, session: session, locations: locations)
             return writes ? run.write() : run.check()

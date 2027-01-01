@@ -512,8 +512,52 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertTrue(browser.showsResults)
     }
 
-    /// A click on a backup shows its folders, and Back the results. That holds for the backup that is beneath them too.
-    func testAClickOnABackupFromTheResults() {
+    /// Another backup was clicked, and before its folder is there the owner goes on: the click isn't lost, the move is made in that backup.
+    func testAMoveWhileAnotherBackupIsOnItsWay() {
+        let moves: [(String, String, (inout FolderBrowser) -> FolderBrowser.Request?)] = [
+            ("Back", home, { $0.goBack() }), ("Enclosing Folder", home + "/Projects", { $0.goUp() }),
+            ("a double-click", home + "/Projects/notes/drafts", { $0.go(to: self.home + "/Projects/notes/drafts") })
+        ]
+        for (name, folder, move) in moves {
+            var browser = browserAtNotes()
+            XCTAssertNotNil(browser.pick(target(two)))
+            // The same once more before that is there: still in that backup.
+            _ = move(&browser)
+            let request = move(&browser)
+            XCTAssertEqual(request?.backup, two, name)
+            XCTAssertEqual(browser.shown, home + "/Projects/notes", name)
+            answer(&browser, request, from: tree)
+            XCTAssertEqual(browser.target?.backup, two, name)
+            XCTAssertEqual(browser.shown, folder, name)
+        }
+        var ahead = browserAtNotes()
+        XCTAssertNil(ahead.goBack())
+        XCTAssertNotNil(ahead.pick(target(two)))
+        answer(&ahead, ahead.goForward(), from: tree)
+        XCTAssertEqual(ahead.target?.backup, two)
+        XCTAssertEqual(ahead.shown, home + "/Projects/notes")
+        XCTAssertTrue(ahead.canGoBack)
+        // Another set's backup doesn't have the folder: its top.
+        let containers = [home + "/Library/Containers": [WindowTest.item(home + "/Library/Containers/app", .folder)]]
+        var set = browserAtNotes()
+        XCTAssertNotNil(set.pick(target(other, section: "set:containers", root: home + "/Library/Containers", title: "Containers")))
+        answer(&set, set.goBack(), from: containers)
+        XCTAssertEqual(set.target?.backup, other)
+        XCTAssertEqual(set.shown, home + "/Library/Containers")
+        XCTAssertNil(set.note)
+        XCTAssertFalse(set.canGoBack)
+        XCTAssertFalse(set.canGoForward)
+        // An opened folder comes along, as with the click alone.
+        var open = browserAtNotes()
+        answer(&open, open.open(home + "/Projects/notes/drafts"), from: tree)
+        XCTAssertNil(open.goUp())
+        XCTAssertNotNil(open.pick(target(two)))
+        XCTAssertEqual(open.goBack()?.paths, [home + "/Projects/notes", home + "/Projects", home, home + "/Projects/notes/drafts"])
+    }
+
+    /// Another backup's folder takes the results' place, as when the backup of a folder that was asked for from them is gone, and Back leads
+    /// to the results. That holds for the backup that is beneath them too.
+    func testAnotherBackupsFolderFromTheResults() {
         var browser = browserAtNotes()
         browser.showResults()
         XCTAssertNil(browser.pick(target(one)))

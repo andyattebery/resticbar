@@ -17,11 +17,12 @@ final class BackupsFlowSearchTests: XCTestCase {
         flow.listed(snapshots ?? self.snapshots, settings: WindowTest.settings, now: now, calendar: WindowTest.calendar, locale: WindowTest.locale)
     }
 
-    /// Answers a step as the helper would: every asked folder is there, with a folder and two files in it.
+    /// Answers a step as the helper would: every asked folder is there, but for those that the backup lacks, with a folder and two files in it.
     @discardableResult
-    private func answer(_ flow: inout BackupsFlow, _ step: BackupsFlow.Step) -> BackupsFlow.Step {
+    private func answer(_ flow: inout BackupsFlow, _ step: BackupsFlow.Step, lacks: Set<String> = []) -> BackupsFlow.Step {
         guard case .ask(let request) = step else { return step }
-        let lines = request.paths.flatMap { [WindowTest.item($0, .folder), WindowTest.item($0 + "/sub", .folder), WindowTest.item($0 + "/a.txt"), WindowTest.item($0 + "/budget.txt", size: 9)] }
+        let lines = request.paths.filter { !lacks.contains($0) }
+            .flatMap { [WindowTest.item($0, .folder), WindowTest.item($0 + "/sub", .folder), WindowTest.item($0 + "/a.txt"), WindowTest.item($0 + "/budget.txt", size: 9)] }.filter { !lacks.contains($0.path ?? "") }
         return flow.took(FolderListing.read(lines, backup: request.backup, asked: request.paths, disk: FakeDisk()))
     }
 
@@ -59,7 +60,7 @@ final class BackupsFlowSearchTests: XCTestCase {
     /// A search of all backups: two have one version of a file, the oldest has another one, all have a folder, and one has a link.
     private func withResults(_ scope: BackupSearch.Scope = .all) -> BackupsFlow {
         var flow = opened()
-        XCTAssertEqual(flow.typed("budget"), .nothing)
+        XCTAssertNil(flow.typed("budget"))
         _ = flow.searchNow(home: home)
         if scope == .all { _ = flow.choose(.all, home: home) }
         found(&flow, hit("/sub/budget.txt", [new, mid], size: 9) + hit("/sub/budget.txt", [old], size: 7) + hit("/budgets", [new, mid, old], .folder) + hit("/budget link", [mid], .link)
@@ -71,6 +72,22 @@ final class BackupsFlowSearchTests: XCTestCase {
         _ = flow.typed(text)
         _ = flow.searchNow(home: home)
         _ = flow.choose(.all, home: home)
+    }
+
+    /// What the window does with a click on a backup: what it asks for the folders, and for the search.
+    private func click(_ flow: inout BackupsFlow, _ backup: String) -> (folders: BackupsFlow.Step, search: BackupsFlow.SearchStep) {
+        (flow.pick(row: row(flow, backup)), flow.searchThePicked(home: home))
+    }
+
+    /// The ways out of the results that lead back to the folder from before the search.
+    private enum WayOut: CaseIterable { case emptyField, esc, back }
+
+    private func leave(_ flow: inout BackupsFlow, by way: WayOut) -> BackupsFlow.Step {
+        switch way {
+        case .emptyField: return flow.typed("") ?? .nothing
+        case .esc: return flow.leaveResults()
+        case .back: return flow.goBack()
+        }
     }
 
     /// The backups that the sidebar has, by its rows.
@@ -97,7 +114,7 @@ final class BackupsFlowSearchTests: XCTestCase {
     /// As in Finder: where to look is a choice only once something was searched for.
     func testSomethingIsTypedAndReturnIsNotPressed() {
         var flow = opened()
-        XCTAssertEqual(flow.typed("budget"), .nothing)
+        XCTAssertNil(flow.typed("budget"))
         XCTAssertNil(flow.scopeBar)
         XCTAssertNil(flow.search)
         XCTAssertFalse(flow.showsResults)
@@ -116,9 +133,9 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(subtitle(flow), "Home, " + time(new))
         XCTAssertFalse(flow.showsFacts(reportOf: nil))
         XCTAssertNil(flow.emptyWords(isAsking: false))
-        // The sidebar has every backup, and none shows as picked.
+        // The sidebar has every backup, and the one that is searched shows as picked.
         XCTAssertEqual(listedInTheSidebar(flow), [new, mid, old, containers])
-        XCTAssertNil(flow.pickedRow)
+        XCTAssertEqual(flow.pickedRow, row(flow, new))
         found(&flow, hit("/sub/budget.txt", [new]))
         XCTAssertEqual(flow.results.map { $0.name }, ["budget.txt"])
         found(&flow, [searched(new)], ended: .done)
@@ -193,7 +210,7 @@ final class BackupsFlowSearchTests: XCTestCase {
 
     func testTheTextIsChangedAndReturnIsNotPressed() {
         var flow = withResults()
-        XCTAssertEqual(flow.typed("budge"), .nothing)
+        XCTAssertNil(flow.typed("budge"))
         XCTAssertTrue(flow.showsResults)
         XCTAssertEqual(flow.results.count, 2)
         XCTAssertEqual(flow.search?.text, "budget")
@@ -233,15 +250,21 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(listedInTheSidebar(flow), [new, mid, old])
         XCTAssertEqual(flow.pickedRow, row(flow, mid))
         XCTAssertEqual(flow.resultSelection, [home + "/sub/budget.txt"])
-        // With the results of one backup a click on any leads to its folders. What was read before shows at once.
+        // The same from the results of one backup. In a folder a click on a backup is as without a search, and Back leads to the results.
         var one = withResults(.thisBackup)
-        XCTAssertEqual(one.pick(row: row(one, new)), .shown)
+        answer(&one, one.openResult(home + "/budgets"))
         XCTAssertFalse(one.showsResults)
         XCTAssertFalse(one.searchesUnseen, "it is over")
+        let other = click(&one, mid)
+        XCTAssertEqual(other.search, .nothing)
+        answer(&one, other.folders)
+        XCTAssertFalse(one.showsResults)
+        XCTAssertEqual(one.picked?.id, mid)
         XCTAssertEqual(one.goForward(), .shown)
         XCTAssertFalse(one.showsResults, "nothing was ahead")
         XCTAssertEqual(one.goBack(), .shown)
         XCTAssertTrue(one.showsResults)
+        XCTAssertEqual(one.pickedRow, row(one, new))
     }
 
     func testARestoresPageIsLookedAtMeanwhile() {
@@ -252,6 +275,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertNil(flow.scopeBar)
         XCTAssertFalse(flow.searchesUnseen, "the page has no path and no spinner beside it")
         XCTAssertFalse(flow.showsResults)
+        XCTAssertNil(flow.pickedRow, "the page isn't about a backup")
         XCTAssertTrue(flow.search?.isRunning ?? false)
         XCTAssertNil(flow.emptyWords(isAsking: false))
         XCTAssertEqual(flow.escape(isAsking: true), .closeReport)
@@ -259,19 +283,20 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.searchNow(home: home), .shown)
         XCTAssertFalse(flow.showsReport)
         XCTAssertTrue(flow.showsResults)
-        // A click on a backup leaves the page and the results.
+        // A click on the backup that is searched leaves the page, and the search goes on.
         flow.showsReport = true
-        XCTAssertEqual(flow.pick(row: row(flow, new)), .shown)
+        let back = click(&flow, new)
+        XCTAssertEqual(back.folders, .shown)
+        XCTAssertEqual(back.search, .nothing)
         XCTAssertFalse(flow.showsReport)
-        XCTAssertFalse(flow.showsResults)
-        // Over the results of a search of all the page has every backup beside it, and a click on one shows its folders.
-        var all = withResults()
-        all.showsReport = true
-        XCTAssertEqual(all.shownSidebar, all.sidebar)
-        XCTAssertNil(all.pickedRow)
-        answer(&all, all.pick(row: row(all, containers)))
-        XCTAssertFalse(all.showsReport || all.showsResults)
-        XCTAssertEqual(all.picked?.id, containers)
+        XCTAssertTrue(flow.showsResults)
+        XCTAssertTrue(flow.search?.isRunning ?? false)
+        XCTAssertEqual(flow.pickedRow, row(flow, new))
+        // One on another backup searches that one, as without the page.
+        flow.showsReport = true
+        XCTAssertEqual(click(&flow, mid).search, .search(text: "budget", backups: [mid]))
+        XCTAssertFalse(flow.showsReport)
+        XCTAssertTrue(flow.showsResults)
     }
 
     /// The total stays as it was. Return on the same text searches the new one too, and nothing else again.
@@ -386,13 +411,25 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.folderNotes.first?.hasSuffix("This is the one nearest in time."), true)
     }
 
+    /// A folder was double-clicked, and its backup is gone by the next list: the nearest one's folder shows, and Back leads to the results.
+    func testTheBackupOfAFolderOnItsWayIsGone() {
+        var flow = withResults()
+        XCTAssertNotEqual(flow.openResult(home + "/budgets"), .shown)
+        answer(&flow, listed(&flow, snapshots.filter { $0.id != new }))
+        XCTAssertFalse(flow.showsResults)
+        XCTAssertEqual(flow.picked?.id, mid)
+        XCTAssertEqual(flow.folderNotes.count, 1)
+        XCTAssertEqual(flow.goBack(), .shown)
+        XCTAssertTrue(flow.showsResults)
+    }
+
     // MARK: - the field
 
     /// An empty field ends the search, and what was found is kept for the same text, with the choice that it was found with.
     func testTheFieldIsEmptied() {
         var flow = withResults()
         _ = flow.pick(row: row(flow, old))
-        XCTAssertEqual(flow.typed(""), .stop)
+        XCTAssertEqual(flow.typed(""), .shown)
         XCTAssertNil(flow.scopeBar)
         XCTAssertFalse(flow.showsResults)
         XCTAssertFalse(flow.canGoBack)
@@ -410,7 +447,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         var running = opened()
         searchAll(&running)
         found(&running, [searched(new)])
-        XCTAssertEqual(running.typed(""), .stop)
+        XCTAssertEqual(running.typed(""), .shown)
         _ = running.typed("budget")
         XCTAssertEqual(running.searchNow(home: home), .search(text: "budget", backups: [mid, old]))
     }
@@ -449,6 +486,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         // its place.
         var last = withResults()
         _ = last.choose(.thisBackup, home: home)
+        answer(&last, last.leaveResults())
         answer(&last, last.pick(row: row(last, mid)))
         XCTAssertEqual(last.searchNow(home: home), .search(text: "budget", backups: [mid]))
     }
@@ -478,6 +516,7 @@ final class BackupsFlowSearchTests: XCTestCase {
     /// The same text in another backup is another search.
     func testTheSameTextInAnotherBackup() {
         var flow = withResults(.thisBackup)
+        answer(&flow, flow.leaveResults())
         answer(&flow, flow.pick(row: row(flow, mid)))
         XCTAssertEqual(flow.searchNow(home: home), .search(text: "budget", backups: [mid]))
         XCTAssertEqual(flow.results, [])
@@ -522,20 +561,17 @@ final class BackupsFlowSearchTests: XCTestCase {
         }
     }
 
-    /// Return is the last word: a backup that was clicked over the results, and isn't there yet, is the one that is searched, and
-    /// its folder comes beneath the new results.
+    /// Return is the last word: a backup that was clicked, and isn't there yet, is the one that is searched, and its folder comes
+    /// beneath the new results.
     func testReturnWhileAClickedBackupIsOnItsWay() {
+        // Over results the click has searched it already.
         var flow = withResults(.thisBackup)
-        let click = flow.pick(row: flow.sidebar.row(of: mid))
-        XCTAssertEqual(flow.pickedRow, flow.sidebar.row(of: mid))
-        XCTAssertEqual(flow.searchNow(home: home), .search(text: "budget", backups: [mid]))
+        _ = click(&flow, mid)
+        XCTAssertEqual(flow.searchNow(home: home), .shown)
         XCTAssertEqual(subtitle(flow), "Home, " + time(mid))
-        answer(&flow, click)
-        XCTAssertTrue(flow.showsResults)
-        XCTAssertEqual(flow.picked?.id, mid)
         found(&flow, hit("/budget.txt", [mid]) + [searched(mid)], ended: .done)
         XCTAssertEqual(flow.results.count, 1)
-        // The same from a folder: Esc leads to the backup that was clicked.
+        // From a folder: Esc leads to the backup that was clicked.
         var folder = opened()
         let other = folder.pick(row: folder.sidebar.row(of: old))
         _ = folder.typed("budget")
@@ -545,14 +581,15 @@ final class BackupsFlowSearchTests: XCTestCase {
         answer(&folder, folder.leaveResults())
         XCTAssertFalse(folder.showsResults)
         XCTAssertEqual(folder.picked?.id, old)
-        // The one that was clicked is gone by the next list: the nearest comes in its place, beneath the results too.
+        // The one that was clicked is gone by the next list: the one from before it stays.
         var gone = opened()
         _ = gone.pick(row: gone.sidebar.row(of: old))
         _ = gone.typed("budget")
         _ = gone.searchNow(home: home)
         answer(&gone, listed(&gone, snapshots.filter { $0.id != old }))
         XCTAssertTrue(gone.showsResults)
-        XCTAssertEqual(gone.picked?.id, mid)
+        XCTAssertEqual(gone.leaveResults(), .shown)
+        XCTAssertEqual(gone.picked?.id, new)
         // A folder that was double-clicked is on its way, and all backups are searched: it takes nothing off the screen either.
         var all = withResults()
         let opening = all.openResult(home + "/budgets")
@@ -562,7 +599,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertTrue(all.showsResults)
         XCTAssertFalse(all.canGoForward)
         answer(&all, all.goBack())
-        XCTAssertFalse(all.showsResults, "what came beneath them is no place that was gone to")
+        XCTAssertFalse(all.showsResults, "nor is it a place that was gone to")
     }
 
     /// Return before the list of the backups is read: the search begins once it is, for the text that Return was pressed with.
@@ -606,10 +643,12 @@ final class BackupsFlowSearchTests: XCTestCase {
     /// Beneath the title of a search of one backup is that backup, not the one beneath the results. Once it is gone nothing is.
     func testTheBackupBeneathTheTitleIsTheOneThatWasSearched() {
         var flow = withResults(.thisBackup)
-        answer(&flow, flow.pick(row: flow.sidebar.row(of: mid)))
-        XCTAssertEqual(flow.goBack(), .shown)
+        answer(&flow, flow.leaveResults())
+        answer(&flow, flow.pick(row: row(flow, mid)))
+        XCTAssertEqual(flow.goForward(), .shown)
         XCTAssertEqual(flow.picked?.id, mid)
         XCTAssertEqual(subtitle(flow), "Home, " + time(new))
+        XCTAssertEqual(flow.pickedRow, row(flow, new))
         _ = listed(&flow, snapshots.filter { $0.id != new })
         XCTAssertEqual(subtitle(flow), "")
     }
@@ -625,6 +664,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.searchNow(home: home), .search(text: "budget", backups: [mid]))
         XCTAssertTrue(flow.showsResults)
         XCTAssertFalse(flow.canGoBack)
+        XCTAssertTrue(flow.browser.isWaiting, "the first folder of all is read on beneath them")
         answer(&flow, click)
         XCTAssertTrue(flow.showsResults)
         XCTAssertEqual(flow.picked?.id, mid)
@@ -662,13 +702,15 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(unread.searchNow(home: home), .search(text: "budget", backups: [new]))
         XCTAssertEqual(unread.scopeBar?.allTitle, "All Home Backups")
         XCTAssertEqual(title(unread), "Searching “Home”")
-        // Its results are a place like any other once a folder is there: Back leads to them.
-        answer(&unread, unread.pick(row: unread.sidebar.row(of: mid)))
-        XCTAssertFalse(unread.showsResults)
-        XCTAssertTrue(unread.canGoBack)
-        XCTAssertEqual(unread.goBack(), .shown)
-        XCTAssertTrue(unread.showsResults)
+        // A click on another backup: nothing lies beneath the results, and the way out asks for that one's folder, the first of all.
+        _ = self.click(&unread, mid)
         XCTAssertFalse(unread.canGoBack)
+        answer(&unread, unread.leaveResults())
+        XCTAssertFalse(unread.showsResults)
+        XCTAssertEqual(title(unread), "Home")
+        XCTAssertEqual(unread.picked?.id, mid)
+        XCTAssertEqual(unread.goForward(), .shown)
+        XCTAssertTrue(unread.showsResults)
         // The backup that was shown is gone, and the next one couldn't be read: the search stays with the set that was shown.
         var other = opened()
         answer(&other, other.pick(row: other.sidebar.row(of: containers)))
@@ -791,7 +833,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.choose(.thisBackup, home: home), .search(text: "budget", backups: [old]))
         XCTAssertEqual(subtitle(flow), "Home, " + time(old))
         XCTAssertEqual(flow.shownSidebar, flow.sidebar)
-        XCTAssertNil(flow.pickedRow)
+        XCTAssertEqual(flow.pickedRow, row(flow, old))
         found(&flow, hit("/sub/budget.txt", [old], size: 7) + [searched(old)], ended: .done)
         XCTAssertEqual(flow.choose(.all, home: home), .stop)
         XCTAssertEqual(flow.scopeBar?.scope, .all)
@@ -909,6 +951,19 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.pickedRow, row(flow, old))
     }
 
+    /// The same in a search of one backup: the other one is searched.
+    func testAClickInASearchOfOneWhileAFolderIsOnItsWay() {
+        var flow = withResults(.thisBackup)
+        let opening = flow.openResult(home + "/budgets")
+        XCTAssertNotEqual(opening, .shown)
+        let step = click(&flow, mid)
+        XCTAssertEqual(step.search, .search(text: "budget", backups: [mid]))
+        XCTAssertFalse(flow.browser.isWaiting)
+        answer(&flow, opening)
+        XCTAssertTrue(flow.showsResults)
+        XCTAssertEqual(flow.pickedRow, row(flow, mid))
+    }
+
     /// Then Esc: the folder from before the search, in the backup that it was shown in. The one that was double-clicked is forgotten.
     func testEscAfterAFolderThatWasForgotten() {
         var flow = withResults()
@@ -947,10 +1002,12 @@ final class BackupsFlowSearchTests: XCTestCase {
         let file = home + "/sub/budget.txt"
         // One backup after the other, by Return.
         var one = withResults(.thisBackup)
+        answer(&one, one.leaveResults())
         answer(&one, one.pick(row: row(one, mid)))
         _ = one.searchNow(home: home)
         found(&one, hit("/sub/budget.txt", [mid], size: 9) + [searched(mid)], ended: .done)
         one.selectResults([file])
+        answer(&one, one.leaveResults())
         answer(&one, one.pick(row: row(one, new)))
         XCTAssertEqual(one.searchNow(home: home), .stop)
         XCTAssertEqual(subtitle(one), "Home, " + time(new))
@@ -961,8 +1018,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         var all = withResults()
         _ = all.pick(row: row(all, old))
         _ = all.choose(.thisBackup, home: home)
-        answer(&all, all.pick(row: row(all, mid)))
-        _ = all.searchNow(home: home)
+        _ = click(&all, mid)
         found(&all, hit("/sub/budget.txt", [mid], size: 9) + [searched(mid)], ended: .done)
         all.selectResults([file])
         XCTAssertEqual(all.choose(.all, home: home), .stop)
@@ -977,33 +1033,41 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(same.resultSelection, [file])
     }
 
-    /// The other choice is about the results that are on screen, as its name says, and not about a backup that was clicked and is on its
-    /// way.
-    func testAChoiceWhileAClickedBackupIsOnItsWay() {
+    /// The other choice is about the backup that was clicked last.
+    func testAChoiceRightAfterAClick() {
         var flow = withResults(.thisBackup)
-        let click = flow.pick(row: row(flow, containers))
-        XCTAssertEqual(flow.scopeBar?.allTitle, "All Home Backups")
-        XCTAssertEqual(flow.choose(.all, home: home), .search(text: "budget", backups: [new, mid, old]))
-        XCTAssertEqual(title(flow), "Searching “Home”")
-        answer(&flow, click)
-        XCTAssertTrue(flow.showsResults)
-        XCTAssertEqual(flow.picked?.id, new, "the click is forgotten")
+        _ = click(&flow, containers)
+        XCTAssertEqual(flow.scopeBar?.allTitle, "All Containers Backups")
+        XCTAssertEqual(flow.choose(.all, home: home), .search(text: "budget", backups: [containers]))
+        XCTAssertEqual(title(flow), "Searching “Containers”")
     }
 
     /// Before any folder was read, the one on its way is the first: it isn't forgotten, or the window would stay empty after the results.
     func testAChoiceBeforeTheFirstFolderIsThere() {
         var flow = BackupsFlow()
         flow.windowOpened()
-        _ = listed(&flow)
+        let first = listed(&flow)
         _ = flow.typed("budget")
         _ = flow.searchNow(home: home)
-        let click = flow.pick(row: row(flow, mid))
+        _ = click(&flow, mid)
         _ = flow.choose(.all, home: home)
-        answer(&flow, click)
+        answer(&flow, first)
         XCTAssertTrue(flow.showsResults)
-        _ = flow.typed("")
+        answer(&flow, flow.typed("") ?? .nothing)
         XCTAssertEqual(title(flow), "Home")
         XCTAssertEqual(flow.pickedRow, row(flow, mid))
+        // Results came before it, a folder among them was double-clicked, and then a backup was clicked.
+        var early = BackupsFlow()
+        early.windowOpened()
+        _ = listed(&early)
+        searchAll(&early)
+        found(&early, hit("/budgets", [new, old], .folder))
+        let opening = early.openResult(home + "/budgets")
+        XCTAssertEqual(early.pick(row: row(early, old)), .shown)
+        answer(&early, opening)
+        XCTAssertTrue(early.showsResults)
+        _ = early.typed("")
+        XCTAssertEqual(early.browser.target?.backup, new)
     }
 
     /// The backup of a folder that a result leads to can be an hour of a day that is closed: it opens, or no row would show as picked.
@@ -1033,26 +1097,537 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.browser.selection, [])
     }
 
-    /// Beside a restore's page any backup can be clicked. Until its folder is there it is the one that is lit, among every backup.
+    /// The sidebar stays as it was beside a restore's page, and a click there leads back to the results.
     func testAClickBesideAPageOverTheResultsOfAll() {
-        var flow = withResults()
+        var flow = opened()
+        searchAll(&flow)
+        // Nothing is found yet: every backup is there, and a click on any leads back to the search.
         flow.showsReport = true
-        let click = flow.pick(row: row(flow, containers))
-        XCTAssertFalse(flow.showsReport)
         XCTAssertEqual(flow.shownSidebar, flow.sidebar)
-        XCTAssertEqual(flow.pickedRow, row(flow, containers))
-        answer(&flow, click)
+        XCTAssertNil(flow.pickedRow)
+        let early = click(&flow, old)
+        XCTAssertEqual(early.folders, .shown)
+        XCTAssertEqual(early.search, .nothing)
+        XCTAssertTrue(flow.showsResults && !flow.showsReport)
+        XCTAssertEqual(listedInTheSidebar(flow), [])
+        XCTAssertTrue(flow.search?.isRunning ?? false)
+        found(&flow, hit("/budget.txt", [new, old]))
+        XCTAssertEqual(flow.pickedRow, row(flow, new), "the click was before there was anything to pick")
+        // With some found it has those alone, and gets more while the search goes on.
+        flow.showsReport = true
+        XCTAssertEqual(listedInTheSidebar(flow), [new, old])
+        XCTAssertNil(flow.pickedRow)
+        found(&flow, hit("/budget.txt", [mid]))
+        XCTAssertEqual(listedInTheSidebar(flow), [new, mid, old])
+        let click = click(&flow, old)
+        XCTAssertEqual(click.folders, .shown)
+        XCTAssertEqual(click.search, .nothing)
+        XCTAssertTrue(flow.showsResults && !flow.showsReport)
+        XCTAssertEqual(flow.pickedRow, row(flow, old))
+        XCTAssertEqual(subtitle(flow), "Home, " + time(old))
+        XCTAssertTrue(flow.search?.isRunning ?? false)
+        // Over a folder that was opened from the results the page is as without a search.
+        answer(&flow, flow.go(to: home))
+        flow.selectResults([])
+        flow.showsReport = true
+        XCTAssertEqual(flow.shownSidebar, flow.sidebar)
+        answer(&flow, self.click(&flow, containers).folders)
         XCTAssertEqual(flow.picked?.id, containers)
         XCTAssertFalse(flow.showsResults)
-        // Also the one whose results are beneath the page: its folders were asked for.
-        var same = withResults()
-        _ = same.pick(row: row(same, old))
-        same.showsReport = true
-        let folders = same.pick(row: row(same, old))
-        XCTAssertEqual(same.shownSidebar, same.sidebar)
-        XCTAssertEqual(same.pickedRow, row(same, old))
-        answer(&same, folders)
-        XCTAssertFalse(same.showsResults)
+    }
+
+    /// "This Backup" is the one that is picked in the sidebar.
+    func testAClickOnAnotherBackupSearchesThatOne() {
+        var flow = withResults(.thisBackup)
+        XCTAssertEqual(flow.pickedRow, row(flow, new))
+        XCTAssertEqual(flow.pick(row: row(flow, new)), .nothing, "it is that one already")
+        XCTAssertEqual(flow.searchThePicked(home: home), .nothing)
+        let step = click(&flow, mid)
+        XCTAssertEqual(step.search, .search(text: "budget", backups: [mid]))
+        XCTAssertTrue(flow.showsResults)
+        XCTAssertEqual(flow.results, [])
+        XCTAssertEqual(flow.pickedRow, row(flow, mid))
+        XCTAssertEqual(subtitle(flow), "Home, " + time(mid))
+        XCTAssertEqual(flow.scopeBar?.scope, .thisBackup)
+        XCTAssertEqual(flow.scopeBar?.isRunning, true)
+        XCTAssertEqual(flow.searchThePicked(home: home), .nothing, "once for a click")
+        // What lies beneath the results stays as it was.
+        XCTAssertEqual(step.folders, .shown)
+        XCTAssertFalse(flow.browser.isWaiting)
+        XCTAssertEqual(flow.browser.target?.backup, new)
+        found(&flow, hit("/sub/budget.txt", [mid], size: 9) + hit("/budget link", [mid], .link) + [searched(mid)], ended: .done)
+        XCTAssertEqual(flow.results.map { $0.name }, ["budget link", "budget.txt"])
+        // Back at the first one: what was found there shows at once, with the same rows selected as far as it has them.
+        flow.selectResults([home + "/sub/budget.txt", home + "/budget link"])
+        XCTAssertEqual(click(&flow, new).search, .stop)
+        XCTAssertEqual(flow.results.map { $0.name }, ["budget.txt", "budgets"])
+        XCTAssertEqual(flow.resultSelection, [home + "/sub/budget.txt"])
+        XCTAssertEqual(flow.lookTarget?.backup, new)
+        XCTAssertEqual(click(&flow, mid).search, .stop)
+        XCTAssertEqual(flow.results.count, 2)
+    }
+
+    /// Return and the other choice stay with the results: a folder that was double-clicked before isn't wanted any more, not beneath them either.
+    func testReturnAndAChoiceForgetAFolderOnItsWay() {
+        for scope in BackupSearch.Scope.allCases {
+            for isChoice in [false, true] {
+                var flow = withResults(scope)
+                if scope == .all { _ = click(&flow, old) }
+                let opening = flow.openResult(home + "/budgets")
+                XCTAssertNotEqual(opening, .shown)
+                _ = isChoice ? flow.choose(scope == .all ? .thisBackup : .all, home: home) : flow.searchNow(home: home)
+                XCTAssertFalse(flow.browser.isWaiting, "\(scope), a choice: \(isChoice)")
+                answer(&flow, opening)
+                XCTAssertTrue(flow.showsResults)
+                XCTAssertEqual(flow.browser.target?.backup, new, "\(scope), a choice: \(isChoice)")
+                XCTAssertEqual(flow.browser.shown, home, "\(scope), a choice: \(isChoice)")
+            }
+        }
+    }
+
+    /// One that isn't searched to its end goes on when it is picked again.
+    func testAClickWhileOneBackupIsSearched() {
+        var flow = opened()
+        _ = flow.typed("budget")
+        _ = flow.searchNow(home: home)
+        found(&flow, hit("/budget.txt", [new]))
+        XCTAssertEqual(click(&flow, old).search, .search(text: "budget", backups: [old]))
+        XCTAssertEqual(click(&flow, new).search, .search(text: "budget", backups: [new]))
+        XCTAssertEqual(flow.results.count, 1)
+        // The text in the field was changed: the click asks for the new one, as a click on the other choice does.
+        _ = flow.typed("plan")
+        XCTAssertEqual(click(&flow, mid).search, .search(text: "plan", backups: [mid]))
+        XCTAssertEqual(flow.search?.text, "plan")
+    }
+
+    /// The way out leads to the folder from before the search. It shows at once as it was, and then as the backup has it that was searched
+    /// last: as after a click on that one there.
+    func testLeavingASearchOfOneBackupAfterAClick() {
+        for way in WayOut.allCases {
+            var flow = opened()
+            answer(&flow, flow.go(to: home + "/sub"))
+            _ = flow.typed("budget")
+            _ = flow.searchNow(home: home)
+            found(&flow, hit("/budget.txt", [new]) + [searched(new)], ended: .done)
+            _ = click(&flow, mid)
+            var failing = flow
+            let step = leave(&flow, by: way)
+            XCTAssertEqual(step, .ask(FolderBrowser.Request(backup: mid, paths: [home + "/sub", home])), "\(way)")
+            XCTAssertFalse(flow.showsResults, "\(way)")
+            XCTAssertEqual(title(flow), "sub", "\(way)")
+            XCTAssertEqual(flow.browser.target?.backup, new, "\(way)")
+            XCTAssertEqual(flow.pickedRow, row(flow, mid), "\(way): it stays lit")
+            answer(&flow, step)
+            XCTAssertEqual(flow.picked?.id, mid, "\(way)")
+            XCTAssertEqual(flow.browser.shown, home + "/sub", "\(way)")
+            // What was read of it once shows at once.
+            XCTAssertEqual(flow.canGoForward, way != .emptyField)
+            if way != .emptyField {
+                XCTAssertEqual(flow.goForward(), .shown)
+                XCTAssertEqual(flow.pickedRow, row(flow, mid))
+                XCTAssertEqual(leave(&flow, by: way), .shown, "\(way)")
+                XCTAssertEqual(flow.picked?.id, mid, "\(way)")
+            }
+            // It can't be read: as after any click, the one before is lit again, and Try Again asks for the other.
+            let again = leave(&failing, by: way)
+            failing.failed()
+            XCTAssertEqual(failing.pickedRow, row(failing, new), "\(way)")
+            XCTAssertEqual(failing.tryAgain(foldersFailed: true), .step(again), "\(way)")
+        }
+        // After a search of all it is what was shown before, in its own backup.
+        for way in WayOut.allCases {
+            var all = withResults()
+            _ = click(&all, old)
+            XCTAssertEqual(leave(&all, by: way), .shown, "\(way)")
+            XCTAssertEqual(all.picked?.id, new, "\(way)")
+            XCTAssertEqual(all.pickedRow, row(all, new), "\(way)")
+        }
+    }
+
+    /// Back once more, before that backup's folder is there: one folder further back, and in that backup too.
+    func testBackTwiceOutOfTheResults() {
+        var flow = opened()
+        answer(&flow, flow.go(to: home + "/sub"))
+        _ = flow.typed("budget")
+        _ = flow.searchNow(home: home)
+        _ = click(&flow, mid)
+        let once = flow.goBack(), twice = flow.goBack()
+        XCTAssertEqual(once, .ask(FolderBrowser.Request(backup: mid, paths: [home + "/sub", home])))
+        XCTAssertEqual(twice, .ask(FolderBrowser.Request(backup: mid, paths: [home])))
+        XCTAssertEqual(flow.pickedRow, row(flow, mid))
+        answer(&flow, twice)
+        XCTAssertEqual(flow.browser.shown, home)
+        XCTAssertEqual(flow.picked?.id, mid)
+        answer(&flow, flow.goForward())
+        XCTAssertEqual(flow.browser.shown, home + "/sub")
+        XCTAssertEqual(flow.picked?.id, mid)
+        XCTAssertEqual(flow.goForward(), .shown)
+        XCTAssertTrue(flow.showsResults)
+    }
+
+    /// Whichever backups were clicked in between, and whatever those don't have.
+    func testTheFolderFromBeforeTheSearch() {
+        for way in WayOut.allCases {
+            for between in [old, containers] {
+                var flow = opened()
+                answer(&flow, flow.go(to: home + "/sub"))
+                _ = flow.typed("budget")
+                _ = flow.searchNow(home: home)
+                _ = click(&flow, between)
+                XCTAssertTrue(flow.canGoBack)
+                _ = click(&flow, new)
+                XCTAssertEqual(leave(&flow, by: way), .shown, "\(way), by way of \(between)")
+                XCTAssertEqual(flow.browser.shown, home + "/sub", "\(way), by way of \(between)")
+                XCTAssertEqual(flow.folderNotes, [], "\(way), by way of \(between)")
+                XCTAssertTrue(flow.canGoBack)
+            }
+            // The last one doesn't have it: the nearest folder above, with the line, and no way back to that same one.
+            var flow = opened()
+            answer(&flow, flow.go(to: home + "/sub"))
+            _ = flow.typed("budget")
+            _ = flow.searchNow(home: home)
+            _ = click(&flow, old)
+            answer(&flow, leave(&flow, by: way), lacks: [home + "/sub"])
+            XCTAssertEqual(flow.picked?.id, old, "\(way)")
+            XCTAssertEqual(flow.browser.shown, home, "\(way)")
+            XCTAssertEqual(flow.folderNotes.count, 1, "\(way)")
+            XCTAssertFalse(flow.canGoBack, "\(way)")
+        }
+    }
+
+    /// A folder was opened from the results, and Back led to them: the way out is the same as without it.
+    func testLeavingAfterAFolderOfTheResults() {
+        for way in WayOut.allCases {
+            var flow = withResults(.thisBackup)
+            answer(&flow, flow.openResult(home + "/budgets"))
+            XCTAssertEqual(flow.goBack(), .shown)
+            answer(&flow, leave(&flow, by: way))
+            XCTAssertFalse(flow.showsResults, "\(way)")
+            XCTAssertEqual(flow.browser.shown, home, "\(way)")
+            // Forward from the results leads to that folder, in the backup that was searched last.
+            var ahead = withResults(.thisBackup)
+            answer(&ahead, ahead.openResult(home + "/budgets"))
+            _ = ahead.goBack()
+            _ = click(&ahead, mid)
+            answer(&ahead, ahead.goForward())
+            XCTAssertEqual(ahead.browser.shown, home + "/budgets")
+            XCTAssertEqual(ahead.picked?.id, mid)
+        }
+    }
+
+    /// Back and Forward undo each other: whoever clicked a backup in the folders is in that one again after a look at the results of another.
+    func testBackAndForwardUndoEachOther() {
+        for way in WayOut.allCases {
+            var flow = withResults(.thisBackup)
+            answer(&flow, flow.leaveResults())
+            answer(&flow, flow.pick(row: row(flow, mid)))
+            XCTAssertEqual(flow.goForward(), .shown)
+            XCTAssertEqual(flow.pickedRow, row(flow, new), "their own")
+            XCTAssertEqual(leave(&flow, by: way), .shown, "\(way)")
+            XCTAssertEqual(flow.picked?.id, mid, "\(way)")
+            XCTAssertEqual(flow.pickedRow, row(flow, mid), "\(way)")
+        }
+        for scope in BackupSearch.Scope.allCases {
+            var flow = withResults(scope)
+            answer(&flow, flow.openResult(home + "/budgets"))
+            answer(&flow, flow.pick(row: row(flow, mid)))
+            XCTAssertEqual(flow.goBack(), .shown)
+            XCTAssertEqual(flow.goForward(), .shown)
+            XCTAssertEqual(flow.browser.shown, home + "/budgets", "\(scope)")
+            XCTAssertEqual(flow.picked?.id, mid, "\(scope)")
+            // One that was clicked beside the results counts only until they are left: after it another one was clicked in the folders.
+            _ = flow.goBack()
+            _ = flow.choose(.thisBackup, home: home)
+            _ = click(&flow, old)
+            found(&flow, hit("/budgets", [old], .folder) + [searched(old)], ended: .done)
+            answer(&flow, flow.openResult(home + "/budgets"))
+            answer(&flow, flow.pick(row: row(flow, new)))
+            XCTAssertEqual(flow.goBack(), .shown)
+            XCTAssertEqual(flow.pickedRow, row(flow, old), "\(scope)")
+            answer(&flow, flow.leaveResults())
+            XCTAssertEqual(flow.picked?.id, new, "\(scope)")
+        }
+    }
+
+    /// It counts as long as it is there, also when all are searched after it: a click among the results of all shows those, and picks no other.
+    func testHowLongAClickBesideTheResultsCounts() {
+        for way in WayOut.allCases {
+            var all = withResults(.thisBackup)
+            _ = click(&all, mid)
+            _ = all.choose(.all, home: home)
+            found(&all, hit("/budget.txt", [new, old]) + [searched(new), searched(mid), searched(old)], ended: .done)
+            _ = click(&all, old)
+            answer(&all, leave(&all, by: way))
+            XCTAssertEqual(all.picked?.id, mid, "\(way)")
+            var gone = withResults(.thisBackup)
+            _ = click(&gone, mid)
+            _ = listed(&gone, snapshots.filter { $0.id != mid })
+            XCTAssertEqual(gone.emptyWords(isAsking: false), "This backup is gone")
+            XCTAssertEqual(leave(&gone, by: way), .shown, "\(way)")
+            XCTAssertEqual(gone.picked?.id, new, "\(way)")
+            // The one from before the search is gone: the click counts all the same, and the line about the nearest isn't for it.
+            var other = withResults(.thisBackup)
+            _ = click(&other, old)
+            answer(&other, listed(&other, snapshots.filter { $0.id != new }))
+            answer(&other, leave(&other, by: way))
+            XCTAssertEqual(other.picked?.id, old, "\(way)")
+            XCTAssertEqual(other.folderNotes, [], "\(way)")
+        }
+    }
+
+    /// Another backup is still on its way when the results come, or beneath them: one that was clicked, or the nearest after a cleanup. The
+    /// way out leads to that one, whether it is there by then or not.
+    func testLeavingWhileABackupIsOnItsWayBeneathTheResults() {
+        for way in WayOut.allCases {
+            for isThere in [false, true] {
+                // Clicked in the folders, and at once Forward to the results.
+                var clicked = withResults(.thisBackup)
+                answer(&clicked, clicked.leaveResults())
+                var step = clicked.pick(row: row(clicked, mid))
+                XCTAssertEqual(clicked.goForward(), .shown)
+                XCTAssertTrue(clicked.showsResults)
+                if isThere { answer(&clicked, step) }
+                XCTAssertTrue(clicked.showsResults)
+                answer(&clicked, leave(&clicked, by: way))
+                XCTAssertEqual(clicked.picked?.id, mid, "\(way) \(isThere)")
+                XCTAssertEqual(clicked.pickedRow, row(clicked, mid), "\(way) \(isThere)")
+                // The one beneath the results is gone, and the nearest takes its place, with its line.
+                for scope in BackupSearch.Scope.allCases {
+                    var gone = withResults(scope)
+                    step = listed(&gone, snapshots.filter { $0.id != new })
+                    if isThere { answer(&gone, step) }
+                    answer(&gone, leave(&gone, by: way))
+                    XCTAssertEqual(gone.picked?.id, mid, "\(way) \(isThere) \(scope)")
+                    XCTAssertEqual(gone.pickedRow, row(gone, mid), "\(way) \(isThere) \(scope)")
+                    XCTAssertEqual(gone.folderNotes.count, 1, "\(way) \(isThere) \(scope)")
+                }
+            }
+        }
+    }
+
+    /// Whatever comes between that click and the way out: a folder of the results that is double-clicked, or that the backup couldn't be read.
+    func testAClickRightBeforeTheResultsIsNotForgotten() {
+        for way in WayOut.allCases {
+            for happens in ["nothing", "a double-click", "it can't be read", "all are searched"] {
+                var flow = opened()
+                let step = flow.pick(row: row(flow, mid))
+                _ = flow.typed("budget")
+                XCTAssertEqual(flow.searchNow(home: home), .search(text: "budget", backups: [mid]))
+                found(&flow, hit("/budgets", [mid], .folder) + [searched(mid)], ended: .done)
+                switch happens {
+                case "a double-click": XCTAssertNotEqual(flow.openResult(home + "/budgets"), .shown)
+                case "it can't be read": flow.failed()
+                case "all are searched": _ = flow.choose(.all, home: home)
+                default: break
+                }
+                let out = leave(&flow, by: way)
+                XCTAssertEqual(out, step, "\(way), \(happens)")
+                XCTAssertFalse(flow.showsResults, "\(way), \(happens)")
+                XCTAssertEqual(flow.pickedRow, row(flow, mid), "\(way), \(happens)")
+                answer(&flow, out)
+                XCTAssertEqual(flow.picked?.id, mid, "\(way), \(happens)")
+            }
+            // Another set's: Back stays there over the results.
+            var set = opened()
+            let step = set.pick(row: row(set, containers))
+            _ = set.typed("budget")
+            _ = set.searchNow(home: home)
+            XCTAssertTrue(set.canGoBack)
+            answer(&set, step)
+            XCTAssertTrue(set.canGoBack)
+            answer(&set, leave(&set, by: way))
+            XCTAssertEqual(set.picked?.id, containers, "\(way)")
+            // A folder was double-clicked, and its backup is gone by the next list: on the way out the nearest counts too.
+            var gone = withResults()
+            XCTAssertNotEqual(gone.openResult(home + "/budgets"), .shown)
+            _ = listed(&gone, snapshots.filter { $0.id != new })
+            answer(&gone, leave(&gone, by: way))
+            XCTAssertEqual(gone.picked?.id, mid, "\(way)")
+            XCTAssertEqual(gone.folderNotes.count, 1, "\(way)")
+        }
+    }
+
+    /// A folder that was double-clicked in the results isn't beneath them: Back forgets it, and its backup.
+    func testBackForgetsAFolderOnItsWay() {
+        var flow = withResults()
+        _ = click(&flow, old)
+        XCTAssertNotEqual(flow.openResult(home + "/budgets"), .shown)
+        XCTAssertEqual(flow.goBack(), .shown)
+        XCTAssertEqual(flow.picked?.id, new)
+        XCTAssertFalse(flow.browser.isWaiting)
+    }
+
+    /// The backup from before the search is gone meanwhile, and the line about it is for the one in its place alone.
+    func testLeavingForAnotherThanTheOneInItsPlace() {
+        for way in WayOut.allCases {
+            var flow = withResults(.thisBackup)
+            answer(&flow, listed(&flow, snapshots.filter { $0.id != new }))
+            XCTAssertEqual(flow.browser.target?.backup, mid)
+            _ = click(&flow, old)
+            answer(&flow, leave(&flow, by: way))
+            XCTAssertEqual(flow.picked?.id, old, "\(way)")
+            XCTAssertEqual(flow.folderNotes, [], "\(way)")
+        }
+    }
+
+    /// The field is emptied on a restore's page that lies over the results: the page stays, and beneath it is the folder.
+    func testTheFieldIsEmptiedOnAPageOverTheResults() {
+        var flow = withResults(.thisBackup)
+        _ = click(&flow, mid)
+        flow.showsReport = true
+        let step = flow.typed("")
+        XCTAssertEqual(step, .ask(FolderBrowser.Request(backup: mid, paths: [home])))
+        XCTAssertTrue(flow.showsReport)
+        XCTAssertNil(flow.pickedRow)
+        answer(&flow, step ?? .nothing)
+        flow.showsReport = false
+        XCTAssertEqual(title(flow), "Home")
+        XCTAssertEqual(flow.pickedRow, row(flow, mid))
+        // Without a search there is nothing to end.
+        var none = opened()
+        _ = none.typed("budget")
+        XCTAssertNil(none.typed(""))
+        // Its results aren't on screen: the folder that is stays.
+        var folder = withResults(.thisBackup)
+        answer(&folder, folder.openResult(home + "/budgets"))
+        XCTAssertEqual(folder.typed(""), .nothing)
+        XCTAssertEqual(folder.browser.shown, home + "/budgets")
+        XCTAssertFalse(folder.canGoForward)
+    }
+
+    /// The first click on a backup finds its results one after the other: what was selected before is selected as soon as it is there, so that
+    /// Quick Look and "Restore…" go along. Until the owner selects something else.
+    func testTheSelectionGoesAlong() {
+        let file = home + "/sub/budget.txt", link = home + "/budget link"
+        var flow = withResults(.thisBackup)
+        flow.selectResults([file])
+        _ = click(&flow, mid)
+        XCTAssertEqual(flow.resultSelection, [])
+        found(&flow, hit("/budget link", [mid], .link))
+        XCTAssertEqual(flow.resultSelection, [])
+        // Past that one to the next, before it has shown up.
+        _ = click(&flow, old)
+        found(&flow, hit("/sub/budget.txt", [old], size: 7))
+        XCTAssertEqual(flow.resultSelection, [file])
+        XCTAssertEqual(flow.lookTarget?.backup, old)
+        // It isn't in this one, and the search is over: nothing waits for it any more.
+        _ = click(&flow, mid)
+        found(&flow, [searched(mid)], ended: .done)
+        XCTAssertEqual(flow.resultSelection, [])
+        _ = click(&flow, old)
+        XCTAssertEqual(flow.resultSelection, [])
+        // The owner has selected another one meanwhile.
+        var other = withResults(.thisBackup)
+        other.selectResults([file])
+        _ = click(&other, mid)
+        found(&other, hit("/budget link", [mid], .link))
+        other.selectResults([link])
+        found(&other, hit("/sub/budget.txt", [mid], size: 9))
+        XCTAssertEqual(other.resultSelection, [link])
+        // Another text is another matter.
+        var text = withResults(.thisBackup)
+        text.selectResults([file])
+        _ = click(&text, mid)
+        _ = text.typed("plan")
+        _ = text.searchNow(home: home)
+        found(&text, hit("/sub/budget.txt", [mid], size: 9))
+        XCTAssertEqual(text.resultSelection, [])
+    }
+
+    /// From the results of all to "This Backup": the one that is picked there, and it stays picked on the way out.
+    func testThisBackupAfterAllIsThePickedOne() {
+        var flow = withResults()
+        _ = click(&flow, old)
+        XCTAssertEqual(flow.choose(.thisBackup, home: home), .search(text: "budget", backups: [old]))
+        XCTAssertEqual(flow.pickedRow, row(flow, old))
+        let step = flow.leaveResults()
+        XCTAssertEqual(step, .ask(FolderBrowser.Request(backup: old, paths: [home])))
+        answer(&flow, step)
+        XCTAssertEqual(flow.picked?.id, old)
+        XCTAssertEqual(flow.pickedRow, row(flow, old))
+    }
+
+    /// Among the backups with results a closed day stands for the one that has any, which can be one of its older hours. "This Backup" shows
+    /// every backup, and the day opens, so that the searched one is lit. For its newest it stays closed: that one has the day's own row.
+    func testThisBackupOpensItsDay() {
+        let earlier = "99999999aa"
+        for (backup, opens) in [(earlier, true), (old, false)] {
+            var flow = BackupsFlow()
+            flow.windowOpened()
+            answer(&flow, listed(&flow, snapshots + [WindowTest.snapshot(earlier, "2026-12-26T08:30:00Z")]))
+            let day = flow.sidebar.day(of: earlier)!
+            XCTAssertEqual(day.newest.id, old)
+            searchAll(&flow)
+            found(&flow, hit("/budget.txt", [backup]) + [searched(backup)], ended: .done)
+            XCTAssertEqual(flow.pickedRow, day.id)
+            XCTAssertEqual(flow.openDays, [])
+            _ = flow.choose(.thisBackup, home: home)
+            XCTAssertEqual(flow.openDays, opens ? [day.id] : [])
+            XCTAssertEqual(flow.pickedRow, opens ? earlier : day.id)
+        }
+    }
+
+    /// Another set's backup has other folders and other backups beside it.
+    func testAClickOnAnotherSetsBackupInASearchOfOne() {
+        let top = home + "/Library/Containers"
+        for way in WayOut.allCases {
+            var flow = withResults(.thisBackup)
+            XCTAssertEqual(click(&flow, containers).search, .search(text: "budget", backups: [containers]))
+            XCTAssertEqual(flow.scopeBar?.allTitle, "All Containers Backups")
+            XCTAssertEqual(title(flow), "Searching “Containers”")
+            XCTAssertTrue(flow.canGoBack)
+            answer(&flow, leave(&flow, by: way))
+            XCTAssertEqual(flow.picked?.id, containers, "\(way)")
+            XCTAssertEqual(flow.browser.shown, top, "\(way)")
+            // And from there to one of the first set, which doesn't have that folder: its top, without a line about it.
+            _ = flow.typed("plan")
+            _ = flow.searchNow(home: home)
+            _ = click(&flow, mid)
+            answer(&flow, leave(&flow, by: way), lacks: [top])
+            XCTAssertEqual(flow.picked?.id, mid, "\(way)")
+            XCTAssertEqual(flow.browser.shown, home, "\(way)")
+            XCTAssertEqual(flow.folderNotes, [], "\(way)")
+        }
+    }
+
+    /// What was found in one backup after the other is kept, but not without end. The one of all took minutes: it stays.
+    func testHowMuchIsKept() {
+        let many = (0..<15).map { String(format: "%02dabcdef99", $0) }
+        let snapshots = many.enumerated().map { WindowTest.snapshot($1, String(format: "2026-12-%02dT14:00:00Z", 10 + $0)) }
+        var flow = BackupsFlow()
+        flow.windowOpened()
+        answer(&flow, listed(&flow, snapshots))
+        searchAll(&flow)
+        found(&flow, many.flatMap { hit("/budget.txt", [$0]) + [searched($0)] }, ended: .done)
+        _ = flow.choose(.thisBackup, home: home)
+        for backup in many.reversed() {
+            _ = click(&flow, backup)
+            found(&flow, hit("/budget.txt", [backup]) + [searched(backup)], ended: .done)
+        }
+        // The last twelve are there again at once, and an older one is searched again.
+        XCTAssertEqual(click(&flow, many[11]).search, .stop)
+        XCTAssertEqual(click(&flow, many[14]).search, .search(text: "budget", backups: [many[14]]))
+        XCTAssertEqual(flow.choose(.all, home: home), .stop)
+        XCTAssertEqual(listedInTheSidebar(flow).count, 15)
+        // The arrow keys go past thirteen, too fast for their searches to begin: those push nothing out.
+        var past = BackupsFlow()
+        past.windowOpened()
+        answer(&past, listed(&past, snapshots))
+        _ = past.typed("budget")
+        _ = past.searchNow(home: home)
+        found(&past, hit("/budget.txt", [many[14]]) + [searched(many[14])], ended: .done)
+        for backup in many.reversed().dropFirst().prefix(13) { _ = click(&past, backup) }
+        XCTAssertEqual(click(&past, many[14]).search, .stop)
+        // One that was read to its end without a result is kept, and so is a search of all from its first moment: it stands for the choice.
+        _ = click(&past, many[3])
+        found(&past, [searched(many[3])], ended: .done)
+        _ = click(&past, many[14])
+        XCTAssertEqual(click(&past, many[3]).search, .stop)
+        _ = past.choose(.all, home: home)
+        _ = past.typed("")
+        _ = past.typed("budget")
+        _ = past.searchNow(home: home)
+        XCTAssertEqual(past.scopeBar?.scope, .all)
     }
 
     /// Which backups have results is in the sidebar: a search of all opens its section, and counts, so that a sidebar that is hidden shows
@@ -1485,11 +2060,11 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.escape(isAsking: false), .nothing)
         XCTAssertEqual(flow.goForward(), .shown)
         // A folder is on its way from the results: that is what was asked for last.
-        let click = flow.pick(row: flow.sidebar.row(of: mid))
+        found(&flow, hit("/budgets", [new], .folder))
+        XCTAssertNotEqual(flow.openResult(home + "/budgets"), .nothing)
         XCTAssertEqual(flow.escape(isAsking: true), .stop)
         flow.failed()
         XCTAssertEqual(flow.escape(isAsking: false), .stopSearch)
-        XCTAssertNotEqual(click, .nothing)
         // A restore's page is closed at once, whatever is being read or searched.
         flow.showsReport = true
         XCTAssertEqual(flow.escape(isAsking: true), .closeReport)

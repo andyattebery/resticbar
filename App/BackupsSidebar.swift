@@ -19,6 +19,15 @@ struct BackupsSidebar: View {
             if model.screen(now: Date()).title != nil { RestorePanel(model: model) }
         }
     }
+
+    /// When another row is lit than the one that was clicked, as when Forward leads to the results of another backup, SwiftUI takes the light
+    /// off the old one only if that has a view. One that was scrolled out of view stays picked in the outline as well, and an arrow key would
+    /// go on from there.
+    static func takeTheOldLightOff(_ note: Notification) {
+        guard let list = note.object as? NSOutlineView, !list.allowsMultipleSelection, list.selectedRowIndexes.count > 1 else { return }
+        let old = list.selectedRowIndexes.filter { list.rowView(atRow: $0, makeIfNecessary: false) == nil }
+        if old.count < list.selectedRowIndexes.count { old.forEach(list.deselectRow) }
+    }
 }
 
 /// The backups. A day with several is one row that opens to its hours, and stands for its newest. Which sections and days are open is

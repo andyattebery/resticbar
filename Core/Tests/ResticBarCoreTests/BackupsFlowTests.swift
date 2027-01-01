@@ -32,6 +32,22 @@ final class BackupsFlowTests: XCTestCase {
         return flow
     }
 
+    /// Another backup was clicked, and before the folder is there a move leads to one that was read of it already: it is picked at once.
+    func testAMoveToWhatTheClickedBackupHasAlready() {
+        for isBack in [true, false] {
+            var flow = opened()
+            answer(&flow, flow.pick(row: flow.sidebar.row(of: mid)))
+            answer(&flow, flow.pick(row: flow.sidebar.row(of: new)))
+            answer(&flow, flow.go(to: home + "/sub"))
+            XCTAssertNotEqual(flow.pick(row: flow.sidebar.row(of: mid)), .shown)
+            XCTAssertEqual(isBack ? flow.goBack() : flow.goUp(), .shown)
+            XCTAssertEqual(flow.browser.shown, home)
+            XCTAssertEqual(flow.picked?.id, mid)
+            XCTAssertEqual(flow.pickedRow, flow.sidebar.row(of: mid))
+            XCTAssertTrue(flow.canOfferRestore)
+        }
+    }
+
     func testTheFirstTimeTheNewestBackupOfTheFirstSetIsShownAtItsTop() {
         var flow = BackupsFlow()
         flow.windowOpened()

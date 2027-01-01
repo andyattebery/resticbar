@@ -160,6 +160,7 @@ final class BackupsModel: ObservableObject {
             }
         }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { BackupsModel.goesToTheListBehind($0) ? nil : $0 }
+        NotificationCenter.default.addObserver(forName: NSOutlineView.selectionDidChangeNotification, object: nil, queue: .main) { BackupsSidebar.takeTheOldLightOff($0) }
     }
 
     private var store: StateStore { StateStore(folder: locations.stateFolder) }
@@ -412,10 +413,11 @@ final class BackupsModel: ObservableObject {
     func pick(row: String?) {
         let before = flow.browser.target?.backup
         let step = flow.pick(row: row)
-        // The same backup as before, as when the restore's page is left: a line about its folders is still true. After a search of all
-        // it is another backup's results that show.
-        if step == .shown, flow.browser.target?.backup == before, !flow.showsResultsOfAll { take(step) } else { move(step) }
+        // The same backup as before, as when the restore's page is left: a line about its folders is still true. In a search it is
+        // another backup's results that show.
+        if step == .shown, flow.browser.target?.backup == before, !flow.browser.showsResults { take(step) } else { move(step) }
         resultsVersion += 1
+        take(flow.searchThePicked(home: home), after: BackupsFlow.restBeforeAStart)
         stopWhatWasForgotten()
     }
 
@@ -433,11 +435,16 @@ final class BackupsModel: ObservableObject {
     /// A move of the owner's. When it shows something that was read before, the line about a folder that couldn't be read is
     /// about something else by now.
     private func move(_ step: BackupsFlow.Step) {
-        // Without a folder on screen it is what the empty window has to say.
-        if step == .shown, folderProblem != nil, flow.browser.target != nil { folderProblem = nil }
+        if step == .shown { forgetTheProblem() }
         take(step)
         stopWhatWasForgotten()
     }
+
+    /// The line about a folder that couldn't be read goes. Without a folder on screen it stays: it is what the empty window has to say.
+    private func forgetTheProblem() {
+        if folderProblem != nil, flow.browser.target != nil { folderProblem = nil }
+    }
+
     func opened(_ folder: String) { take(flow.opened(folder, isAsking: isBrowsing)) }
     func closed(_ folder: String) { flow.browser.close(folder) }
 
@@ -509,11 +516,13 @@ final class BackupsModel: ObservableObject {
 
     // MARK: - the search
 
-    func typed(_ text: String) { take(flow.typed(text)) }
-    func choose(_ scope: BackupSearch.Scope) {
-        take(flow.choose(scope, home: home))
-        stopWhatWasForgotten()
+    func typed(_ text: String) {
+        guard let step = flow.typed(text) else { return }
+        endTheSearch()
+        resultsVersion += 1
+        move(step)
     }
+    func choose(_ scope: BackupSearch.Scope) { take(flow.choose(scope, home: home)) }
 
     /// Return in the field. From then on the list has the keyboard, so that the arrow keys and the space bar work at once.
     func searchNow() {
@@ -569,16 +578,23 @@ final class BackupsModel: ObservableObject {
     func openResult(_ path: String) { move(flow.openResult(path)) }
     func showEnclosing() { move(flow.showEnclosing()) }
 
-    private func take(_ step: BackupsFlow.SearchStep) {
+    /// `rest`: how long to wait before the helper is started. The search that ran before is over at once.
+    private func take(_ step: BackupsFlow.SearchStep, after rest: TimeInterval = 0) {
         switch step {
         case .nothing: return
         case .shown: break
         case .stop: endTheSearch()
         case .search(let text, let backups):
             endTheSearch()
-            search(for: text, in: backups)
+            let mine = searching
+            if rest == 0 { search(for: text, in: backups) } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + rest) { if self.searching == mine { self.search(for: text, in: backups) } }
+            }
         }
         resultsVersion += 1
+        // The owner has gone on to the results: neither a line about a folder is about them, nor one that is on its way from them wanted.
+        if flow.showsResults { forgetTheProblem() }
+        stopWhatWasForgotten()
     }
 
     /// The helper is told to stop, and whatever it still says counts for nothing.
@@ -648,7 +664,7 @@ final class BackupsModel: ObservableObject {
         let mine = goings
         let go = { self.take(self.flow.follow(shown: self.shownInQuickLook, hasCopy: self.hasCopy)) }
         if let file = flow.lookTarget, file == shownInQuickLook || hasCopy(file) { return go() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + BackupsFlow.restBeforeAFetch) { if self.goings == mine { go() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + BackupsFlow.restBeforeAStart) { if self.goings == mine { go() } }
     }
 
     /// The arrow keys in Quick Look's window go through the list behind it, as in Finder, or through the backups if the sidebar had the

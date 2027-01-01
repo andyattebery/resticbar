@@ -425,7 +425,10 @@ final class BackupReadingTests: XCTestCase {
     /// How far it is, at most twice a second, for the bar while a big file is on its way.
     func testAFetchSaysHowFarItIs() throws {
         let target = home.root.path + "/fetched"
-        try home.fake("dump.run", "printf 12345; sleep 0.7; printf 678; sleep 0.1; printf 9")
+        try home.fake("dump.run", "printf 12345; sleep 0.4; printf 678; sleep 0.4; printf 9")
+        // At its start, and with each of the three pieces: half a second has to go by between two lines.
+        var seconds = [0, 0.1, 0.7, 0.8]
+        call.clock = { Date(timeIntervalSince1970: seconds.isEmpty ? 0.8 : seconds.removeFirst()) }
         XCTAssertEqual(call.run(["fetch", one, "/a", "9", target]), 0)
         XCTAssertEqual(call.lines.map { $0.type }, [.progress, .fetched])
         XCTAssertEqual(call.lines.first?.bytes, 8)
@@ -507,6 +510,8 @@ final class HelperCall {
     var environment: [String: String]?
     /// How many backups a search reads at once after the first. One, for the tests that go by the number of a call.
     var width: (Int) -> Int = { _ in 1 }
+    /// What a fetch goes by when it says how far it is. It stands still: how long this Mac takes to start a program doesn't matter then.
+    var clock: () -> Date = { Date(timeIntervalSince1970: 0) }
 
     init(_ home: TestHome) { self.home = home }
 
@@ -526,6 +531,6 @@ final class HelperCall {
 
     func run(_ arguments: [String], request: String = "") -> Int32? {
         Commands.backup(arguments: arguments, input: { Data(request.utf8) }, locations: home.locations, secrets: home.secrets, lines: writer,
-                        cancellation: cancellation, environment: environment, width: width, complain: complain)
+                        cancellation: cancellation, environment: environment, width: width, clock: clock, complain: complain)
     }
 }

@@ -200,7 +200,7 @@ public struct BackupReading {
     // MARK: - fetch
 
     /// One file's content into a new file. `size` is what the backup's listing says: anything else isn't that file.
-    func fetch(backup: String, file: String, size: Int, target: String, clock: @escaping () -> Date = Date.init) -> Int32 {
+    func fetch(backup: String, file: String, size: Int, target: String, clock: @escaping () -> Date) -> Int32 {
         let descriptor = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else {
             session.lines.write(HelperLine(.refused, path: target, why: String(cString: strerror(errno))))

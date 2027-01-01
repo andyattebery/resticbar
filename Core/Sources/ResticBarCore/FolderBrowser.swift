@@ -226,10 +226,7 @@ public struct FolderBrowser {
 
     /// The results take the folder's place, and Back leads to the folder. They are there once, wherever they were before.
     public mutating func showResults() {
-        // The results were asked for last. A folder that is still on its way comes beneath them.
-        pending?.keepsResults = true
-        guard !showsResults else { return }
-        remember(back.filter { $0 != FolderBrowser.results } + here, [])
+        if !showsResults { remember(back.filter { $0 != FolderBrowser.results } + here, []) }
         enterResults()
     }
 
@@ -286,6 +283,12 @@ public struct FolderBrowser {
     }
 
     private mutating func move(to folder: String, _ move: Move) -> Request? {
+        // Another backup was clicked and isn't there yet: the click counts, and the move is made in that one.
+        if let clicked = pending, let target, clicked.target.backup != target.backup, !showsResults {
+            let root = clicked.target.root
+            pending = Pending(target: clicked.target, wanted: PathText.isWithin(folder, root) ? folder : root, move: move, otherSection: clicked.otherSection)
+            return ask(for: opened.filter { PathText.isWithin($0, root) })
+        }
         guard let target, PathText.isWithin(folder, target.root) else { return nil }
         pending = Pending(target: target, wanted: folder, move: move, otherSection: false)
         return ask(for: [])
@@ -351,8 +354,6 @@ public struct FolderBrowser {
     public var pendingBackup: String? { pending?.target.backup }
     /// The owner asked for a folder from the results of a search, and it isn't read yet.
     public var isLeavingResults: Bool { showsResults && pending?.keepsResults == false }
-    /// The same by a click on a backup in the sidebar, and not on a result.
-    public var isLeavingForABackup: Bool { isLeavingResults && pending?.move == .flip }
 
     /// The window is closed: what was read is dropped. What is shown and opened stays for the next opening.
     public mutating func forget() {
@@ -386,7 +387,8 @@ public struct FolderBrowser {
         if !(showsResults && pending.keepsResults), hadTarget || showsResults {
             switch pending.move {
             case .flip:
-                // From the results, a click on a backup leads to its folders, and Back to the results.
+                // A folder was asked for from the results, and its backup is gone by now: the nearest one's shows, and Back leads to the
+                // results.
                 if showsResults {
                     back.append(before)
                     forward = []

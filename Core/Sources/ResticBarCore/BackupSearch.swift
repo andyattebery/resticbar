@@ -122,6 +122,8 @@ public struct BackupSearch: Equatable {
     // MARK: - how far it is
 
     public var isRunning: Bool { state == .running }
+    /// Whether anything was found or read to its end.
+    var hasBegun: Bool { !found.isEmpty || !searched.isEmpty }
 
     /// What isn't read yet, newest first.
     public var rest: [String] { backups.filter { !searched.contains($0) } }
