@@ -37,6 +37,11 @@ final class BackupsModel: ObservableObject {
 
     /// From the window's own view. Only a change is published: the view can say it while SwiftUI builds the window.
     func setFront(_ front: Bool) {
+        // How a restore ended is seen now, so the menu has no line for it any more.
+        if front, flow.hasUnseenEnd {
+            flow.cameToFront()
+            onRestoreChanged()
+        }
         if front != isFront { isFront = front }
     }
     /// Called on the main thread when the window's menu commands may have changed.
@@ -234,7 +239,7 @@ final class BackupsModel: ObservableObject {
     func status(now: Date) -> RestoreStatus {
         guard let activity else { return RestoreStatus() }
         let line = activity.line(now: now, calendar: .current, locale: .autoupdatingCurrent)
-        return activity.isRunning ? RestoreStatus(running: line, cancelAsksFirst: activity.cancelAsksFirst) : RestoreStatus(last: line)
+        return activity.isRunning ? RestoreStatus(running: line, cancelAsksFirst: activity.cancelAsksFirst) : RestoreStatus(last: flow.hasUnseenEnd ? line : nil)
     }
 
     func setOpen(day: String, _ open: Bool) {
@@ -836,6 +841,8 @@ final class BackupsModel: ObservableObject {
                   self.tellWhoWaitsToQuit()
                   DispatchQueue.main.async {
                       self.restoreStop = nil
+                      let isInFront = self.flow.isOpen && NSApp.isActive && self.isFront
+                      self.flow.restoreEnded(windowInFront: isInFront)
                       self.activity = ended.keeping(earlier)
                       // A quit that began to wait between the helper's end and this line.
                       self.tellWhoWaitsToQuit()
@@ -845,13 +852,13 @@ final class BackupsModel: ObservableObject {
                       self.readState()
                       // A finish that left no report: the folder says what it holds now.
                       self.lookAtTheFolder()
-                      if ended.showsInFinder(windowInFront: self.flow.isOpen && NSApp.isActive && self.isFront) { self.showInFinder() }
+                      if ended.showsInFinder(windowInFront: isInFront) { self.showInFinder() }
                       if self.flow.isListDueAfterARestore { self.readList() }
                   }
               })
     }
 
-    /// The line of a restore that is over, and its report, are sent away. A restore that didn't finish keeps its record, and with it its panel.
+    /// The panel of a restore that is over, and its report, are sent away. A restore that didn't finish keeps its record, and with it its panel.
     func dismissRestore() {
         guard let activity, !activity.isRunning else { return }
         flow.showsReport = false

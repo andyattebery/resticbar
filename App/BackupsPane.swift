@@ -6,6 +6,7 @@ struct BackupsPane: View {
     @ObservedObject var status: StatusModel
     @ObservedObject var model: SettingsModel
     let values: SettingsValues
+    @Environment(\.openWindow) private var openWindow
     @State private var sheet: SetSheet?
     @State private var removes = false
 
@@ -110,8 +111,17 @@ struct BackupsPane: View {
                 SavedToggle(title: "Skip files that are only in iCloud", isOn: set.skipCloudOnlyFiles) { on, done in
                     model.change(.skipCloudOnlyFiles(set: set.name, skip: on), at: .skip(set.name)) { _ in done() }
                 } below: {
-                    Text("A backup doesn't download them.")
                     Refused(model.refused[.skip(set.name)])
+                }
+                // What its last run couldn't read and nobody can change: only said here, and only when there is any.
+                if let files = status.menu.applesOwnLines.first(where: { $0.set == set.name }) {
+                    SettingRow("Couldn't be read") {
+                        Text(files.text)
+                        ChangeButton(title: "Show…", what: "Show the files that couldn't be read in \(set.title)") {
+                            status.detailID = files.id
+                            AppWindow.details.open(with: openWindow)
+                        }
+                    }
                 }
                 if let why = model.refused[.removed(set.name)] { Problem(text: "\(set.title) wasn't removed. \(why)") }
                 if isBusy { BusyRow() }

@@ -55,6 +55,8 @@ final class ProblemTextTests: XCTestCase {
     }
 
     func testTheWordsForApplesOwnFiles() {
+        XCTAssertEqual(ProblemText.applesOwnCount(1), "1 of Apple's own files")
+        XCTAssertEqual(ProblemText.applesOwnCount(2), "2 of Apple's own files")
         XCTAssertEqual(ProblemText.applesOwnLine(count: 1), "1 of Apple's own files wasn't backed up")
         XCTAssertEqual(ProblemText.applesOwnLine(count: 2), "2 of Apple's own files weren't backed up")
         XCTAssertEqual(ProblemText.applesOwnDetail(ended: "today 3:00 PM"),
@@ -63,18 +65,13 @@ final class ProblemTextTests: XCTestCase {
                        + "They don't count as a failure.")
     }
 
-    /// A failure's message says so when Apple's own files were left out besides, for the Mac and for the phone.
-    func testAFailuresMessageNamesApplesOwnFilesBesides() {
+    /// Apple's own files don't count, so a failure's message has nothing of them, for the Mac and for the phone.
+    func testAFailuresMessageHasNothingOfApplesOwnFiles() {
         var result = madeUpResult(outcome: .unreadable, exitCode: 3, unreadable: 1)
         result.applesOwn = LastResult.Unreadable(count: 2, items: [])
         XCTAssertEqual(ProblemText.line(for: result), "1 file couldn't be read")
-        XCTAssertEqual(ProblemText.message(for: result),
-                       "1 file couldn't be read, and 2 of Apple's own files, which don't count. A backup of everything else was stored.")
+        XCTAssertEqual(ProblemText.message(for: result), "1 file couldn't be read. A backup of everything else was stored.")
         XCTAssertEqual(ProblemText.phoneMessage(for: result), ProblemText.message(for: result))
-        result.applesOwn.count = 1
-        result.unreadable.count = 3
-        XCTAssertEqual(ProblemText.message(for: result),
-                       "3 files couldn't be read, and 1 of Apple's own files, which don't count. A backup of everything else was stored.")
     }
 
     /// The file stands beside its reason, so the reason leaves the path out.

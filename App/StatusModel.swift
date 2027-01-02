@@ -46,8 +46,8 @@ final class StatusModel: ObservableObject {
 
     /// How long after the sets were started the menu bar item looks whether anything started.
     private static let startCheckDelay: TimeInterval = 5
-    /// Only touched on the main thread.
-    private var actionNote: String?
+    /// A click that did nothing, until it is over. Only touched on the main thread.
+    private var actionNote: ActionNote?
     /// The helper couldn't do a round of work on the pause's silence.
     private var silenceNote: String?
     private var lastLogged = ""
@@ -171,7 +171,9 @@ final class StatusModel: ObservableObject {
             shown.server = self.server
             let now = Date()
             shown.restore = self.backups.status(now: now)
-            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, self.actionNote, self.silenceNote].compactMap { $0 }
+            let actionText = self.actionNote?.text(shown, now: now)
+            if self.actionNote?.isOver(shown, now: now) == true { self.actionNote = nil }
+            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, actionText, self.silenceNote].compactMap { $0 }
             // Only what was read just now is news for the window: an older read can have a record that is gone, or lack one.
             if isFresh { self.backups.stateChanged(repository: read.repository, unfinished: read.unfinishedRestore, unreadable: read.unreadableRestoreRecord) }
             // Only a full read looks at the jobs. Between two of them what was found stands.
@@ -327,33 +329,36 @@ final class StatusModel: ObservableObject {
     /// Asks launchd to start every set, and looks a few seconds later whether each shows a sign of it.
     /// "Back Up Now" and the end of a pause both do this. Called on `work`.
     private func startAll(_ inputs: StatusInputs, saying what: String, thenRefresh: Bool = true) {
-        let clicked = Date()
+        let clicked = Date(), since = clicked.addingTimeInterval(-1)
         let notStarted = Actions.startAll(inputs, launchctl: launchctl)
         let started = Actions.started(inputs, notStarted: notStarted)
         AppLog.note(what + (notStarted.isEmpty ? "" : ", couldn't start: " + notStarted.joined(separator: ", ")))
         DispatchQueue.main.async {
-            self.actionNote = notStarted.isEmpty ? nil : notStarted.joined(separator: " and ") + " couldn't be started"
-            self.sayWhatDidNothing("Backup not started")
+            self.actionNote = nil
+            if !notStarted.isEmpty {
+                self.didNothing(.notTaken(sets: inputs.sets.filter { notStarted.contains($0.title) }.map { $0.name }, since: since),
+                                "Backup not started", ActionNote.notTakenText(notStarted))
+            }
             if thenRefresh { self.refreshAll() }
         }
         // launchd can take a start and still not launch the helper. A few seconds on, say so.
         work.asyncAfter(deadline: .now() + StatusModel.startCheckDelay) {
             let now = self.reader.read()
-            let silent = Actions.silent(started: started, since: clicked.addingTimeInterval(-1), inputs: now)
+            let silent = Actions.silent(started: started, since: since, inputs: now)
             guard !silent.isEmpty else { return }
             AppLog.note("no sign of a start for " + silent.joined(separator: ", "))
             DispatchQueue.main.async {
-                self.actionNote = silent.joined(separator: " and ") + " didn't start. Click \"Back Up Now\" again."
-                self.sayWhatDidNothing("Backup not started")
+                self.didNothing(.silent(sets: now.sets.filter { silent.contains($0.title) }.map { $0.name }, since: since),
+                                "Backup not started", ActionNote.silentText(silent))
                 self.refreshAll()
             }
         }
     }
 
-    /// The click that did nothing has closed the menu, so its line there isn't enough. Main thread only.
-    private func sayWhatDidNothing(_ title: String) {
-        guard let actionNote else { return }
-        notifier.showNothingDone(title: title, text: actionNote)
+    /// A click did nothing. It has closed the menu, so a line there isn't enough. Main thread only.
+    private func didNothing(_ note: ActionNote, _ title: String, _ text: String) {
+        actionNote = note
+        notifier.showNothingDone(title: title, text: text)
     }
 
     func cancelBackup() {
@@ -373,8 +378,8 @@ final class StatusModel: ObservableObject {
             let started = Pause.start(days: days, store: self.store, now: Date())
             AppLog.note("Pause for \(MenuState.daysText(days))" + (started ? "" : ": not started, a pause is on or its file couldn't be written"))
             DispatchQueue.main.async {
-                self.actionNote = started ? nil : "The pause couldn't be started"
-                self.sayWhatDidNothing("Pause not started")
+                self.actionNote = nil
+                if !started { self.didNothing(.pauseNotStarted, "Pause not started", ActionNote.pauseNotStartedText) }
                 self.refreshAll()
             }
         }
@@ -391,8 +396,8 @@ final class StatusModel: ObservableObject {
                 AppLog.note("End Pause: " + (ended ? "the settings are wrong, so no set is started" : "no pause was on, or its file couldn't be written"))
                 let stillOn = read.pause?.isOn(Date()) ?? false
                 DispatchQueue.main.async {
-                    self.actionNote = stillOn ? "The pause couldn't be ended" : nil
-                    self.sayWhatDidNothing("Pause not ended")
+                    self.actionNote = nil
+                    if stillOn { self.didNothing(.pauseNotEnded, "Pause not ended", ActionNote.pauseNotEndedText) }
                     self.refreshAll()
                 }
             }

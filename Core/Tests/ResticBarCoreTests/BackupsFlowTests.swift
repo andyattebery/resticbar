@@ -32,6 +32,27 @@ final class BackupsFlowTests: XCTestCase {
         return flow
     }
 
+    /// The menu says how a restore ended until somebody has looked at the window since. Who looks at it when the restore ends
+    /// sees it there.
+    func testTheEndOfARestoreThatNobodyHasSeen() {
+        var flow = opened()
+        XCTAssertFalse(flow.hasUnseenEnd)
+        flow.restoreEnded(windowInFront: true)
+        XCTAssertFalse(flow.hasUnseenEnd)
+        // The window is open behind others, or closed: opening it alone isn't looking at it, coming to the front is.
+        flow.restoreEnded(windowInFront: false)
+        XCTAssertTrue(flow.hasUnseenEnd)
+        flow.windowClosed()
+        flow.windowOpened()
+        XCTAssertTrue(flow.hasUnseenEnd)
+        flow.cameToFront()
+        XCTAssertFalse(flow.hasUnseenEnd)
+        // The next one's end that is seen takes the place of one that wasn't.
+        flow.restoreEnded(windowInFront: false)
+        flow.restoreEnded(windowInFront: true)
+        XCTAssertFalse(flow.hasUnseenEnd)
+    }
+
     /// Another backup was clicked, and before the folder is there a move leads to one that was read of it already: it is picked at once.
     func testAMoveToWhatTheClickedBackupHasAlready() {
         for isBack in [true, false] {

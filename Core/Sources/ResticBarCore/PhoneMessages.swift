@@ -8,6 +8,12 @@ public enum PhoneMessages {
     /// one of its keys was saved anew, or this long has passed.
     public static let waitAfterRefusal: TimeInterval = 86400
 
+    /// Whether a refusal still keeps every message back. One that is dated ahead of the clock, as after the clock was set back,
+    /// doesn't. One second ahead is its own rounding.
+    static func holdsBack(_ refused: Date, now: Date) -> Bool {
+        refused.timeIntervalSince(now) <= 1 && now.timeIntervalSince(refused) < waitAfterRefusal
+    }
+
     /// Sends what is still to be sent, the newest message of each set, and returns how many were sent.
     /// `client` is nil when the settings have no Pushover: nothing can be sent then, and nothing is kept.
     /// `say` gets a line for the log. No line holds a key.
@@ -33,7 +39,7 @@ public enum PhoneMessages {
 
         guard let client else {
             let dropped = change { alerts -> Int in
-                defer { alerts.unsent = [] }
+                defer { (alerts.unsent, alerts.notSentSince) = ([], nil) }
                 return alerts.unsent.count
             }
             if dropped > 0 { say("phone: no Pushover in the settings, \(dropped) unsent dropped") }
@@ -44,12 +50,7 @@ public enum PhoneMessages {
         defer { phoneLock.unlock() }
 
         // Refused, and nothing has changed since: not again yet.
-        // A refusal dated ahead of the clock, as after the clock was set back, holds nothing back. One second
-        // ahead is its own rounding.
-        if let refused = change({ $0.refused }), refused.timeIntervalSince(now) <= 1, now.timeIntervalSince(refused) < waitAfterRefusal,
-           !client.keysChanged(since: refused) {
-            return 0
-        }
+        if let refused = change({ $0.refused }), holdsBack(refused, now: now), !client.keysChanged(since: refused) { return 0 }
 
         var tried: Set<String> = []
         var sent = 0
@@ -59,6 +60,7 @@ public enum PhoneMessages {
                 let (kept, dropped) = prune(alerts.unsent, now: now)
                 dropped.forEach { say("phone: dropped \"\($0.message.title)\", \($0.why)") }
                 alerts.unsent = kept
+                if kept.isEmpty { alerts.notSentSince = nil }
                 return kept.first { !tried.contains(key($0)) }
             }
             guard let message = next else { return sent }
@@ -68,16 +70,21 @@ public enum PhoneMessages {
                 change { alerts in
                     alerts.unsent.removeAll { key($0) == key(message) }
                     alerts.refused = nil
+                    alerts.notSentSince = nil
                 }
                 say("phone: sent \"\(message.title)\"")
                 sent += 1
             case .refused(let words):
                 // To the next whole second: the file keeps whole seconds, and a key that was saved in
                 // the same second, before the refusal, must not look newer than it.
-                change { alerts in alerts.refused = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.up)) }
+                change { alerts in
+                    alerts.refused = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.up))
+                    alerts.notSentSince = alerts.notSentSince ?? now
+                }
                 say("phone: not sent, \(words). Not tried again until one of Pushover's keys is saved anew, or for a day")
                 return sent
             case .notNow(let words):
+                change { alerts in alerts.notSentSince = alerts.notSentSince ?? now }
                 say("phone: not sent, \(words)")
                 return sent
             }

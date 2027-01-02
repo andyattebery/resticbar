@@ -22,12 +22,15 @@ public struct ServerCheck: Codable, Equatable {
     public var started: Bool
     /// Its last report, a success or a failure.
     public var lastPing: Date?
+    /// Since when it is down. nil when it isn't, and when Healthchecks didn't say.
+    public var downSince: Date?
 
-    public init(name: String, status: Status, started: Bool = false, lastPing: Date? = nil) {
+    public init(name: String, status: Status, started: Bool = false, lastPing: Date? = nil, downSince: Date? = nil) {
         self.name = name
         self.status = status
         self.started = started
         self.lastPing = lastPing
+        self.downSince = downSince
     }
 }
 
@@ -83,6 +86,8 @@ public struct HealthchecksClient {
     /// How old an answer may get before Healthchecks is asked again, and how old when the menu is opened.
     public static let interval: TimeInterval = 15 * 60
     public static let intervalWhenOpened: TimeInterval = 60
+    /// How long there can be no answer before the menu says so: a Mac without a network is no news.
+    public static let quietFor: TimeInterval = 86400
 
     /// Whether to ask now: never asked, asked with other settings, or the last asking is old enough.
     public static func isDue(settings: Settings.Healthchecks, lastSettings: Settings.Healthchecks?, lastTried: Date?,
@@ -101,7 +106,7 @@ public struct HealthchecksClient {
         self.transport = transport
     }
 
-    /// Asks once.
+    /// Asks once, and once more for each check that is down: since when.
     public func ask(now: Date) -> ServerResults {
         let key: String
         switch secrets.read(.healthchecksKey) {
@@ -123,9 +128,10 @@ public struct HealthchecksClient {
             var missing: [String] = []
             for name in settings.checks {
                 let same = list.filter { $0["name"] as? String == name }.map { entry in
-                    ServerCheck(name: name, status: ServerCheck.Status(rawValue: entry["status"] as? String ?? "") ?? .unknown,
-                                started: entry["started"] as? Bool ?? false,
-                                lastPing: (entry["last_ping"] as? String).flatMap(Web.time))
+                    let status = ServerCheck.Status(rawValue: entry["status"] as? String ?? "") ?? .unknown
+                    return ServerCheck(name: name, status: status, started: entry["started"] as? Bool ?? false,
+                                       lastPing: (entry["last_ping"] as? String).flatMap(Web.time),
+                                       downSince: status == .down ? downSince(entry["unique_key"] as? String, key: key) : nil)
                 }
                 guard !same.isEmpty else {
                     missing.append(name)
@@ -133,9 +139,21 @@ public struct HealthchecksClient {
                 }
                 let worst = ServerCheck.Status.worstFirst.first { status in same.contains { $0.status == status } } ?? .unknown
                 checks.append(ServerCheck(name: name, status: worst, started: same.contains { $0.started },
-                                          lastPing: same.compactMap { $0.lastPing }.max()))
+                                          lastPing: same.compactMap { $0.lastPing }.max(), downSince: same.compactMap { $0.downSince }.min()))
             }
             return ServerResults(asked: now, checks: checks, missing: missing)
         }
+    }
+
+    /// When a check that is down went down: the time of its newest change, if that was one to down. The check's last report isn't
+    /// it: that can be a later failure, or the last good one before a report that never came. nil when Healthchecks doesn't say,
+    /// as in the seconds before it has written the change. `check` is its `unique_key`, which becomes a part of the address.
+    private func downSince(_ check: String?, key: String) -> Date? {
+        guard let check, !check.isEmpty, check.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        let request = WebRequest(method: "GET", url: Web.address(settings.url, "/api/v3/checks/\(check)/flips/"), headers: ["X-Api-Key": key])
+        guard case .success(let answer) = transport.send(request), answer.status == 200,
+              let object = try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any],
+              let newest = (object["flips"] as? [[String: Any]])?.first, newest["up"] as? Int == 0 else { return nil }
+        return (newest["timestamp"] as? String).flatMap(Web.time)
     }
 }

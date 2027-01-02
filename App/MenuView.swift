@@ -70,12 +70,7 @@ struct MenuView: View {
         Button("Backups…") { AppWindow.backups.open(with: openWindow) }
         Divider()
 
-        if let server = menu.serverLine {
-            Button(server.text + "…") { show(MenuState.serverID) }
-        }
-        ForEach(menu.applesOwnLines) { line in
-            Button(line.text + "…") { show(line.id) }
-        }
+        // No problem, and still something to look at. On most days there is none of it.
         ForEach(menu.notes, id: \.self) { note in
             if note == MenuState.notificationsOffText {
                 Button(note + "…") { show(MenuState.notificationsID) }
@@ -83,7 +78,7 @@ struct MenuView: View {
                 Text(note)
             }
         }
-        if menu.serverLine != nil || !menu.applesOwnLines.isEmpty || !menu.notes.isEmpty {
+        if !menu.notes.isEmpty {
             Divider()
         }
 

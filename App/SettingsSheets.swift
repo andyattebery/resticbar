@@ -250,7 +250,7 @@ struct LeftOutSheet: View {
                     ExcludedList(title: draft.heading(of: list), list: list, folder: set.paths.first, problems: problems,
                                  draft: $draft, refused: $refused, sizes: sizes)
                 }
-                Text(below).foregroundStyle(draft.takenOff.isEmpty ? .secondary : .primary).fixedSize(horizontal: false, vertical: true)
+                if let below { Text(below).fixedSize(horizontal: false, vertical: true) }
             }
             .padding(20)
         }
@@ -259,10 +259,10 @@ struct LeftOutSheet: View {
         .onChange(of: draft) { refused = nil }
     }
 
-    /// What comes of the changes, or how an entry is written.
-    private var below: String {
+    /// What comes of the changes: how much more the next backup gets.
+    private var below: String? {
         let gone = draft.takenOff
-        guard !gone.isEmpty else { return "~ is your home folder. A name without a / in front is excluded wherever it is, and * stands for any letters." }
+        guard !gone.isEmpty else { return nil }
         let known = gone.compactMap(sizes.size)
         return known.isEmpty && gone.contains(where: sizes.isWaiting) ? "Measuring how much more the next backup gets…"
             : EntrySize.afterRemoval(known, waiting: known.count < gone.count)

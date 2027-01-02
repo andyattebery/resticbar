@@ -91,6 +91,61 @@ final class PhoneMessagesTests: XCTestCase {
         XCTAssertEqual(said.first, "phone: dropped \"Backup failed: home\", older than 7 days")
     }
 
+    private func notSentSince() -> Date? {
+        home.store.read(AlertsState.self, from: home.store.alertsFile)?.notSentSince
+    }
+
+    /// Since when nothing gets through. A newer message of the set takes the older one's place meanwhile, and the count goes on.
+    func testSinceWhenNoMessageGetsThrough() throws {
+        func add(_ new: OwnerMessage) throws {
+            var alerts = try XCTUnwrap(home.store.read(AlertsState.self, from: home.store.alertsFile))
+            alerts.unsent.append(new)
+            try home.store.write(alerts, to: home.store.alertsFile)
+        }
+        func later(_ hours: Double) -> Date { now.addingTimeInterval(hours * 3600) }
+        try wait([message(1)])
+        XCTAssertNil(notSentSince())
+        web.noAnswer("POST", path)
+        send(client())
+        XCTAssertEqual(notSentSince(), now)
+        for hours in [10.0, 20, 30] {
+            try add(message(Int(hours), minutesAgo: -hours * 60))
+            web.noAnswer("POST", path)
+            send(client(), at: later(hours))
+            XCTAssertEqual(unsent(), [Int(hours)])
+            XCTAssertEqual(notSentSince(), now)
+        }
+        // One gets through. The next that doesn't begins the count anew, and so does a refusal.
+        try web.answer("POST", path, fixture: "pushover-sent")
+        send(client(), at: later(31))
+        XCTAssertNil(notSentSince())
+        try add(message(40, minutesAgo: -40 * 60))
+        try web.answer("POST", path, fixture: "pushover-refused")
+        send(client(), at: later(40))
+        XCTAssertEqual(notSentSince(), later(40))
+    }
+
+    /// One set's message gets through and the other's doesn't: the phone is reached, so the count begins at the second.
+    func testOneThatGetsThroughBeginsTheCountAnew() throws {
+        try home.store.write(AlertsState(unsent: [message(1), message(2, set: "containers", minutesAgo: 5)], notSentSince: now.addingTimeInterval(-50_000)), to: home.store.alertsFile)
+        try web.answer("POST", path, fixture: "pushover-sent")
+        web.noAnswer("POST", path)
+        send(client())
+        XCTAssertEqual(unsent(), [2])
+        XCTAssertEqual(notSentSince(), now)
+    }
+
+    /// With nothing that waits there is nothing to count: after seven days, and without Pushover.
+    func testTheCountEndsWhenNothingWaits() throws {
+        for (client, messages) in [(client(), [message(1, minutesAgo: 8 * 24 * 60)]), (nil, [message(1)])] as [(PushoverClient?, [OwnerMessage])] {
+            try home.store.write(AlertsState(unsent: messages, notSentSince: now.addingTimeInterval(-8 * 86400)), to: home.store.alertsFile)
+            send(client)
+            XCTAssertEqual(unsent(), [])
+            XCTAssertNil(notSentSince())
+        }
+        XCTAssertTrue(web.requests.isEmpty)
+    }
+
     func testARefusedMessageStaysAndNothingIsSentUntilAKeyIsSavedAnew() throws {
         key(.pushoverToken, savedAt: now.addingTimeInterval(-3600))
         key(.pushoverUser, savedAt: now.addingTimeInterval(-3600))

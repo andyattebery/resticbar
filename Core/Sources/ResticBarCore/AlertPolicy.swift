@@ -26,11 +26,15 @@ public struct AlertsState: Codable, Equatable {
     public var unsent: [OwnerMessage]
     /// When Pushover last refused a message. Nothing is sent until one of its keys is newer than this, or a day has passed.
     public var refused: Date?
+    /// Since when messages for the phone wait and none has got through, whichever they are: a newer one of a set takes the older
+    /// one's place. nil when none waits.
+    public var notSentSince: Date?
 
-    public init(sets: [String: Failure] = [:], unsent: [OwnerMessage] = [], refused: Date? = nil) {
+    public init(sets: [String: Failure] = [:], unsent: [OwnerMessage] = [], refused: Date? = nil, notSentSince: Date? = nil) {
         self.sets = sets
         self.unsent = unsent
         self.refused = refused
+        self.notSentSince = notSentSince
     }
 
     /// A file from before the phone's messages has no `unsent`: that reads as none.
@@ -39,6 +43,7 @@ public struct AlertsState: Codable, Equatable {
         sets = try container.decode([String: Failure].self, forKey: .sets)
         unsent = try container.decodeIfPresent([OwnerMessage].self, forKey: .unsent) ?? []
         refused = try container.decodeIfPresent(Date.self, forKey: .refused)
+        notSentSince = try container.decodeIfPresent(Date.self, forKey: .notSentSince)
     }
 }
 

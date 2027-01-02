@@ -46,6 +46,8 @@ public struct BackupsFlow {
     public var openDays: Set<String>
     public var closedSections: Set<String>
     public private(set) var isOpen = false
+    /// A restore ended while the window wasn't in front, and it hasn't been since: until then the menu says how it ended.
+    public private(set) var hasUnseenEnd = false
 
     private var settings: Settings?
     private var reload = BackupsReload()
@@ -95,6 +97,11 @@ public struct BackupsFlow {
     }
 
     // MARK: - the window comes and goes
+
+    public mutating func restoreEnded(windowInFront: Bool) { hasUnseenEnd = !windowInFront }
+
+    /// Whoever looks at the window has the restore there: in its sidebar, or behind the toolbar's button while that is hidden.
+    public mutating func cameToFront() { hasUnseenEnd = false }
 
     /// The window opens: the list is read, always. Opened again, it shows the newest backup of the set it showed last,
     /// which is known only once the list is there.

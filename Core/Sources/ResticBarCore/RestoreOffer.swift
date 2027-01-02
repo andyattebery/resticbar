@@ -20,7 +20,6 @@ public struct RestoreOffer: Equatable {
         case failed(HelperAnswer.Problem)
     }
 
-    public static let lostLine = "Restored files lose their creation date, their locked and hidden flags, and access control lists."
     public static let runningLine = "A restore is running. This one can start when it has ended."
     public static let unfinishedLine = "An earlier restore didn't finish. Finish it or leave it unfinished first."
 

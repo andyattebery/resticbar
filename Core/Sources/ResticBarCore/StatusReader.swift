@@ -6,7 +6,7 @@ public struct RestoreStatus: Equatable {
     public var running: String?
     /// Whether "Cancel Restore" asks first: files are being written.
     public var cancelAsksFirst: Bool
-    /// How the last restore ended. It stays until the next one starts.
+    /// How the last restore ended, while nobody has seen that in its window (`BackupsFlow.hasUnseenEnd`).
     public var last: String?
 
     public init(running: String? = nil, cancelAsksFirst: Bool = false, last: String? = nil) {

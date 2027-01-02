@@ -50,6 +50,66 @@ final class HealthchecksClientTests: XCTestCase {
         XCTAssertEqual(results.missing, ["not-listed"])
     }
 
+    // MARK: - since when a check is down
+
+    private let changes = "/api/v3/checks/b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2/flips/"
+
+    /// restore-test failed on 27 December and again on 3 January. Since when it is down is the first of the two: the newest
+    /// change, and not the newest report.
+    func testSinceWhenACheckIsDown() throws {
+        try web.answer("GET", path, fixture: "healthchecks-checks")
+        try web.answer("GET", changes, fixture: "healthchecks-flips")
+        let results = try client().ask(now: now)
+        XCTAssertEqual(results.checks.map { $0.downSince }, [nil, at("2025-12-27T09:00:05Z"), nil])
+        XCTAssertEqual(results.checks[1].lastPing, at("2026-01-03T09:00:00Z"))
+        // Only the one that is down is asked about, with the same key, and to the last slash: without it there is a redirect.
+        XCTAssertEqual(web.asked, ["GET " + path, "GET " + changes])
+        XCTAssertEqual(web.requests[1].headers, ["X-Api-Key": "made-up-read-key"])
+        XCTAssertEqual(ServerResults(json: results.json()), results)
+    }
+
+    /// Healthchecks calls a check down some seconds before it writes the change. And an answer that isn't good says nothing:
+    /// the check is down all the same, and the asking hasn't failed.
+    func testACheckThatIsDownWithoutATime() throws {
+        let answers: [(Int, String)] = [(200, #"{"flips": [{"timestamp": "2025-12-20T09:12:40+00:00", "up": 1}]}"#), (200, #"{"flips": []}"#),
+                                        (200, "not json"), (200, #"{"flips": [{"up": 0}]}"#), (404, ""), (302, ""),
+                                        (500, #"{"flips": [{"timestamp": "2025-12-20T09:12:40+00:00", "up": 0}]}"#)]
+        for (status, body) in answers {
+            web = FakeWeb()
+            try web.answer("GET", path, fixture: "healthchecks-checks")
+            web.answer("GET", changes, status: status, body: body)
+            let results = try client().ask(now: now)
+            XCTAssertEqual(results.checks[1], ServerCheck(name: "restore-test", status: .down, lastPing: at("2026-01-03T09:00:00Z")), "\(status) \(body)")
+            XCTAssertEqual(results.asked, now)
+            XCTAssertNil(results.askFailed)
+        }
+        web = FakeWeb()
+        try web.answer("GET", path, fixture: "healthchecks-checks")
+        web.noAnswer("GET", changes)
+        XCTAssertNil(try client().ask(now: now).checks[1].downSince)
+    }
+
+    /// The identifier becomes a part of the address, so it can only be what Healthchecks makes: hexadecimal digits.
+    func testAnIdentifierThatIsNoneIsNotAskedFor() throws {
+        for identifier in [#""../../../other""#, #""a1b2?x""#, "\"\"", "null", "7", #""١٢""#] {
+            web = FakeWeb()
+            web.answer("GET", path, status: 200, body: #"{"checks": [{"name": "nightly-prune", "status": "down", "unique_key": \#(identifier)}]}"#)
+            XCTAssertEqual(try client(checks: ["nightly-prune"]).ask(now: now).checks, [ServerCheck(name: "nightly-prune", status: .down)], identifier)
+            XCTAssertEqual(web.requests.count, 1, identifier)
+        }
+    }
+
+    func testOfSeveralChecksOfOneNameTheEarliestFailureCounts() throws {
+        func entry(_ key: String, _ status: String) -> String { #"{"name": "nightly-prune", "status": "\#(status)", "unique_key": "\#(key)"}"# }
+        func down(_ time: String) -> String { #"{"flips": [{"timestamp": "\#(time)", "up": 0}]}"# }
+        web.answer("GET", path, status: 200, body: #"{"checks": [\#(entry("aa", "down")), \#(entry("bb", "up")), \#(entry("cc", "down"))]}"#)
+        web.answer("GET", path + "aa/flips/", status: 200, body: down("2026-01-04T08:00:00+00:00"))
+        web.answer("GET", path + "cc/flips/", status: 200, body: down("2026-01-02T08:00:00+00:00"))
+        XCTAssertEqual(try client(checks: ["nightly-prune"]).ask(now: now).checks,
+                       [ServerCheck(name: "nightly-prune", status: .down, downSince: at("2026-01-02T08:00:00Z"))])
+        XCTAssertEqual(web.requests.count, 3)
+    }
+
     func testSeveralChecksOfOneNameCountAsTheWorstWithTheNewestReport() throws {
         try web.answer("GET", path, fixture: "healthchecks-checks")
         let results = try client(checks: ["nightly-prune"]).ask(now: now)

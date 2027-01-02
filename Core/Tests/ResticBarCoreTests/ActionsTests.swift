@@ -69,6 +69,55 @@ final class ActionsTests: XCTestCase {
         XCTAssertEqual(Actions.startable(inputs(loaded: ["home"])), ["home"])
     }
 
+    // MARK: - a click that did nothing
+
+    /// The menu's line about it goes by itself once the sets have started after all, by their schedule or another click.
+    func testTheLineAboutAClickThatDidNothingGoesOnceTheSetsHaveRun() {
+        let clicked = at("2026-01-05T15:00:10Z"), now = at("2026-01-05T16:30:00Z")
+        let notTaken = ActionNote.notTaken(sets: ["home", "containers"], since: clicked), silent = ActionNote.silent(sets: ["home"], since: clicked)
+        var later = inputs(loaded: ["home", "containers"])
+        later.lastResults = ["home": madeUpResult(set: "home", outcome: .ok, ended: at("2026-01-05T14:00:40Z"))]
+        XCTAssertEqual(notTaken.text(later, now: now), "Home and Containers couldn't be started")
+        XCTAssertEqual(silent.text(later, now: now), "Home didn't start. Click \"Back Up Now\" again.")
+
+        // Home runs at the next full hour, and then it has run. Containers waits for its own time.
+        var running = inputs(loaded: ["home", "containers"], live: [("home", .running)])
+        XCTAssertEqual(notTaken.text(running, now: now), "Containers couldn't be started")
+        XCTAssertNil(silent.text(running, now: now))
+        later.lastResults["home"] = madeUpResult(set: "home", outcome: .failed, ended: at("2026-01-05T16:00:40Z"))
+        XCTAssertEqual(notTaken.text(later, now: now), "Containers couldn't be started")
+        XCTAssertNil(silent.text(later, now: now))
+        running.lastResults["containers"] = madeUpResult(set: "containers", outcome: .ok, ended: at("2026-01-05T16:01:00Z"))
+        XCTAssertNil(notTaken.text(running, now: now))
+    }
+
+    /// With wrong settings there are no sets to look at. The line doesn't show, and is there again once they are right.
+    func testTheLineAboutAClickOutlastsWrongSettings() {
+        let clicked = at("2026-01-05T15:00:10Z"), now = at("2026-01-05T16:30:00Z")
+        let wrong = StatusInputs(settings: .wrong(["x"])), idle = inputs(loaded: ["home"]), running = inputs(loaded: ["home"], live: [("home", .running)])
+        for note in [ActionNote.notTaken(sets: ["home"], since: clicked), .silent(sets: ["home"], since: clicked)] {
+            XCTAssertNil(note.text(wrong, now: now))
+            XCTAssertFalse(note.isOver(wrong, now: now))
+            XCTAssertFalse(note.isOver(idle, now: now))
+            XCTAssertTrue(note.isOver(running, now: now))
+        }
+        // A pause is known whatever the settings are.
+        XCTAssertTrue(ActionNote.pauseNotEnded.isOver(wrong, now: now))
+        XCTAssertFalse(ActionNote.pauseNotStarted.isOver(wrong, now: now))
+    }
+
+    func testTheLineAboutAPauseGoesOnceThePauseIsOnOrOver() {
+        let now = at("2026-01-05T16:30:00Z")
+        var inputs = inputs(loaded: ["home"])
+        XCTAssertEqual(ActionNote.pauseNotStarted.text(inputs, now: now), "The pause couldn't be started")
+        XCTAssertNil(ActionNote.pauseNotEnded.text(inputs, now: now))
+        inputs.pause = PauseState(started: at("2026-01-05T16:00:00Z"), ends: at("2026-01-06T16:00:00Z"))
+        XCTAssertNil(ActionNote.pauseNotStarted.text(inputs, now: now))
+        XCTAssertEqual(ActionNote.pauseNotEnded.text(inputs, now: now), "The pause couldn't be ended")
+        // It ran out by itself.
+        XCTAssertNil(ActionNote.pauseNotEnded.text(inputs, now: at("2026-01-06T16:00:01Z")))
+    }
+
     func testCancelStopsTheRunningAndTheWaitingSet() {
         let launchctl = FakeLaunchctl()
         Actions.cancel(inputs(loaded: ["home", "containers"], live: [("containers", .waiting), ("home", .running)]), launchctl: launchctl)

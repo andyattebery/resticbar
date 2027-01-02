@@ -115,8 +115,8 @@ private struct HealthchecksFields: View {
         }) {
             if saved == nil { Text("Fill in the fields below first.") }
             if isOn {
-                if status.askingServer { Text("Asking Healthchecks…") } else if let trouble = status.serverTrouble { Problem(text: "No answer: \(trouble)") } else if let line = status.menu.serverLine {
-                    Text(line.detail.title)
+                if status.askingServer { Text("Asking Healthchecks…") } else if let trouble = status.serverTrouble { Problem(text: "No answer: \(trouble)") } else if let summary = status.menu.serverSummary {
+                    Text(summary)
                 }
             }
         }

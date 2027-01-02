@@ -36,7 +36,7 @@ private struct DetailView: View {
     private var symbol: String { detail.isProblem ? Symbols.warning : Symbols.information }
     private var color: Color { detail.isProblem ? .orange : .secondary }
     private var facts: [(label: String, value: String)] {
-        [("Failing since", detail.since), ("Last tried", detail.lastTried), ("Last checked", detail.checked)].compactMap { label, time in
+        [("Failing since", detail.since), ("Last tried", detail.lastTried)].compactMap { label, time in
             time.map { (label, TimeText.time($0, now: now, calendar: .current, locale: .autoupdatingCurrent)) }
         } + (detail.more > 0 ? [("Listed", "the first \(detail.unreadable.count) of \(detail.unreadable.count + detail.more)")] : [])
     }
@@ -65,12 +65,7 @@ private struct DetailView: View {
             RowGroup(label: group.reason, rows: group.files.map { Row(id: $0.id, title: $0.name, below: $0.folder, copied: $0.path) })
         }
         if !files.isEmpty { return files }
-        let checks = detail.checks.enumerated().map { index, check in
-            let below = check.state + (check.lastReport.isEmpty ? "" : ", last report \(check.lastReport)")
-            return Row(id: index, title: check.name, below: below, copied: "\(check.name): \(below)")
-        }
-        let list = detail.list.enumerated().map { Row(id: $0.offset, title: $0.element, below: "", copied: $0.element) }
-        return [RowGroup(label: nil, rows: checks + list)]
+        return [RowGroup(label: nil, rows: detail.list.enumerated().map { Row(id: $0.offset, title: $0.element, below: "", copied: $0.element) })]
     }
 }
 

@@ -1002,8 +1002,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(result.applesOwn.items.map { $0.item }, [applesOwn("a.bin")])
         XCTAssertNil(result.lastOk)
         XCTAssertEqual(messages().map { $0.kind }, [.failure])
-        XCTAssertEqual(messages().first?.text,
-                       "1 file couldn't be read, and 1 of Apple's own files, which don't count. A backup of everything else was stored.")
+        XCTAssertEqual(messages().first?.text, "1 file couldn't be read. A backup of everything else was stored.")
         XCTAssertEqual(alerts()?.sets["home"]?.reported, .unreadable)
         // The log's last line is restic's own for a failure: the count of Apple's own is said for a good run alone.
         XCTAssertTrue(home.log().contains("home ended: unreadable, Warning: at least one source file could not be read"))

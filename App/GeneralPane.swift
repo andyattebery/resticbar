@@ -15,7 +15,6 @@ struct GeneralPane: View {
                 SavedToggle(title: "Open at login", isOn: settings.openAtLogin) { on, done in
                     model.change(.openAtLogin(on), at: .openAtLogin) { _ in done() }
                 } below: {
-                    Text("Backups start on schedule without it.")
                     Refused(model.refused[.openAtLogin])
                 }
                 if status.loginSwitchedOff {
@@ -33,7 +32,6 @@ struct GeneralPane: View {
                         model.change(.lockWait(minutes: minutes), at: .lockWait) { _ in done() }
                     }
                 } below: {
-                    Text("A cleanup on the server can lock it for hours.")
                     Refused(model.refused[.lockWait])
                 }
                 LabeledContent("Path to restic") { Text(settings.restic).textSelection(.enabled) }
@@ -80,15 +78,14 @@ private struct RepositorySection: View {
         SettingRow("Repository password") {
             Input(title: "Repository password", text: draft.password, prompt: draft.wrappedValue.knowsPassword ? "" : keep, secret: "the repository password")
         } below: {
-            Text("The backups are encrypted with it. A new one here doesn't change the repository's own.")
             KeychainTrouble(model: model, secret: .password, name: "password")
         }
         SettingRow("Host name") {
             Input(title: "Host name", text: draft.host)
         } below: {
-            Text(draft.wrappedValue.hostChanged
-                ? "This starts a history of its own: the next backup reads every file again, and earlier ones leave the list in “Backups…”."
-                : "This Mac's backups are stored under this name.")
+            if draft.wrappedValue.hostChanged {
+                Text("This starts a history of its own: the next backup reads every file again, and earlier ones leave the list in “Backups…”.")
+            }
         }
     }
 
@@ -156,11 +153,7 @@ private struct PauseLengths: View {
                         Spacer()
                     }
                 }
-                Group {
-                    Text("“Pause For” in the menu offers these.")
-                    Refused(model.refused[.pauseChoices])
-                }
-                .font(.subheadline).foregroundStyle(.secondary)
+                Refused(model.refused[.pauseChoices]).font(.subheadline)
             }
         }
     }

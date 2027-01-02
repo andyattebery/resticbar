@@ -1,5 +1,44 @@
 import Foundation
 
+/// A click that did nothing, as a plain line of the menu. It is over by itself once what was asked for has happened.
+public enum ActionNote: Equatable {
+    /// launchd didn't take the start of these sets, by name.
+    case notTaken(sets: [String], since: Date)
+    /// It took them, and they showed no sign of having started.
+    case silent(sets: [String], since: Date)
+    case pauseNotStarted
+    case pauseNotEnded
+
+    public static let pauseNotStartedText = "The pause couldn't be started"
+    public static let pauseNotEndedText = "The pause couldn't be ended"
+    public static func notTakenText(_ titles: [String]) -> String { titles.joined(separator: " and ") + " couldn't be started" }
+    public static func silentText(_ titles: [String]) -> String { titles.joined(separator: " and ") + " didn't start. Click \"Back Up Now\" again." }
+
+    /// The line as things are now, with the sets that haven't started since. nil once it is over.
+    public func text(_ inputs: StatusInputs, now: Date) -> String? {
+        switch self {
+        case .notTaken(let sets, let since):
+            let titles = Actions.silent(started: sets, since: since, inputs: inputs)
+            return titles.isEmpty ? nil : ActionNote.notTakenText(titles)
+        case .silent(let sets, let since):
+            let titles = Actions.silent(started: sets, since: since, inputs: inputs)
+            return titles.isEmpty ? nil : ActionNote.silentText(titles)
+        case .pauseNotStarted: return inputs.pause?.isOn(now) == true ? nil : ActionNote.pauseNotStartedText
+        case .pauseNotEnded: return inputs.pause?.isOn(now) == true ? ActionNote.pauseNotEndedText : nil
+        }
+    }
+
+    /// Whether it can be forgotten. With wrong settings there are no sets to look at, and nothing has started for that.
+    public func isOver(_ inputs: StatusInputs, now: Date) -> Bool {
+        switch self {
+        case .notTaken, .silent:
+            guard case .ok = inputs.settings else { return false }
+            return text(inputs, now: now) == nil
+        case .pauseNotStarted, .pauseNotEnded: return text(inputs, now: now) == nil
+        }
+    }
+}
+
 /// What the menu's two buttons do. launchd is the only thing that starts a backup.
 public enum Actions {
     /// Starts every set whose job is loaded, in the settings' order. They queue: one backup runs at a time.

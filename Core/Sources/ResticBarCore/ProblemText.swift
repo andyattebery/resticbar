@@ -22,9 +22,7 @@ public enum ProblemText {
     public static func message(for result: LastResult) -> String {
         switch result.outcome {
         case .unreadable:
-            // Apple's own files that macOS kept closed in the same run are no failure, and were left out too.
-            let besides = result.applesOwn.count > 0 ? ", and \(result.applesOwn.count) of Apple's own files, which don't count" : ""
-            return line(for: result) + besides + ". A backup of everything else was stored."
+            return line(for: result) + ". A backup of everything else was stored."
         case .locked: return "The repository stayed locked for the whole wait. Nothing was backed up."
         case .wrongPassword: return "The repository's password is wrong. Nothing was backed up."
         case .noRepository: return "There is no repository at the address. Nothing was backed up."
@@ -55,12 +53,15 @@ public enum ProblemText {
     public static func missingFolder(_ folder: String) -> String { "The folder \(folder) isn't there." }
     public static let emptyBackup = "An empty backup was stored: everything in its folders is excluded, or they are empty."
 
-    /// What the menu says about Apple's own files that macOS kept closed, after "<title>: ".
+    /// How many of Apple's own files macOS kept closed, as the settings window has it beside "Couldn't be read".
+    public static func applesOwnCount(_ count: Int) -> String { "\(count) of Apple's own files" }
+
+    /// The title of the window "Details" about them.
     public static func applesOwnLine(count: Int) -> String {
-        count == 1 ? "1 of Apple's own files wasn't backed up" : "\(count) of Apple's own files weren't backed up"
+        applesOwnCount(count) + (count == 1 ? " wasn't backed up" : " weren't backed up")
     }
 
-    /// What the window behind that line says, above the files. `ended` is when the run ended, in the menu's words.
+    /// What that window says above the files. `ended` is when the run ended, in the menu's words.
     public static func applesOwnDetail(ended: String) -> String {
         "macOS keeps these files closed: to every program but the one that made them, or to everybody at times, as while the screen is locked. "
             + "restic couldn't read them in this backup's last run, which ended \(ended). They don't count as a failure."

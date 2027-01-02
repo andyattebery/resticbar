@@ -34,7 +34,6 @@ struct RestoreSheet: View {
                 if let blocked = RestoreOffer.blockedLine(unfinished: model.unfinished != nil, running: model.isRestoring) {
                     Problem(text: blocked).fixedSize(horizontal: false, vertical: true)
                 }
-                Text(RestoreOffer.lostLine).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .padding()
             .frame(width: 480)
