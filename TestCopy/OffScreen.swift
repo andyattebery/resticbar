@@ -64,13 +64,13 @@ enum OffScreen {
         return rect.offsetBy(dx: shift, dy: 0)
     }
 
-    /// Mission Control shows every window that stands anywhere, but for these.
-    static func keepOutOfMissionControl(_ window: NSWindow) { window.collectionBehavior = [.transient, .ignoresCycle] }
+    /// Mission Control brings every window onto the screen, wherever it stands, but for one that is as fixed as the desktop.
+    static func keepOutOfMissionControl(_ window: NSWindow) { window.collectionBehavior = [.stationary, .ignoresCycle] }
 
     private static func hideWhatIsNew() {
         for window in NSApp.windows {
             guard window.responds(to: NSSelectorFromString("statusItem")) else {
-                if !window.collectionBehavior.contains(.transient) { keepOutOfMissionControl(window) }
+                if !window.collectionBehavior.contains(.stationary) { keepOutOfMissionControl(window) }
                 continue
             }
             // The icon in the menu bar is SwiftUI's. It goes as soon as it is there.

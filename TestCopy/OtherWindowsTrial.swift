@@ -14,8 +14,7 @@ extension Trial {
         func window() -> NSWindow? { NSApp.windows.first { $0.identifier?.rawValue == name && $0.isVisible } }
         click()
         guard await until(10, "the window \(name)", { window() != nil }) else { return nil }
-        OffScreen.front = window()
-        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window())
+        giveTheKeyboard(to: window())
         await pause(0.5)
         return window()
     }

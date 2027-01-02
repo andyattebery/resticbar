@@ -13,9 +13,12 @@
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 root=/private/tmp/resticbar-test
-place=$root/$(basename "$repo")-$(printf '%s' "$repo" | shasum | cut -c1-8)
+checksum=$(printf '%s' "$repo" | shasum | cut -c1-8)
+place=$root/$(basename "$repo")-$checksum
 name="ResticBar Test"
 identifier=io.github.andyattebery.resticbar.test
+# Each part of a trial has one of its own, and so preferences of its own, also beside a trial of another folder.
+trial_identifier() { echo "$identifier.trial-$checksum-$1"; }
 built="$place/derived/Build/Products/Debug/$name.app"
 parts="states backups restores settings settings-window other-windows pictures-backups pictures-others"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
@@ -156,7 +159,7 @@ remove_copy() {
   close_copy
   end "$place"
   if [ -n "$(open_copies)" ]; then echo "its preferences stay: another copy is open"; else forget "$identifier"; fi
-  for part in $parts; do forget "$identifier.trial-$part"; done
+  for part in $parts; do forget "$(trial_identifier "$part")"; done
   trap - EXIT
   clear "$place"
   rmdir "$root" 2> /dev/null
@@ -179,10 +182,9 @@ try_copy() {
   made=$?
   wait "$building" || exit 1
   [ "$made" = 0 ] || die "the home folders couldn't be made"
-  # Each part under an identifier of its own, and so with preferences of its own: which pane Settings shows is one of them.
   for part in $parts; do
     mkdir -p "$place/trial/$part" && cp -Rc "$built" "$place/trial/$part/"
-    plutil -replace CFBundleIdentifier -string "$identifier.trial-$part" "$place/trial/$part/$name.app/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string "$(trial_identifier "$part")" "$place/trial/$part/$name.app/Contents/Info.plist"
     codesign --force --sign - "$place/trial/$part/$name.app" 2> /dev/null || die "the trial's app couldn't be signed"
   done
   for part in $parts; do "$place/trial/$part/$name.app/Contents/MacOS/$name" -run "$place/try-$part" -trial "$part" > "$place/try-$part/out.txt" 2>&1 & done
@@ -208,7 +210,7 @@ try_copy() {
     [ ! -d "$folder/pictures" ] || cp "$folder"/pictures/* "$place/pictures/"
     cp "$folder/notes.txt" "$place/pictures/notes-$part.txt"
   done
-  for part in $parts; do forget "$identifier.trial-$part"; done
+  for part in $parts; do forget "$(trial_identifier "$part")"; done
   # What went wrong is easier found with the folders still there.
   [ "$bad" != 0 ] || clear "$place/trial" "$place"/try-*
   echo "pictures of every window: $place/pictures"

@@ -99,6 +99,21 @@ final class Trial {
         choose("Back Up Now", in: iconMenu)
     }
 
+    /// A window that has just opened gets the keyboard, as far as it knows.
+    func giveTheKeyboard(to window: NSWindow?) {
+        OffScreen.front = window
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+    }
+
+    /// Settings reads nothing before it has heard that it opened. On a busy Mac it is on the way for a while and not listening yet.
+    func untilSettingsIsOpen() async {
+        await until(15, "Settings, open") {
+            guard let window = self.settingsScene else { return false }
+            self.giveTheKeyboard(to: window)
+            return self.status.settings.hasAskedForValues
+        }
+    }
+
     func state(_ title: String) -> MadeUpState { MadeUpState.all.first { $0.title == title }! }
 
     private func says(_ menu: MenuState) -> String {
@@ -141,12 +156,14 @@ final class Trial {
         check(menu.items.filter { $0.state == .on }.map(\.title) == ["Repository Locked"], "a click puts the checkmark there")
         for state in MadeUpState.all where state.showsInSettings {
             menu.performActionForItem(at: menu.indexOfItem(withTitle: state.title))
-            await until(10, "Settings for \(state.title)") { self.settingsScene != nil }
+            await untilSettingsIsOpen()
             await until(12, "the state \(state.title)") { state.shows(self.status.menu) }
-            await pause(1)
-            let words = settingsScene.map { OffScreen.words(in: $0) } ?? []
+            var words: [String] = []
+            await until(10, "the row “Skipped” in Settings") {
+                words = self.settingsScene.map { OffScreen.words(in: $0) } ?? []
+                return words.contains("Skipped")
+            }
             check(words.contains("Skipped") && words.contains { $0.contains("2 protected macOS files") }, "\(state.title) can be seen in Settings: \(words)")
-            OffScreen.front = settingsScene
             await picture("settings-" + state.title.lowercased().replacingOccurrences(of: " ", with: "-"))
             settingsScene?.performClose(nil)
         }

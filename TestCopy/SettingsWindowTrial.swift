@@ -64,8 +64,7 @@ extension Trial {
         case .appMenu:
             guard let menu = NSApp.mainMenu?.items.first?.submenu else { return check(false, "the app has no menu") }
             choose("Settings…", in: menu)
-            guard let window = settingsScene else { return }
-            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+            giveTheKeyboard(to: settingsScene)
         }
     }
 
@@ -78,8 +77,7 @@ extension Trial {
 
     private func open(_ way: Way) async {
         click(way)
-        await until(10, "the window Settings") { self.settingsScene != nil }
-        OffScreen.front = settingsScene
+        await untilSettingsIsOpen()
         await pause(0.9)
     }
 
