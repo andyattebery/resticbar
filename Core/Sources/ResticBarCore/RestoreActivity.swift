@@ -186,7 +186,7 @@ public struct RestoreActivity: Equatable {
         public var stop: String
     }
 
-    /// How long `Starting the restore` stands for a restic that hasn't printed anything.
+    /// How long `Preparing to restore…` stands for a restic that hasn't printed anything.
     public static let patience: TimeInterval = 10
 
     /// What is restored: `notes`, or `3 items`.
@@ -282,24 +282,24 @@ public struct RestoreActivity: Equatable {
             // The helper said how each file went, and then ended badly all the same: with a failed file that is its way of
             // saying so. Without one, restic reported an error that names no file, and the restore doesn't count as finished.
             if case .failed(let words) = answer, (end.failed ?? 0) == 0, (end.unfinished ?? 0) == 0 {
-                alert = HelperAnswer.Problem(title: "An error was reported during the restore of “\(name)”, so it doesn't count as finished.", words: words, canTryAgain: false)
+                alert = HelperAnswer.Problem(title: "The restore of “\(name)” couldn’t be completed because of an error.", words: words, canTryAgain: false)
             }
             // The repository never let the restore begin, and the helper named the files all the same, as it does when
             // something was put into the waiting folder: the files' count alone wouldn't say why.
             if [.locked, .noRepository, .wrongPassword].contains(answer), let problem = answer.problem {
-                alert = HelperAnswer.Problem(title: "The restore of “\(name)” didn't start. " + problem.title, words: problem.words, canTryAgain: problem.canTryAgain)
+                alert = HelperAnswer.Problem(title: "“\(name)” couldn’t be restored. " + problem.title, words: problem.words, canTryAgain: problem.canTryAgain)
                 startReason = problem.title
             }
             return
         }
         switch answer {
-        case .refused(let why): alert = HelperAnswer.Problem(title: "“\(name)” can't be restored.", words: why, canTryAgain: false)
-        case .done: alert = HelperAnswer.Problem(title: "The restore of “\(name)” ended without saying how.", words: "", canTryAgain: false)
+        case .refused(let why): alert = HelperAnswer.Problem(title: "“\(name)” can’t be restored.", words: ProblemText.sentence(why), canTryAgain: false)
+        case .done: alert = HelperAnswer.Problem(title: "The restore of “\(name)” ended unexpectedly.", words: "", canTryAgain: false)
         default:
             if let problem = answer.problem {
                 // Once files were being written, "didn't start" would be untrue: the folder can hold some of them.
-                let what = hadBegun ? "ended before it had finished" : "didn't start"
-                alert = HelperAnswer.Problem(title: "The restore of “\(name)” \(what). " + problem.title, words: problem.words, canTryAgain: problem.canTryAgain)
+                let what = hadBegun ? "The restore of “\(name)” was interrupted" : "“\(name)” couldn’t be restored"
+                alert = HelperAnswer.Problem(title: what + ". " + problem.title, words: problem.words, canTryAgain: problem.canTryAgain)
                 // Where there are no words of restic's, the reason itself is what the page has.
                 startReason = problem.title
             }
@@ -319,7 +319,8 @@ public struct RestoreActivity: Equatable {
     /// The restore's page, as labelled values: its state in a few words, where it restores to, which backup it is from,
     /// and an error's own words.
     public func facts(now: Date, calendar: Calendar, locale: Locale, from source: String?) -> [BackupSidebar.Fact] {
-        var facts = [BackupSidebar.Fact(label: "Status", value: panelLine(now: now, calendar: calendar, locale: locale)),
+        var facts = [BackupSidebar.Fact(label: "Status", value: isRunning ? line(now: now, calendar: calendar, locale: locale)
+                                                                           : panelLine(now: now, calendar: calendar, locale: locale)),
                      BackupSidebar.Fact(label: "To", value: placeText)]
         if let source { facts.append(BackupSidebar.Fact(label: "From", value: source)) }
         // Why a stopped restore has nothing to finish: said with the other values, where they are read.
@@ -339,13 +340,13 @@ public struct RestoreActivity: Equatable {
     public func line(now: Date, calendar: Calendar, locale: Locale) -> String {
         guard isRunning else { return endLine }
         switch phase {
-        case nil, .preparing?: return "Starting the restore"
+        case nil, .preparing?: return "Preparing to restore…"
         case .waiting?:
             // The helper says "waiting" before every start of restic, and restic says nothing while it waits for a lock.
-            guard let since = waitingSince, now.timeIntervalSince(since) >= RestoreActivity.patience else { return "Starting the restore" }
-            return "The restore hasn't started. Waiting since \(TimeText.clock(since, calendar: calendar, locale: locale)). It starts by itself."
-        case .restoring?: return hasProgress ? "Restoring \(files) of \(RestoreOffer.files(totalFiles))" : "Restoring"
-        case .checking?: return "Checking the restored files"
+            guard let since = waitingSince, now.timeIntervalSince(since) >= RestoreActivity.patience else { return "Preparing to restore…" }
+            return "Waiting for the repository since \(TimeText.clock(since, calendar: calendar, locale: locale))"
+        case .restoring?: return hasProgress ? "Restoring \(files.formatted()) of \(RestoreOffer.files(totalFiles))" : "Restoring"
+        case .checking?: return "Verifying restored files…"
         }
     }
 
@@ -364,13 +365,13 @@ public struct RestoreActivity: Equatable {
 
     public var cancelQuestion: Question {
         Question(title: "Stop the restore of “\(name)”?",
-                 text: "A file that is being written may be left incomplete. You can finish the restore later.",
+                 text: "You can resume it later. Until then, files may be incomplete.",
                  keep: "Keep Restoring", stop: "Stop Restore")
     }
 
     public var quitQuestion: Question {
         Question(title: "Quit and stop the restore?",
-                 text: "The restore of “\(name)” stops with ResticBar. A file that is being written may be left incomplete. You can finish the restore later.",
+                 text: "The restore of “\(name)” will stop. You can resume it later.",
                  keep: "Cancel", stop: "Stop and Quit")
     }
 
@@ -409,25 +410,25 @@ public struct RestoreActivity: Equatable {
         }
         let restored = max(end?.restored ?? 0, counts[.restored] ?? 0)
         if endedWell { return "Restored \(RestoreOffer.files(restored))" }
-        if end != nil, alert != nil { return "Ended with an error" }
-        if end == nil { return wasStopped ? "Stopped" : hadBegun ? "Ended before it had finished" : "Didn't start" }
+        if end != nil, alert != nil { return "Failed" }
+        if end == nil { return wasStopped ? "Stopped" : hadBegun ? "Interrupted" : "Not started" }
         let failed = max(end?.failed ?? 0, counts[.failed] ?? 0), unfinished = max(end?.unfinished ?? 0, counts[.unfinished] ?? 0)
-        if unfinished > 0 { return "Didn't finish" }
-        if failed > 0 { return "\(RestoreOffer.files(failed)) couldn't be restored" }
+        if unfinished > 0 { return "Unfinished" }
+        if failed > 0 { return "\(RestoreOffer.files(failed)) couldn’t be restored" }
         return "Some items were skipped"
     }
 
     private var endLine: String {
         let restored = max(end?.restored ?? 0, counts[.restored] ?? 0)
         if endedWell { return "Restored \(RestoreOffer.files(restored)) to \(tilde(place))" }
-        if end != nil, alert != nil { return "The restore of “\(name)” to \(tilde(place)) ended with an error" }
+        if end != nil, alert != nil { return "The restore of “\(name)” failed" }
         if end == nil {
             if wasStopped { return "The restore of “\(name)” was stopped" }
-            return hadBegun ? "The restore of “\(name)” ended before it had finished" : "The restore of “\(name)” didn't start"
+            return hadBegun ? "The restore of “\(name)” was interrupted" : "The restore of “\(name)” didn’t start"
         }
         let failed = max(end?.failed ?? 0, counts[.failed] ?? 0), unfinished = max(end?.unfinished ?? 0, counts[.unfinished] ?? 0)
-        if unfinished > 0 { return "The restore of “\(name)” didn't finish: \(RestoreOffer.files(unfinished)) may be incomplete" }
-        if failed > 0 { return "Restored \(RestoreOffer.files(restored)) to \(tilde(place)). \(RestoreOffer.files(failed)) couldn't be restored" }
+        if unfinished > 0 { return "The restore of “\(name)” is unfinished: \(RestoreOffer.files(unfinished)) may be incomplete" }
+        if failed > 0 { return "Restored \(RestoreOffer.files(restored)) to \(tilde(place)). \(RestoreOffer.files(failed)) couldn’t be restored" }
         return "Restored \(RestoreOffer.files(restored)) to \(tilde(place)). Some items were skipped"
     }
 

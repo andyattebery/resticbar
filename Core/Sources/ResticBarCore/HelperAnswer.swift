@@ -31,10 +31,10 @@ public enum HelperAnswer: Equatable {
         case .exit(Outcome.exitKeychain): self = .keychain(last ?? "")
         case .exit(Outcome.exitRefused): self = .refused(lines.last { $0.type == .refused }?.why ?? last ?? "")
         case .exit(Outcome.exitCancelled): self = .stopped
-        case .exit(let code): self = .failed(last ?? "resticbar-helper ended with exit code \(code)")
+        case .exit(let code): self = .failed(last ?? "resticbar-helper exited with code \(code)")
         // A stop that reaches the helper at its very start ends it before it has set itself up to pass the signal on.
         case .signal(SIGINT): self = .stopped
-        case .signal(let signal): self = .failed("resticbar-helper was ended by signal \(signal)")
+        case .signal(let signal): self = .failed("resticbar-helper was terminated by signal \(signal)")
         case .notStarted(let why): self = .failed("resticbar-helper could not be started: \(why)")
         }
     }
@@ -51,13 +51,13 @@ public enum HelperAnswer: Equatable {
     public var problem: Problem? {
         switch self {
         case .done, .stopped: return nil
-        case .locked: return Problem(title: "The repository is locked right now. Try again in a while.", words: "", canTryAgain: true)
-        case .noRepository: return Problem(title: "There is no repository at the address in the settings.", words: "", canTryAgain: true)
-        case .wrongPassword: return Problem(title: "The repository's password is wrong.", words: "", canTryAgain: true)
+        case .locked: return Problem(title: "The repository is locked. Try again later.", words: "", canTryAgain: true)
+        case .noRepository: return Problem(title: "The repository can’t be found.", words: "", canTryAgain: true)
+        case .wrongPassword: return Problem(title: "Incorrect repository password.", words: "", canTryAgain: true)
         case .badSettings: return Problem(title: MenuState.settingsText + ".", words: "", canTryAgain: true)
-        case .keychain(let words): return Problem(title: "The Mac's keychain didn't give the repository's address or password.", words: words, canTryAgain: true)
-        case .refused(let why): return Problem(title: "This can't be done.", words: why, canTryAgain: false)
-        case .failed(let words): return Problem(title: "The repository couldn't be read.", words: words, canTryAgain: true)
+        case .keychain(let words): return Problem(title: "The repository address or password couldn’t be read from the keychain.", words: words, canTryAgain: true)
+        case .refused(let why): return Problem(title: "The operation can’t be completed.", words: why, canTryAgain: false)
+        case .failed(let words): return Problem(title: "The repository couldn’t be read.", words: words, canTryAgain: true)
         }
     }
 

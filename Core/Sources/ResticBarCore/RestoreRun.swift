@@ -56,7 +56,7 @@ public final class RestoreRun {
     /// record: the request names the folder.
     func look() -> Int32 {
         do {
-            guard request.isFinish else { throw RestoreStop.refused("only the folder of a restore that didn't finish is looked at") }
+            guard request.isFinish else { throw RestoreStop.refused("only the folder of an unfinished restore can be examined") }
             let plan = try RestorePlan.make(request: request, session: session, library: library, comparing: false)
             // Every file and link that the restore was to bring. restic can't make a socket, so none is expected.
             let leaves = plan.entries.filter { $0.isLeaf && !$0.item.isSocket }.sorted { $0.relative < $1.relative }
@@ -97,10 +97,10 @@ public final class RestoreRun {
         do {
             try store.makeFolder()
         } catch {
-            return ended(RestoreStop.refused("the app's own folder can't be used: \(error.localizedDescription)"))
+            return ended(RestoreStop.refused("ResticBar’s folder can’t be used: \(error.localizedDescription)"))
         }
         guard let own = FileLock.lock(at: store.restoreLockFile, patience: RestoreRun.lockPatience) else {
-            return ended(RestoreStop.refused("another restore is running"))
+            return ended(RestoreStop.refused("another restore is in progress"))
         }
         defer { own.unlock() }
         // Before anything is asked of restic: a restore that is refused here starts nothing.
@@ -235,7 +235,7 @@ public final class RestoreRun {
             } else if finishing ? outcome.named[entry.relative] == nil : outcome.named[entry.relative] != .restored {
                 bad[entry.relative] = "not restored"
             } else if look?.kind != entry.item.kind || (entry.item.kind == .file && look?.size != entry.item.size) {
-                bad[entry.relative] = "doesn't match backup"
+                bad[entry.relative] = "doesn’t match backup"
             } else if let compared, entry.item.kind == .file, compared[entry.relative] != .unchanged {
                 bad[entry.relative] = "not verified"
             }
@@ -277,7 +277,7 @@ public final class RestoreRun {
         mkdir(parent, 0o755)
         // Made here, and not by restic: restic would also write into one that has appeared meanwhile.
         guard mkdir(plan.place, 0o700) == 0 else {
-            throw RestoreStop.refused("\(plan.place) couldn't be made: \(String(cString: strerror(errno)))")
+            throw RestoreStop.refused("“\(plan.place)” couldn’t be created: \(String(cString: strerror(errno)))")
         }
         let expected = plan.entries.filter { $0.isLeaf && $0.state != .leftAlone }
         // From here on a file in the folder can be half written. The record says so until the restore has finished, and it is
@@ -289,7 +289,7 @@ public final class RestoreRun {
         guard let record, record.save(store: store) else {
             RestoreRecord.remove(store: store)
             rmdir(plan.place)
-            throw RestoreStop.refused("the record of this restore couldn't be written, so nothing was restored")
+            throw RestoreStop.refused("the restore record couldn’t be saved, so nothing was restored")
         }
         var restored = restore(plan.items, from: plan, into: plan.place, expected: expected)
         // restic can have waited for hours for a lock, with the empty folder standing there. If it isn't the folder that
@@ -342,16 +342,16 @@ public final class RestoreRun {
         var record: RestoreRecord?
         if case .record(let read) = found { record = read }
         if request.isFinish {
-            guard let record, record.isOf(request) else { return "no restore into \(request.place) is unfinished" }
-            guard record.folderIsItsOwn else { return "\(request.place) isn't the folder that the restore made" }
+            guard let record, record.isOf(request) else { return "there is no unfinished restore in “\(request.place)”" }
+            guard record.folderIsItsOwn else { return "“\(request.place)” was replaced since the restore" }
             return nil
         }
         guard let record else {
             // A file that is there and is no record is of a restore that nobody can name any more. It is kept under another
             // name before this restore writes its own, and never written over: if that can't be done, nothing is restored.
-            if found == .unopened { return "the record of an earlier restore couldn't be opened" }
+            if found == .unopened { return "the record of an earlier restore couldn’t be opened" }
             if found == .damaged, RestoreRecord.putAsideIfUnreadable(store: store, clock: clock) == nil {
-                return "the record of an earlier restore can't be read, and couldn't be put aside"
+                return "the record of an earlier restore can’t be read or renamed"
             }
             return nil
         }
@@ -360,16 +360,16 @@ public final class RestoreRun {
             RestoreRecord.remove(store: store)
             return nil
         }
-        return "an earlier restore, into \(record.place), didn't finish"
+        return "an earlier restore to “\(record.place)” is unfinished"
     }
 
     /// Restores the whole selection again over the folder of a restore that didn't finish.
     private func finish(_ plan: RestorePlan) throws -> Int32 {
         if let inTheWay = plan.inTheWayOfAFinish {
-            throw RestoreStop.refused("\(plan.path(inTheWay.relative)) isn't what the backup has there, and finishing would remove it")
+            throw RestoreStop.refused("“\(plan.path(inTheWay.relative))” is a different kind of item in the backup and would be deleted")
         }
         guard let record = RestoreRecord.read(store: store), record.isOf(request), record.folderIsItsOwn else {
-            throw RestoreStop.refused("\(request.place) isn't the folder that the restore made")
+            throw RestoreStop.refused("“\(request.place)” was replaced since the restore")
         }
         let expected = plan.entries.filter { $0.isLeaf && $0.state != .leftAlone }
         // A run before this one that came to its end has given the folders the backup's permissions. In one without write permission

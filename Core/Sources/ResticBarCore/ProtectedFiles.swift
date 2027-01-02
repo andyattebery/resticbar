@@ -27,12 +27,12 @@ public enum ProtectedFiles {
         return folders.contains { path.hasPrefix($0 + "/") }
     }
 
-    /// "protection class 6: only the program that made it can open it", "protection class 1: closed at times, as while the
+    /// "Data Protection class 6: only for the app that created it", "protection class 1: closed at times, as while the
     /// screen is locked", and the same for 2. nil for any other class, the ordinary one included: only a class that closes a file is said.
     public static func words(forClass protectionClass: Int?) -> String? {
         switch protectionClass {
-        case 1, 2: return "protection class \(protectionClass ?? 0): closed at times, as while the screen is locked"
-        case 6: return "protection class 6: only the program that made it can open it"
+        case 1, 2: return "Data Protection class \(protectionClass ?? 0): unavailable while the Mac is locked"
+        case 6: return "Data Protection class 6: only for the app that created it"
         default: return nil
         }
     }

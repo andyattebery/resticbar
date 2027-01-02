@@ -159,7 +159,7 @@ final class BackupsFlowTests: XCTestCase {
         XCTAssertEqual(listed(&flow, snapshots.filter { $0.id != mid }), .shown)
         XCTAssertEqual(flow.picked?.id, new)
         XCTAssertEqual(flow.pickNote, "The backup of " + TimeText.full(at("2026-12-27T14:00:00Z"), calendar: WindowTest.calendar, locale: WindowTest.locale)
-            + " is no longer in the repository. This is the one nearest in time.")
+            + " is no longer available. Showing the closest one.")
         // A click on another backup takes the line away.
         answer(&flow, flow.pick(row: flow.sidebar.row(of: old)))
         XCTAssertNil(flow.pickNote)
@@ -279,7 +279,7 @@ final class BackupsFlowTests: XCTestCase {
         flow.windowOpened()
         XCTAssertNil(flow.emptyWords(isAsking: true))
         XCTAssertEqual(listed(&flow, []), .shown)
-        XCTAssertEqual(flow.emptyWords(isAsking: false), "No backups yet")
+        XCTAssertEqual(flow.emptyWords(isAsking: false), "No Backups")
         XCTAssertNil(flow.picked)
         var full = opened()
         XCTAssertNil(full.emptyWords(isAsking: false))
@@ -371,7 +371,7 @@ final class BackupsFlowTests: XCTestCase {
     func testAStoppedFirstReadingSaysWhatIsMissingAndAStoppedOneIsNotStartedAgainByItself() {
         var flow = BackupsFlow()
         flow.windowOpened()
-        XCTAssertEqual(flow.listStopped(), HelperAnswer.Problem(title: "The backups weren't read.", words: "", canTryAgain: true))
+        XCTAssertEqual(flow.listStopped(), HelperAnswer.Problem(title: "The backups couldn’t be loaded.", words: "", canTryAgain: true))
         XCTAssertEqual(flow.tryAgain(foldersFailed: false), .list)
         answer(&flow, listed(&flow))
         // The reading for the next hour's backup is stopped: it isn't started again at every look at the state.
@@ -419,7 +419,7 @@ final class BackupsFlowTests: XCTestCase {
         XCTAssertNil(lost.browser.pendingBackup)
         XCTAssertEqual(lost.picked?.id, new)
         XCTAssertEqual(lost.browser.target?.backup, new)
-        XCTAssertEqual(lost.pickNote?.hasSuffix("is no longer in the repository. This is the one nearest in time."), true)
+        XCTAssertEqual(lost.pickNote?.hasSuffix("is no longer available. Showing the closest one."), true)
     }
 
     /// The backup that is shown and the one that was clicked are both gone by the next list, and the one in their place can't be read:

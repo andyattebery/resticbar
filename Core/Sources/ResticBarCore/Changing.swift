@@ -11,7 +11,7 @@ public enum Changing {
     public static let repositoryGrace: TimeInterval = 5
 
     static let busyText = "a backup is running"
-    static let notSavedText = "the settings couldn't be saved"
+    static let notSavedText = "the settings couldn’t be saved"
 
     /// Does something while no other program saves settings or loads jobs. nil: another one kept at it for too long.
     public static func alone<T>(locations: Locations, patience: TimeInterval = lockPatience, _ body: () -> T) -> T? {
@@ -52,7 +52,7 @@ public enum Changing {
     public static func change(json: Data, locations: Locations, jobs: JobFiles, patience: TimeInterval = lockPatience,
                               beforeSaving: () -> Void = {}, say: (String) -> Void) -> Int32 {
         guard let change = try? JSONDecoder().decode(SettingsChange.self, from: json) else {
-            say("this isn't a change to the settings")
+            say("invalid input: expected a settings change")
             return Outcome.exitUsage
         }
         let code = alone(locations: locations, patience: patience) { () -> Int32 in
@@ -84,7 +84,7 @@ public enum Changing {
         // First the list: settings that name one which isn't there would stop every backup.
         if let list = next.list {
             guard LeftOut.write(list.text, to: list.file, stateFolder: locations.stateFolder) else {
-                say("the list couldn't be written")
+                say("the list couldn’t be saved")
                 return 1
             }
             if case .excluded = change { say("changed: \(list.file.lastPathComponent)") }
@@ -129,7 +129,7 @@ public enum Changing {
     }
 
     private static func tooLong(_ say: (String) -> Void) -> Int32 {
-        say("another program is changing ResticBar's settings")
+        say("another program is changing ResticBar’s settings")
         return 1
     }
 
@@ -143,11 +143,11 @@ public enum Changing {
         switch code {
         case 0, Outcome.exitJobNotLoaded: return nil
         case Outcome.exitBadSettings where !lines.isEmpty: return lines.joined(separator: "\n")
-        case Outcome.exitBusy: return "A backup is running. Try again when it has ended."
-        case 1 where lines.contains { $0.hasPrefix("could not write ") }: return "The schedule couldn't be written, so nothing was changed."
+        case Outcome.exitBusy: return "A backup is running. Try again later."
+        case 1 where lines.contains { $0.hasPrefix("could not write ") }: return "The schedule couldn’t be saved."
         case 1, 10, 12, Outcome.exitKeychain, Outcome.exitUsage:
-            return last.isEmpty ? "It couldn't be saved." : last.hasSuffix(".") ? last : last + "."
-        default: return "resticbar-helper ended with exit code \(code)."
+            return last.isEmpty ? "The change couldn’t be saved." : last.hasSuffix(".") ? last : last + "."
+        default: return "resticbar-helper exited with code \(code)."
         }
     }
 
@@ -158,7 +158,7 @@ public enum Changing {
     public static func changes(locations: Locations, say: (String) -> Void) -> Int32 {
         let saved = locations.preferences.read(SettingsReader.keys)
         guard !saved.isEmpty else {
-            say("there are no settings: an installer saves them")
+            say("no settings found: run the installer")
             return Outcome.exitBadSettings
         }
         let extra = locations.preferences.read(SettingsEditor.Extra.all)
@@ -239,14 +239,14 @@ public enum Changing {
     public static func setSecrets(json: Data, locations: Locations, secrets: SecretStore, lockPatience: TimeInterval = Changing.lockPatience,
                                   beforeSaving: () -> Void = {}, say: (String) -> Void) -> Int32 {
         guard let given = (try? JSONSerialization.jsonObject(with: json)) as? [String: String], !given.isEmpty else {
-            say("this isn't a list of keys")
+            say("invalid input: expected a list of keys")
             return Outcome.exitUsage
         }
         var values: [Secret: String] = [:]
         for (name, value) in given {
             let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let secret = Secret(rawValue: name), !Secret.ofTheRepository.contains(secret), !value.isEmpty else {
-                say(Secret(rawValue: name) == nil ? "a name this app doesn't know: \(name)" : value.isEmpty ? "\(name) is empty" : "\(name) is the repository's")
+                say(Secret(rawValue: name) == nil ? "unknown key: \(name)" : value.isEmpty ? "\(name) is empty" : "\(name) is the repository's")
                 return Outcome.exitUsage
             }
             values[secret] = value
@@ -351,7 +351,7 @@ public enum Changing {
                                      patience: TimeInterval = repositoryPatience, grace: TimeInterval = repositoryGrace,
                                      lockPatience: TimeInterval = Changing.lockPatience, beforeSaving: () -> Void = {}, say: (String) -> Void) -> Int32 {
         guard let new = try? JSONDecoder().decode(NewRepository.self, from: json) else {
-            say("this isn't a repository")
+            say("invalid input: expected an address, password or host")
             return Outcome.exitUsage
         }
         func given(_ text: String?) -> String? {
@@ -360,12 +360,12 @@ public enum Changing {
         }
         let address = given(new.address), password = given(new.password), host = given(new.host)
         guard address != nil || password != nil || host != nil else {
-            say("there is nothing new in this")
+            say("invalid input: no address, password or host")
             return Outcome.exitUsage
         }
         let code = alone(locations: locations, patience: lockPatience) { () -> Int32 in
             guard case .ok(var settings) = SettingsReader.read(locations: locations) else {
-                say("the settings are wrong")
+                say("settings error")
                 return Outcome.exitBadSettings
             }
             return quietly(locations: locations) { () -> Int32 in
@@ -442,11 +442,11 @@ public enum Changing {
         var words: String {
             switch self {
             case .backups: return ""
-            case .none(10): return "There is no repository at this address."
-            case .none(12): return "The repository's password is wrong."
-            case .none(let code): return "restic couldn't open the repository (exit code \(code))."
-            case .refused: return "The server refused the user name or the server password."
-            case .noAnswer(let seconds): return "The repository didn't answer in \(Int(seconds)) seconds."
+            case .none(10): return "The repository can’t be found."
+            case .none(12): return "Incorrect repository password."
+            case .none(let code): return "restic couldn’t open the repository (exit code \(code))."
+            case .refused: return "Incorrect user name or server password."
+            case .noAnswer(let seconds): return "The repository didn’t respond within \(Int(seconds)) seconds."
             case .stopped: return "stopped"
             }
         }

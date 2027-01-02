@@ -60,7 +60,7 @@ public struct RestoreRecord: Codable, Equatable {
         return file
     }
 
-    /// "Put Aside": the record that can't be read gets another name in the same folder, and is kept. Where it is now, or nil
+    /// "Dismiss": the record that can't be read gets another name in the same folder, and is kept. Where it is now, or nil
     /// when nothing was done: there is no such file, a restore holds the lock, or it can be read after all.
     @discardableResult
     public static func putAside(store: StateStore, clock: () -> Date = Date.init) -> String? {

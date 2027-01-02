@@ -38,26 +38,26 @@ public struct EntrySize: Codable, Equatable {
     /// For the row: "84.7 GB", or why there is no size.
     public var words: String {
         switch kind {
-        case .measured: return TimeText.size(used) + (claimsMore ? ", reads as \(TimeText.size(claimed))" : "")
-        case .missing: return "Not there"
+        case .measured: return claimsMore ? "\(TimeText.size(claimed)) (\(TimeText.size(used)) on disk)" : TimeText.size(used)
+        case .missing: return "Not found"
         case .anywhere: return "Anywhere"
-        case .elsewhere: return "Not on this disk"
+        case .elsewhere: return "On another disk"
         }
     }
 
     /// What taking these entries off the list means for the next backup. `waiting`: some aren't measured yet.
     public static func afterRemoval(_ sizes: [EntrySize], waiting: Bool) -> String {
         func sum(_ value: (EntrySize) -> Int) -> Int { sizes.reduce(0) { $0 + value($1) } }
-        func items(_ count: Int) -> String { count == 1 ? "1 item" : "\(count) items" }
+        func items(_ count: Int) -> String { count == 1 ? "1 item" : "\(count.formatted()) items" }
         let used = sum { $0.used }, unreadable = sum { $0.unreadable }, closed = sum { $0.closedAtTimes }
         let elsewhere = sizes.contains { $0.kind == .elsewhere }
         let more = waiting || elsewhere || sizes.contains { $0.kind == .anywhere }
-        var text = used == 0 && more ? "How much more the next backup gets isn't known." : "The next backup gets \(more ? "at least" : "about") \(TimeText.size(used)) more."
+        var text = used == 0 && more ? "The added size is unknown." : "Adds \(more ? "at least" : "about") \(TimeText.size(used)) to the next backup."
         // restic reads all that a disk image claims, and that can take hours.
-        if sizes.contains(where: { $0.claimsMore }) { text += " restic has to read \(TimeText.size(sum { max($0.used, $0.claimed) })) for it." }
-        if elsewhere { text += " What is on another disk or a network there is read as a whole." }
-        if unreadable > 0 { text += " \(items(unreadable)) in there can't be read, which makes the backup fail." }
-        if closed > 0 { text += " \(items(closed)) in there \(closed == 1 ? "is" : "are") closed while the screen is locked, and a backup at that time fails." }
+        if sizes.contains(where: { $0.claimsMore }) { text += " restic will read \(TimeText.size(sum { max($0.used, $0.claimed) }))." }
+        if elsewhere { text += " Other disks and network volumes are included." }
+        if unreadable > 0 { text += " \(items(unreadable)) can’t be read, so backups will fail." }
+        if closed > 0 { text += " \(items(closed)) can’t be read while the Mac is locked, so backups will fail then." }
         return text
     }
 }
@@ -70,7 +70,7 @@ public enum Sizes {
     /// `resticbar-helper sizes`: a JSON list of entries comes in, and a line of JSON goes out for each as it is measured.
     public static func measure(json: Data, home: String, say: @escaping (String) -> Void) -> Int32 {
         guard let entries = try? JSONDecoder().decode([String].self, from: json) else {
-            say("this isn't a list of entries")
+            say("invalid input: expected a list of entries")
             return Outcome.exitUsage
         }
         // A folder that is only in iCloud is passed by, not fetched, and a backup that runs meanwhile goes first.

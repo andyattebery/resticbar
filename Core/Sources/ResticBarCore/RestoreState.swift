@@ -20,13 +20,13 @@ public enum RestoreState: Equatable {
     case didNotStart(RestoreActivity)
     /// Its record stands: it didn't finish. `ranHere` is the restore as this start of the app ran it, when it did.
     case unfinished(RestoreRecord, ranHere: RestoreActivity?)
-    /// The same, after "Finish Restore" was refused: it can only be dismissed.
+    /// The same, after "Resume Restore" was refused: it can only be dismissed.
     case cannotBeFinished(RestoreRecord, why: String, ranHere: RestoreActivity?)
     /// It ended badly and has no record: the last restore, to be dismissed.
     case endedBadly(RestoreActivity)
 
     /// Which state it is. `activity` is the restore that this start of the app ran, running or over, `record` that of the
-    /// one that didn't finish, and `refused` why "Finish Restore" was refused. The first rule that applies counts: a
+    /// one that didn't finish, and `refused` why "Resume Restore" was refused. The first rule that applies counts: a
     /// restore that runs comes before a record, since a finish has one too, and a record before what the app ran itself.
     public static func of(activity: RestoreActivity?, record: RestoreRecord?, refused: String?) -> RestoreState {
         if let activity, activity.isRunning, activity.cancelAsksFirst { return .writing(activity, recordStands: record != nil) }
@@ -61,7 +61,7 @@ extension RestoreState {
         guard case .unfinished(let record, _) = self else { return nil }
         let name = record.items.count == 1 ? "“\(RestoreNotice.name(record))”" : RestoreNotice.name(record)
         return RestoreActivity.Question(title: "Dismiss the unfinished restore of \(name)?",
-                                        text: "It can't be finished afterwards. The files restored so far stay in \(PathText.shortened(record.place, home: home)).",
+                                        text: "You won’t be able to resume it. The files restored so far will stay in “\(PathText.shortened(record.place, home: home))”.",
                                         keep: "Cancel", stop: "Dismiss")
     }
 }
@@ -101,8 +101,8 @@ public struct RestoreScreen: Equatable {
 }
 
 extension RestoreState {
-    static let runningTooltip = "A restore is running"
-    static let unfinishedTooltip = "A restore didn't finish: finish or dismiss it first"
+    static let runningTooltip = "Another restore is in progress"
+    static let unfinishedTooltip = "Resume or dismiss the unfinished restore first"
 
     /// What the window shows in this state. `source` is the backup that the restore is from, in words. There is no
     /// `default` here, so that a new state doesn't compile until each part of the window has its answer.

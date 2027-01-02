@@ -118,9 +118,9 @@ public struct MenuState: Equatable {
     public enum RestoreLine: Equatable {
         /// One runs: its line, with "Cancel Restore" beside it, which asks first once files are being written.
         case running(String, cancelAsksFirst: Bool)
-        /// One into a new folder didn't finish. The window has "Finish Restore" and "Dismiss".
+        /// One into a new folder didn't finish. The window has "Resume Restore" and "Dismiss".
         case unfinished
-        /// The record of one can't be read: a restore may not have finished, and nobody can say which. The window has "Put Aside".
+        /// The record of one can't be read: a restore may not have finished, and nobody can say which. The window has "Dismiss".
         case unreadableRecord
         /// How the last one ended.
         case last(String)
@@ -133,9 +133,9 @@ public struct MenuState: Equatable {
             }
         }
 
-        /// The item's title: it opens a window, so it ends in "…", which takes the place of a sentence's period.
+        /// The item's title: it opens a window, so it ends in "…", once, and that takes the place of a sentence's period.
         public var title: String {
-            (text.hasSuffix(".") ? String(text.dropLast()) : text) + "…"
+            (text.hasSuffix(".") || text.hasSuffix("…") ? String(text.dropLast()) : text) + "…"
         }
     }
 
@@ -169,22 +169,22 @@ public struct MenuState: Equatable {
                                            applesOwnLines: [], notes: [],
                                            action: .backUpNow(enabled: false), pauseRow: .none)
 
-    public static let settingsText = "The settings are wrong"
-    public static let switchedOffText = "ResticBar's background activity is switched off in System Settings"
-    static let tryAgainText = "Try Again in Settings, beside the backup's schedule, loads it."
-    public static let unfinishedRestoreText = "A restore didn't finish"
+    public static let settingsText = "Settings error"
+    public static let switchedOffText = "Background App Activity is turned off"
+    static let tryAgainText = "Click Try Again next to the schedule in Settings."
+    public static let unfinishedRestoreText = "Unfinished restore"
     public static let notSilencedText = "The alert isn't silenced"
     public static let silenceNotRightText = "The alert's silence isn't as it should be"
-    public static let phoneNote = "A message for the phone hasn't been sent yet"
+    public static let phoneNote = "Pushover notification not sent yet"
     /// How long a message for the phone can wait before the menu says so.
     static let phonePatience: TimeInterval = 86400
     public static let silenceNotTendedNote = "The alert's silence couldn't be looked after"
-    public static let notificationsOffText = "Notifications are switched off for ResticBar"
+    public static let notificationsOffText = "Notifications are turned off"
 
     /// How much of macOS's own words a line of the menu has room for: a long line makes the whole menu wide.
     static let maxErrorLength = 80
     public static func loginItemNote(error: String) -> String {
-        "ResticBar couldn't be set to open at login: " + error.prefix(maxErrorLength) + (error.count > maxErrorLength ? "…" : "")
+        "Open at Login couldn’t be turned on: " + error.prefix(maxErrorLength) + (error.count > maxErrorLength ? "…" : "")
     }
 
     public static func make(_ inputs: StatusInputs, now: Date, calendar: Calendar, locale: Locale) -> MenuState {
@@ -206,14 +206,14 @@ public struct MenuState: Equatable {
                     headline! += ", " + TimeText.timeLeft(seconds: seconds)
                 }
             } else {
-                headline = "Backing up \(title(running.set)): starting"
+                headline = "Preparing to back up \(title(running.set))…"
             }
         } else if let waiting = runs.first {
-            headline = "\(title(waiting.set)) waits for its turn"
+            headline = "Waiting to back up \(title(waiting.set))"
         } else if let pause = inputs.pause, pause.isOn(now) {
             headline = "Paused until \(TimeText.until(pause.ends, now: now, calendar: calendar, locale: locale))"
         } else if let finishing = sets.first(where: { inputs.finishing.contains($0.name) }) {
-            headline = "\(finishing.title): finishing its last run"
+            headline = "Finishing backup of \(finishing.title)…"
         }
         let someoneRuns = runs.contains { $0.phase == .running }
 
@@ -232,7 +232,7 @@ public struct MenuState: Equatable {
             }
             var text = "\(set.title): \(lastBackup)"
             if someoneRuns, runs.contains(where: { $0.set == set.name && $0.phase == .waiting }) {
-                text += " · waits for its turn"
+                text += " · waiting"
             }
             setLines.append(SetLine(id: set.name, title: set.title, lastBackup: lastBackup, text: text))
         }
@@ -247,35 +247,35 @@ public struct MenuState: Equatable {
         func sentence(_ words: String) -> String { words.prefix(1).uppercased() + words.dropFirst() }
         func overdueDetail(_ late: LateBackup) -> Detail {
             // Just after a wake, or after the app was opened, it is late and not yet overdue.
-            Detail(title: late.overdue ? sentence(ProblemText.overdueLine) : "A backup is late",
+            Detail(title: late.overdue ? sentence(ProblemText.overdueLine) : "Backup due",
                    text: ProblemText.overdueText(late, now: now, calendar: calendar, locale: locale)
-                       + (action == .backUpNow(enabled: true) ? " Back Up Now starts it." : ""))
+                       + (action == .backUpNow(enabled: true) ? " Choose Back Up Now to run it." : ""))
         }
 
         var problems: [Problem] = []
         if case .wrong(let wrong) = inputs.settings {
             problems.append(Problem(id: "settings", kind: .settings, text: settingsText,
-                                    detail: Detail(title: settingsText, text: "No backup runs until these are corrected.", list: wrong)))
+                                    detail: Detail(title: settingsText, text: "Backups are stopped until these errors are fixed.", list: wrong)))
         } else {
             let switchedOff = Set(inputs.jobs.filter { $0.background == .requiresApproval }.map { $0.set })
             if !switchedOff.isEmpty {
                 problems.append(Problem(id: "switched-off", kind: .switchedOff, text: switchedOffText, detail: Detail(
                     title: switchedOffText,
-                    text: "A backup's job is switched off in System Settings' Background App Activity list, where the jobs "
-                        + "are listed as resticbar-helper or ResticBar. No backup of it starts until it is switched on again there.",
+                    text: "Backups can’t run until every ResticBar and resticbar-helper item is turned on under Background App Activity "
+                        + "in System Settings.",
                     button: .backgroundActivity), sets: sets.map { $0.name }.filter(switchedOff.contains)))
             }
             for job in inputs.jobs where !switchedOff.contains(job.set) && !(job.loaded && job.fileExists) {
-                let text = "\(title(job.set)) isn't scheduled"
+                let text = "\(title(job.set)): not scheduled"
                 problems.append(Problem(id: "not-scheduled-\(job.set)", kind: .notScheduled, text: text, detail: Detail(
                     title: text,
-                    text: "This backup's launchd job isn't loaded, or its job file is gone, so nothing starts it on schedule. "
+                    text: "The launchd job isn’t loaded. "
                         + MenuState.tryAgainText), sets: [job.set]))
             }
             for job in inputs.jobs where !switchedOff.contains(job.set) && job.loaded && job.fileExists && inputs.behind.contains(job.set) {
-                let line = "its schedule isn't loaded"
+                let line = "new schedule not applied"
                 problems.append(Problem(id: "schedule-\(job.set)", kind: .scheduleNotLoaded, text: "\(title(job.set)): \(line)", detail: Detail(
-                    title: sentence(line), text: "macOS still starts this backup by an earlier schedule. " + MenuState.tryAgainText), sets: [job.set]))
+                    title: sentence(line), text: "This backup still runs on its previous schedule. " + MenuState.tryAgainText), sets: [job.set]))
             }
             for set in sets {
                 guard let failure = inputs.alerts.sets[set.name], failure.result.outcome != .badSettings else { continue }
@@ -321,13 +321,13 @@ public struct MenuState: Equatable {
             let phase = runs.first { $0.set == set.name }?.phase
             let last = inputs.lastResults[set.name]?.outcome
             instead["overdue-\(set.name)"] = phase == .running ? .gone(text: "A backup of \(set.title) is running now.", set: line)
-                : phase == .waiting ? .gone(text: "A backup of \(set.title) waits for its turn.", set: line)
+                : phase == .waiting ? .gone(text: "Waiting to back up \(set.title).", set: line)
                 : late != nil && paused ? .gone(text: "Backups are paused.", set: line)
                 : late.map { .detail(overdueDetail($0)) }
-                ?? (last == .cancelled ? .gone(text: "The last run was cancelled.", set: line) : nil)
+                ?? (last == .cancelled ? .gone(text: "The last backup was canceled.", set: line) : nil)
             // The record of wrong settings has taken the place of an earlier failure's, and only a good run ends either.
             if inputs.alerts.sets[set.name]?.result.outcome == .badSettings {
-                instead["failure-\(set.name)"] = .gone(text: "The settings are right again. The next backup shows whether this is over.", set: line)
+                instead["failure-\(set.name)"] = .gone(text: "The settings error is fixed. Waiting for the next backup.", set: line)
             }
         }
         // Switched on again, and launchd doesn't have the jobs yet.
@@ -356,7 +356,7 @@ public struct MenuState: Equatable {
 
         // A set that no clock starts: said plainly, and never a problem. "<Title> isn't scheduled" is the problem
         // line for a set that launchd has no job for.
-        var notes = sets.filter { $0.schedule.isEmpty }.map { "\($0.title) has no schedule: nothing starts it by itself" } + inputs.notes
+        var notes = sets.filter { $0.schedule.isEmpty }.map { "\($0.title): backs up manually" } + inputs.notes
         if case .ok(let settings) = inputs.settings, settings.pushover, phoneIsStuck(inputs.alerts, now: now) {
             notes.append(phoneNote)
         }
@@ -372,8 +372,7 @@ public struct MenuState: Equatable {
             pauseRow = .offer(settings.pauseChoicesDays)
         }
         let notificationsDetail = !notes.contains(notificationsOffText) ? nil
-            : Detail(title: notificationsOffText, isProblem: false, text: "macOS shows none of ResticBar's messages on this Mac. A failed "
-                + "or overdue backup still shows in the icon and in the menu.", button: .notifications)
+            : Detail(title: notificationsOffText, isProblem: false, text: "Failed and overdue backups show only in the menu bar.", button: .notifications)
         return MenuState(icon: icon, headline: headline, setLines: setLines, problems: problems, serverSummary: serverSummary,
                          applesOwnLines: applesOwnLines, notes: notes, action: action, pauseRow: pauseRow,
                          isBusy: !runs.isEmpty || !inputs.finishing.isEmpty, hasOpenSilence: inputs.pause != nil,
@@ -431,7 +430,7 @@ public struct MenuState: Equatable {
         guard let id else { return "ResticBar" }
         switch id {
         case "settings": return "Settings"
-        case "switched-off": return "Background Activity"
+        case "switched-off": return "Background App Activity"
         case "silence": return "Alert Silence"
         case MenuState.notificationsID: return "Notifications"
         default: break
@@ -441,8 +440,8 @@ public struct MenuState: Equatable {
         return set.map { "\($0.title) Backup" } ?? "Backup"
     }
 
-    static let overText = "This is no longer a problem."
-    static let nothingText = "Nothing to show any more."
+    static let overText = "Resolved"
+    static let nothingText = "No details available"
 
     /// The identifiers of the problems a set can have.
     private static func setIDs(_ set: String) -> [String] {

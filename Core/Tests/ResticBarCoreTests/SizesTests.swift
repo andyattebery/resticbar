@@ -43,7 +43,7 @@ final class SizesTests: XCTestCase {
         let size = measure(file)
         XCTAssertEqual(size.claimed, 3_000_000_000)
         XCTAssertLessThan(size.used, 100_000)
-        XCTAssertTrue(size.words.hasSuffix(", reads as 3.0 GB"), size.words)
+        XCTAssertTrue(size.words.hasPrefix("3.0 GB (") && size.words.hasSuffix(" on disk)"), size.words)
         // A little more is what every folder has that macOS compresses.
         XCTAssertEqual(EntrySize(entry: "", kind: .measured, used: 2_000_000, claimed: 3_900_000).words, "2.0 MB")
         XCTAssertEqual(EntrySize(entry: "", kind: .measured, used: 0, claimed: 1_900_000).words, "0 bytes")
@@ -128,7 +128,7 @@ final class SizesTests: XCTestCase {
         XCTAssertEqual(measure("node_modules").kind, .anywhere)
         XCTAssertEqual(measure(data + "/**/x").kind, .anywhere)
         XCTAssertEqual(measure("/dev/null").kind, .elsewhere)
-        XCTAssertEqual(["Not there", "Anywhere", "Not on this disk"], [EntrySize.Kind.missing, .anywhere, .elsewhere].map { EntrySize(entry: "", kind: $0).words })
+        XCTAssertEqual(["Not found", "Anywhere", "On another disk"], [EntrySize.Kind.missing, .anywhere, .elsewhere].map { EntrySize(entry: "", kind: $0).words })
     }
 
     func testALineOfJSONForEach() throws {
@@ -142,18 +142,18 @@ final class SizesTests: XCTestCase {
 
     func testWhatARemovalMeans() {
         let big = EntrySize(entry: "a", kind: .measured, used: 84_700_000_000, claimed: 995_000_000_000)
-        XCTAssertEqual(EntrySize.afterRemoval([big], waiting: false), "The next backup gets about 84.7 GB more. restic has to read 995.0 GB for it.")
+        XCTAssertEqual(EntrySize.afterRemoval([big], waiting: false), "Adds about 84.7 GB to the next backup. restic will read 995.0 GB.")
         XCTAssertEqual(EntrySize.afterRemoval([big, EntrySize(entry: "b", kind: .measured, used: 300_000_000, unreadable: 1)], waiting: true),
-                       "The next backup gets at least 85.0 GB more. restic has to read 995.3 GB for it. 1 item in there can't be read, which makes the backup fail.")
+                       "Adds at least 85.0 GB to the next backup. restic will read 995.3 GB. 1 item can’t be read, so backups will fail.")
         XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .measured, used: 5, unreadable: 2)], waiting: false),
-                       "The next backup gets about 5 bytes more. 2 items in there can't be read, which makes the backup fail.")
+                       "Adds about 5 bytes to the next backup. 2 items can’t be read, so backups will fail.")
         XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .measured, used: 5, closedAtTimes: 3)], waiting: false),
-                       "The next backup gets about 5 bytes more. 3 items in there are closed while the screen is locked, and a backup at that time fails.")
+                       "Adds about 5 bytes to the next backup. 3 items can’t be read while the Mac is locked, so backups will fail then.")
         // Nothing is known of what is on another disk, but that all of it is read.
         XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .elsewhere)], waiting: false),
-                       "How much more the next backup gets isn't known. What is on another disk or a network there is read as a whole.")
-        XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .anywhere), EntrySize(entry: "a", kind: .measured, used: 5)], waiting: false), "The next backup gets at least 5 bytes more.")
-        XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .missing)], waiting: false), "The next backup gets about 0 bytes more.")
+                       "The added size is unknown. Other disks and network volumes are included.")
+        XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .anywhere), EntrySize(entry: "a", kind: .measured, used: 5)], waiting: false), "Adds at least 5 bytes to the next backup.")
+        XCTAssertEqual(EntrySize.afterRemoval([EntrySize(entry: "b", kind: .missing)], waiting: false), "Adds about 0 bytes to the next backup.")
     }
 
     /// The small ones don't wait for a big one, and there are never too many.

@@ -19,7 +19,7 @@ struct RestoreSheet: View {
                         .textSelection(.enabled)
                 }
                 if !offer.leftAlone.isEmpty {
-                    DisclosureGroup(offer.leftAlone.count == 1 ? "1 item will be skipped" : "\(offer.leftAlone.count) items will be skipped",
+                    DisclosureGroup(offer.leftAlone.count == 1 ? "1 item will be skipped" : "\(offer.leftAlone.count.formatted()) items will be skipped",
                                     isExpanded: $showsLeftAlone) {
                         List(offer.leftAlone) { item in
                             VStack(alignment: .leading, spacing: 2) {
@@ -52,7 +52,7 @@ struct RestoreSheet: View {
         case .counted:
             Text(offer.summary(calendar: .current, locale: .autoupdatingCurrent) ?? "")
         case .refused(let why):
-            Problem(text: "This can't be restored: \(why)").fixedSize(horizontal: false, vertical: true)
+            Problem(text: "“\(offer.name)” can’t be restored: \(why)").fixedSize(horizontal: false, vertical: true)
         case .failed(let problem):
             VStack(alignment: .leading, spacing: 4) {
                 Problem(text: problem.title).fixedSize(horizontal: false, vertical: true)

@@ -31,7 +31,7 @@ public enum Installing {
         let forgets = before[SettingsEditor.Extra.switchedOff] == nil ? [] : [SettingsEditor.Extra.switchedOff]
         if !changed.isEmpty || !gone.isEmpty || recordIsNew || !forgets.isEmpty {
             guard locations.preferences.write(changed.merging(record) { $1 }, removing: gone + forgets) else {
-                say("the settings couldn't be saved")
+                say("the settings couldn’t be saved")
                 return 1
             }
         }
@@ -47,7 +47,7 @@ public enum Installing {
     /// The settings as they are to be saved, or nil with every mistake said.
     private static func checked(_ json: Data, locations: Locations, say: (String) -> Void) -> [String: Any]? {
         guard let top = object(json) else {
-            say("the settings aren't a JSON object")
+            say("invalid input: expected the settings as a JSON object")
             return nil
         }
         if case .wrong(let problems) = SettingsReader.check(top, locations: locations) {
@@ -70,7 +70,7 @@ public enum Installing {
     /// is how a new build takes over from the one before.
     public static func writeSecrets(json: Data, locations: Locations, secrets: SecretStore, say: (String) -> Void) -> Int32 {
         guard let top = object(json) else {
-            say("the secrets aren't a JSON object")
+            say("invalid input: expected the secrets as a JSON object")
             return Outcome.exitUsage
         }
         var values: [Secret: String] = [:]
@@ -80,7 +80,7 @@ public enum Installing {
             if let secret = Secret(rawValue: name), !text.isEmpty {
                 values[secret] = text
             } else {
-                mistakes.append(Secret(rawValue: name) == nil ? "a name this app doesn't know: \(name)" : "\(name) isn't text, or is empty")
+                mistakes.append(Secret(rawValue: name) == nil ? "unknown key: \(name)" : "\(name) must be text, and not empty")
             }
         }
         // One whose text is wrong was said already.

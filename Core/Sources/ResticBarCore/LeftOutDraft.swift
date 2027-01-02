@@ -63,7 +63,7 @@ public struct LeftOutDraft: Equatable {
     public mutating func add(chosen path: String, to list: SettingsValues.List) -> (row: Int?, problem: String?) {
         let path = LeftOut.onDisk(path)
         guard set.paths.contains(where: { path.hasPrefix($0 == "/" ? "/" : $0 + "/") }) else {
-            return (nil, "\(LeftOut.shown(path, home: home)) isn't in a folder of \(set.title).")
+            return (nil, "“\(LeftOut.shown(path, home: home))” isn’t in a folder of \(set.title).")
         }
         return (add(LeftOut.shown(LeftOut.line(chosen: path), home: home), to: list), nil)
     }

@@ -49,9 +49,9 @@ struct PauseWindow: View {
     }
 
     private func words(now: Date) -> String {
-        guard let days else { return "A pause is a whole number of days, from 1 to \(Pause.maxDays)." }
+        guard let days else { return "Enter a whole number from 1 to \(Pause.maxDays)." }
         let ends = now.addingTimeInterval(Double(days) * 24 * 60 * 60)
-        return "Backups start again \(TimeText.until(ends, now: now, calendar: .current, locale: .autoupdatingCurrent))."
+        return "Backups resume \(TimeText.until(ends, now: now, calendar: .current, locale: .autoupdatingCurrent))."
     }
 
     private func step(_ by: Int) {

@@ -50,7 +50,7 @@ final class ScheduleChoiceTests: XCTestCase {
         let cases: [(ScheduleChoice, String)] = [
             (.hourly(minute: 0), "Every hour"), (.hourly(minute: 1), "Every hour, 1 minute past"), (.hourly(minute: 15), "Every hour, 15 minutes past"),
             (.everyHours(4, hour: 0, minute: 0), "Every 4 hours, from 12:00 AM"), (.daily(hour: 12, minute: 30), "Every day at 12:30 PM"),
-            (.none, "No schedule"), (.other, "A schedule of its own")]
+            (.none, "Manually"), (.other, "Custom")]
         // The Mac puts a narrow space before AM and PM.
         for (choice, words) in cases { XCTAssertEqual(choice.words(locale: us).replacingOccurrences(of: "\u{202F}", with: " "), words) }
         XCTAssertEqual(ScheduleChoice.daily(hour: 15, minute: 5).words(locale: gb), "Every day at 15:05")

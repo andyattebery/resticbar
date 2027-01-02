@@ -44,7 +44,7 @@ final class BackupReadingTests: XCTestCase {
         for command in ["check", "write", "look"] {
             for (key, value) in [("new", "false"), ("new", "true"), ("replace", #"["/b/a"]"#), ("before", #""4567abcd""#)] {
                 XCTAssertEqual(call.run(["restore", command], request: "{\(request),\"\(key)\":\(value)}"), 64, "\(command) \(key) \(value)")
-                XCTAssertEqual(call.complaints.last, "\"\(key)\" isn't known")
+                XCTAssertEqual(call.complaints.last, "unknown key: \"\(key)\"")
             }
         }
         XCTAssertTrue(home.calls().isEmpty)
@@ -60,7 +60,7 @@ final class BackupReadingTests: XCTestCase {
         let calls = [["list", one, "/a"], ["search", "a", one], ["fetch", one, "/a", "1", home.root.path + "/b"], ["restore", "check"], ["restore", "write"]]
         home.secrets.isLocked = true
         for arguments in calls { XCTAssertEqual(call.run(arguments, request: request), 42, "\(arguments)") }
-        XCTAssertTrue(call.complaints.allSatisfy { $0.hasPrefix("The Mac's keychain is locked") })
+        XCTAssertTrue(call.complaints.allSatisfy { $0.hasPrefix("The keychain is locked") })
         var object = home.settingsObject()
         object["version"] = 1
         try home.writeSettings(object)
@@ -441,7 +441,7 @@ final class BackupReadingTests: XCTestCase {
         try home.fake("dump.stdout", fixture: "dump.stdout")
         for size in ["17", "19", "0"] {
             XCTAssertEqual(call.run(["fetch", one, "/a", size, target]), 1, size)
-            XCTAssertEqual(call.complaints.last, "/a isn't a file of \(size) bytes in this backup")
+            XCTAssertEqual(call.complaints.last, "“/a” doesn’t have the expected size of \(size) bytes")
             XCTAssertEqual(FileLook.at(target), .missing, size)
         }
         try home.fake("dump.exit", "11")

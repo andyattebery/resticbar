@@ -96,8 +96,7 @@ final class CommandsTests: XCTestCase {
                                        complain: { complained.append($0) }), 42)
         XCTAssertEqual(Commands.snapshots(locations: home.locations, secrets: home.secrets, say: { self.printed.append($0) },
                                           complain: { complained.append($0) }), 42)
-        XCTAssertEqual(complained, Array(repeating: "The Mac's keychain is locked, so the repository's address couldn't be read. Unlock it in "
-                                             + "Keychain Access, or log out and in again.", count: 2))
+        XCTAssertEqual(complained, Array(repeating: "The keychain is locked. Unlock it in Keychain Access, or log out and back in.", count: 2))
         XCTAssertTrue(printed.isEmpty)
         XCTAssertTrue(home.calls().isEmpty)
     }
@@ -148,6 +147,6 @@ final class CommandsTests: XCTestCase {
     }
 
     func testVersion() {
-        XCTAssertEqual(Commands.version(), "resticbar-helper 0.6.3")
+        XCTAssertEqual(Commands.version(), "resticbar-helper 0.6.4")
     }
 }

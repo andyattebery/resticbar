@@ -36,7 +36,7 @@ final class AlertPolicyTests: XCTestCase {
     func testAFailureWithNoneOnIsNews() throws {
         let message = try XCTUnwrap(record(.locked))
         XCTAssertEqual(message, OwnerMessage(number: 1, time: clock, set: "home", kind: .failure, title: "Backup failed: Home",
-                                             text: "The repository stayed locked for the whole wait. Nothing was backed up."))
+                                             text: "Timed out waiting for the locked repository. Nothing was backed up."))
         XCTAssertEqual(messages(), [message])
         let on = try XCTUnwrap(alerts().sets["home"])
         XCTAssertEqual(on.since, clock)
@@ -89,9 +89,9 @@ final class AlertPolicyTests: XCTestCase {
         let message = try XCTUnwrap(record(.ok))
         XCTAssertEqual(message.kind, .goodAgain)
         XCTAssertEqual(message.number, 2)
-        XCTAssertEqual(message.title, "Backing up again: Home")
+        XCTAssertEqual(message.title, "Backup succeeded: Home")
         XCTAssertEqual(message.text, ProblemText.goodAgainText(since: since, zone: utc, locale: british))
-        XCTAssertEqual(message.text, "The last backup ended well. It had failed since 15 Jan 2027 at 08:01.")
+        XCTAssertEqual(message.text, "Backups had been failing since 15 Jan 2027 at 08:01.")
         XCTAssertEqual(alerts().sets, [:])
     }
 
@@ -181,7 +181,7 @@ final class AlertPolicyTests: XCTestCase {
         let result = madeUpResult(outcome: .badSettings, ended: clock, message: "first\nsecond")
         let message = AlertPolicy.record(result: result, title: "home", store: home.store, now: clock, zone: utc, locale: british)
         XCTAssertEqual(message?.title, "Backup failed: home")
-        XCTAssertEqual(message?.text, "The settings are wrong: first (and 1 more)")
+        XCTAssertEqual(message?.text, "Settings error: first (and 1 more)")
         XCTAssertEqual(alerts().sets["home"]?.reported, .nothingStored)
     }
 
@@ -226,7 +226,7 @@ final class AlertPolicyTests: XCTestCase {
         XCTAssertEqual(message.text, words)
         XCTAssertEqual(messages().first?.text, words)
         let phone = try XCTUnwrap(alerts().unsent.first)
-        XCTAssertEqual(phone.text, "The backup failed. restic's own words are in ResticBar's menu on the Mac.")
+        XCTAssertEqual(phone.text, "The backup failed. See ResticBar on your Mac for details.")
         XCTAssertEqual(phone.title, "Backup failed: Home")
         XCTAssertEqual(phone.number, message.number)
         for part in ["backup.example.com", "192.0.2.10", "alex", "http"] {
@@ -236,7 +236,7 @@ final class AlertPolicyTests: XCTestCase {
         clock.addTimeInterval(60)
         let unreadable = madeUpResult(set: "containers", outcome: .unreadable, ended: clock, unreadable: 2)
         _ = AlertPolicy.record(result: unreadable, title: "Containers", store: home.store, now: clock, zone: utc, locale: british, forThePhone: true)
-        XCTAssertEqual(alerts().unsent.last?.text, "2 files couldn't be read. A backup of everything else was stored.")
+        XCTAssertEqual(alerts().unsent.last?.text, "2 files couldn’t be read. Everything else was backed up.")
         XCTAssertEqual(ProblemText.phoneMessage(for: madeUpResult(outcome: .locked)), ProblemText.message(for: madeUpResult(outcome: .locked)))
     }
 
@@ -264,8 +264,8 @@ final class AlertPolicyTests: XCTestCase {
 
     func testNoTextForThePhoneHoldsAPath() {
         // After wrong settings nothing is sent today. Should that change, the phone still gets no path.
-        let wrong = madeUpResult(outcome: .badSettings, message: "\"restic\" names a path that doesn't exist: ~/bin/restic\nsecond")
-        XCTAssertEqual(ProblemText.phoneMessage(for: wrong), "The settings are wrong. What is wrong is in ResticBar's menu on the Mac.")
+        let wrong = madeUpResult(outcome: .badSettings, message: "\"restic\" names a path that can’t be found: ~/bin/restic\nsecond")
+        XCTAssertEqual(ProblemText.phoneMessage(for: wrong), "ResticBar has a settings error. Nothing was backed up. See ResticBar on your Mac for details.")
         for outcome in [Outcome.unreadable, .locked, .wrongPassword, .noRepository, .noFullDiskAccess, .keychainRefused, .failed, .badSettings] {
             let text = ProblemText.phoneMessage(for: madeUpResult(outcome: outcome, message: "open /data/secret-name.txt: refused", unreadable: 3))
             XCTAssertFalse(text.contains("/data") || text.contains("secret-name"), outcome.rawValue)

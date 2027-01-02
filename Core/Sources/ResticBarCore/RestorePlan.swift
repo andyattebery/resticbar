@@ -73,11 +73,11 @@ struct RestorePlan {
         place = request.place
         if isFinish {
             // By `lstat`: a link of that name isn't the folder that the restore made.
-            guard FileLook.at(place).look?.kind == .folder else { throw RestoreStop.refused("\(place) isn't a folder") }
+            guard FileLook.at(place).look?.kind == .folder else { throw RestoreStop.refused("“\(place)” is not a folder") }
         } else {
-            guard FileLook.at(place) == .missing else { throw RestoreStop.refused("\(place) is there already") }
+            guard FileLook.at(place) == .missing else { throw RestoreStop.refused("“\(place)” already exists") }
         }
-        guard !LibraryRule.forbids(place, library: library) else { throw RestoreStop.refused("nothing is restored into ~/Library") }
+        guard !LibraryRule.forbids(place, library: library) else { throw RestoreStop.refused("files can’t be restored to ~/Library") }
     }
 
     /// Everything that is selected, folders before what is in them.
@@ -90,7 +90,7 @@ struct RestorePlan {
             guard code == 0 else { throw RestoreStop.ended(code) }
         }
         let paths = Set(found.map { $0.path })
-        if let absent = request.items.first(where: { !paths.contains($0) }) { throw RestoreStop.refused("\(absent) isn't in this backup") }
+        if let absent = request.items.first(where: { !paths.contains($0) }) { throw RestoreStop.refused("“\(absent)” isn’t in this backup") }
         return found
     }
 
@@ -150,7 +150,7 @@ struct RestorePlan {
                                             mode: .dryRun(everyFile: false)), onLine: { outcome.take(RestoreLine($0)) })
             guard code == 0 else { throw RestoreStop.ended(code) }
         }
-        if let unknown = outcome.unknown.first { throw RestoreStop.refused("restic printed something this app doesn't know: \(unknown)") }
+        if let unknown = outcome.unknown.first { throw RestoreStop.refused("unexpected output from restic: \(unknown)") }
         var ways: Set<String> = []
         for item in items {
             var above = PathText.parent(item)
@@ -159,10 +159,10 @@ struct RestorePlan {
         var expected: Set<String> = []
         for entry in entries where !entry.item.isSocket {
             expected.insert(entry.relative)
-            guard outcome.named[entry.relative] != nil else { throw RestoreStop.refused("restic wouldn't restore \(entry.relative), which is selected") }
+            guard outcome.named[entry.relative] != nil else { throw RestoreStop.refused("restic would skip “\(entry.relative)”") }
         }
         if let other = outcome.named.keys.filter({ !expected.contains($0) && !ways.contains($0) }).min() {
-            throw RestoreStop.refused("restic would also restore \(other), which isn't selected")
+            throw RestoreStop.refused("restic would also restore “\(other)”")
         }
     }
 

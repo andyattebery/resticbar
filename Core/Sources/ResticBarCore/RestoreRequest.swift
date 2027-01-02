@@ -38,19 +38,19 @@ public struct RestoreRequest: Codable, Equatable {
 
     /// Reads and checks what was handed over. An item inside another one is dropped.
     static func read(_ data: Data) throws -> RestoreRequest {
-        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw Wrong(why: "the request isn't a JSON object") }
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw Wrong(why: "invalid input: expected a JSON object") }
         let known: Set = ["backup", "items", "place", "finish"]
         // A key that isn't known must not be passed over: the request asks for another restore then, as with a misspelt "finish".
-        if let unknown = json.keys.sorted().first(where: { !known.contains($0) }) { throw Wrong(why: "\"\(unknown)\" isn't known") }
+        if let unknown = json.keys.sorted().first(where: { !known.contains($0) }) { throw Wrong(why: "unknown key: \"\(unknown)\"") }
         guard var request = try? JSONDecoder().decode(RestoreRequest.self, from: data) else {
-            throw Wrong(why: "the request needs \"backup\", \"items\" and \"place\", each of its kind")
+            throw Wrong(why: "invalid input: \"backup\", \"items\" and \"place\" are required")
         }
         // One that is false says nothing.
         if request.finish == false { request.finish = nil }
-        guard isBackup(request.backup) else { throw Wrong(why: "\"backup\" isn't a backup's identifier") }
+        guard isBackup(request.backup) else { throw Wrong(why: "\"backup\" must be a backup ID") }
         let items = request.items.compactMap(PathText.clean)
-        guard !items.isEmpty, items.count == request.items.count, !items.contains("/") else { throw Wrong(why: "\"items\" has to name whole paths below /") }
-        guard let place = PathText.clean(request.place), place != "/" else { throw Wrong(why: "\"place\" has to be a whole path below /") }
+        guard !items.isEmpty, items.count == request.items.count, !items.contains("/") else { throw Wrong(why: "\"items\" must be full paths below /") }
+        guard let place = PathText.clean(request.place), place != "/" else { throw Wrong(why: "\"place\" must be a full path below /") }
         request.place = place
         // Sorted, a folder comes before what is in it.
         request.items = items.sorted { $0.utf8.count < $1.utf8.count }.reduce(into: []) { kept, item in

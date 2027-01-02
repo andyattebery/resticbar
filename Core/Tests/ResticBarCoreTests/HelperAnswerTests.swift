@@ -8,14 +8,14 @@ final class HelperAnswerTests: XCTestCase {
         // The mistake is named, in the app's own words: restic's can hold the repository's address.
         XCTAssertEqual(HelperAnswer(end: .exit(10), said: ["Fatal: repository does not exist"]), .noRepository)
         XCTAssertEqual(HelperAnswer(end: .exit(12), said: ["Fatal: wrong password"]), .wrongPassword)
-        XCTAssertEqual(HelperAnswer.noRepository.problem, HelperAnswer.Problem(title: "There is no repository at the address in the settings.", words: "", canTryAgain: true))
-        XCTAssertEqual(HelperAnswer.wrongPassword.problem, HelperAnswer.Problem(title: "The repository's password is wrong.", words: "", canTryAgain: true))
+        XCTAssertEqual(HelperAnswer.noRepository.problem, HelperAnswer.Problem(title: "The repository can’t be found.", words: "", canTryAgain: true))
+        XCTAssertEqual(HelperAnswer.wrongPassword.problem, HelperAnswer.Problem(title: "Incorrect repository password.", words: "", canTryAgain: true))
         XCTAssertEqual(HelperAnswer(end: .exit(41), said: ["a mistake"]), .badSettings)
         XCTAssertEqual(HelperAnswer(end: .exit(42), said: ["the keychain is locked", " "]), .keychain("the keychain is locked"))
         XCTAssertEqual(HelperAnswer(end: .exit(130), said: ["signal interrupt received"]), .stopped)
-        XCTAssertEqual(HelperAnswer(end: .signal(9)), .failed("resticbar-helper was ended by signal 9"))
+        XCTAssertEqual(HelperAnswer(end: .signal(9)), .failed("resticbar-helper was terminated by signal 9"))
         XCTAssertEqual(HelperAnswer(end: .notStarted("no such file")), .failed("resticbar-helper could not be started: no such file"))
-        XCTAssertEqual(HelperAnswer(end: .exit(7)), .failed("resticbar-helper ended with exit code 7"))
+        XCTAssertEqual(HelperAnswer(end: .exit(7)), .failed("resticbar-helper exited with code 7"))
     }
 
     func testARefusalHasTheWhyOfItsLine() {
@@ -33,12 +33,12 @@ final class HelperAnswerTests: XCTestCase {
     func testWhatTheWindowSays() {
         XCTAssertNil(HelperAnswer.done.problem)
         XCTAssertNil(HelperAnswer.stopped.problem)
-        XCTAssertEqual(HelperAnswer.locked.problem?.title, "The repository is locked right now. Try again in a while.")
+        XCTAssertEqual(HelperAnswer.locked.problem?.title, "The repository is locked. Try again later.")
         XCTAssertEqual(HelperAnswer.locked.problem?.canTryAgain, true)
-        XCTAssertEqual(HelperAnswer.failed("words").problem, HelperAnswer.Problem(title: "The repository couldn't be read.", words: "words", canTryAgain: true))
-        XCTAssertEqual(HelperAnswer.refused("why").problem, HelperAnswer.Problem(title: "This can't be done.", words: "why", canTryAgain: false))
+        XCTAssertEqual(HelperAnswer.failed("words").problem, HelperAnswer.Problem(title: "The repository couldn’t be read.", words: "words", canTryAgain: true))
+        XCTAssertEqual(HelperAnswer.refused("why").problem, HelperAnswer.Problem(title: "The operation can’t be completed.", words: "why", canTryAgain: false))
         XCTAssertEqual(HelperAnswer.keychain("why").problem?.words, "why")
-        XCTAssertEqual(HelperAnswer.badSettings.problem?.title, "The settings are wrong.")
+        XCTAssertEqual(HelperAnswer.badSettings.problem?.title, "Settings error.")
     }
 
     func testTheArguments() throws {
@@ -60,6 +60,6 @@ final class HelperAnswerTests: XCTestCase {
     func testAStopThatReachedTheHelperAtItsStartIsAStop() {
         XCTAssertEqual(HelperAnswer(end: .signal(SIGINT)), .stopped)
         XCTAssertNil(HelperAnswer(end: .signal(SIGINT)).problem)
-        XCTAssertEqual(HelperAnswer(end: .signal(SIGKILL)), .failed("resticbar-helper was ended by signal 9"))
+        XCTAssertEqual(HelperAnswer(end: .signal(SIGKILL)), .failed("resticbar-helper was terminated by signal 9"))
     }
 }

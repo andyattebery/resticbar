@@ -27,18 +27,18 @@ final class LeftOutTests: XCTestCase {
     }
 
     func testEntriesThatCanNotBeInAList() {
-        let unreadable = "restic can't read this entry. A [ needs its ], and a \\ a character after it."
+        let unreadable = "Invalid pattern: [ without ], or \\ at the end."
         let cases: [(String, String?)] = [
             ("/data/alex/x", nil), ("*.tmp", nil), ("node_modules", nil), ("/data/alex/a/**/b", nil), ("/data/alex/a$$b", nil), ("/data/alex/[a-c]x", nil),
-            ("", "This entry is empty."),
-            ("#x", "An entry can't start with #: restic takes that for a comment."),
-            ("!x", "An entry can't start with !: restic would put back what another entry excludes."),
-            ("/data/alex/$x", "restic replaces a $ and the word behind it. Write $$ for a dollar sign."),
-            ("/data/alex/$$$x", "restic replaces a $ and the word behind it. Write $$ for a dollar sign."),
-            ("x\ny", "restic can't exclude a name with a line break, or with a space at its start or end."),
-            ("/data/alex/x ", "restic can't exclude a name with a line break, or with a space at its start or end."),
+            ("", "Enter a pattern."),
+            ("#x", "Patterns can’t start with #."),
+            ("!x", "Patterns can’t start with !."),
+            ("/data/alex/$x", "Use $$ for a dollar sign."),
+            ("/data/alex/$$$x", "Use $$ for a dollar sign."),
+            ("x\ny", "Patterns can’t contain line breaks, or start or end with a space."),
+            ("/data/alex/x ", "Patterns can’t contain line breaks, or start or end with a space."),
             ("[abc", unreadable), ("/data/alex/[a-]", unreadable), ("/data/alex/x\\", unreadable),
-            ("[z-a]", "This entry matches nothing: a range in it runs backwards."),
+            ("[z-a]", "Invalid pattern: the range is reversed."),
         ]
         for (line, problem) in cases { XCTAssertEqual(LeftOut.problem(line, sets: both), problem, line) }
     }
@@ -46,15 +46,15 @@ final class LeftOutTests: XCTestCase {
     /// restic would end well with an empty backup, and nothing would say so.
     func testAnEntryThatLeavesABackupEmptyIsRefused() {
         let all = ["/data/alex", "/data", "/", "/data/alex/*", "/data/alex/**", "*", "**", "alex", "/data/alex/../alex", "/data/a*/", "?*", "/../../data/alex", "/data/alex/../../../data/alex/*"]
-        for line in all { XCTAssertEqual(LeftOut.problem(line, sets: both), "This would exclude all of Home.", line) }
+        for line in all { XCTAssertEqual(LeftOut.problem(line, sets: both), "This excludes everything in Home.", line) }
         for line in ["Library", "/data/alex/Library", "/data/alex/Library/*", "/data/alex/Library/Containers", "Containers", "/data/alex/*/Containers"] {
-            XCTAssertEqual(LeftOut.problem(line, sets: both), "This would exclude all of Containers.", line)
+            XCTAssertEqual(LeftOut.problem(line, sets: both), "This excludes everything in Containers.", line)
             // In a list that only Home uses it leaves out a part.
             XCTAssertNil(LeftOut.problem(line, sets: [both[0]]), line)
         }
         // A part of what is in there is fine.
         for line in ["/data/alex/??", "/data/alex/[^.]*", "/data/alex/[^a-s]*", "/data/alex/.*", "/data/alex/L*", "/data/alex/*.txt", "/data/alex/*/x"] { XCTAssertNil(LeftOut.problem(line, sets: [both[0]]), line) }
-        XCTAssertEqual(LeftOut.problem("/*", sets: [set("Disk", "/")]), "This would exclude all of Disk.")
+        XCTAssertEqual(LeftOut.problem("/*", sets: [set("Disk", "/")]), "This excludes everything in Disk.")
     }
 
     func testAChangedListKeepsItsCommentsAndItsOrder() {

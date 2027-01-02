@@ -382,7 +382,7 @@ final class StatusModel: ObservableObject {
             AppLog.note("Pause for \(MenuState.daysText(days))" + (started ? "" : ": not started, a pause is on or its file couldn't be written"))
             DispatchQueue.main.async {
                 self.actionNote = nil
-                if !started { self.didNothing(.pauseNotStarted, "Pause not started", ActionNote.pauseNotStartedText) }
+                if !started { self.didNothing(.pauseNotStarted, ActionNote.pauseNotStartedText, "") }
                 self.refreshAll()
             }
         }
@@ -400,7 +400,7 @@ final class StatusModel: ObservableObject {
                 let stillOn = read.pause?.isOn(Date()) ?? false
                 DispatchQueue.main.async {
                     self.actionNote = nil
-                    if stillOn { self.didNothing(.pauseNotEnded, "Pause not ended", ActionNote.pauseNotEndedText) }
+                    if stillOn { self.didNothing(.pauseNotEnded, ActionNote.pauseNotEndedText, "") }
                     self.refreshAll()
                 }
             }

@@ -217,7 +217,7 @@ public final class BackupRun {
                 }
             case .signal(let signal):
                 outcome = .failed
-                message = "restic was ended by signal \(signal)"
+                message = "restic was terminated by signal \(signal)"
             case .notStarted(let why):
                 outcome = .failed
                 message = "restic could not be started: \(why)"

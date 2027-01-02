@@ -94,10 +94,10 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun("photos").run(), 44)
         let result = try XCTUnwrap(last("photos"))
         XCTAssertEqual(result.outcome, .noFiles)
-        XCTAssertEqual(result.message, "The folder ~/photos isn't there.")
+        XCTAssertEqual(result.message, "The folder “~/photos” can’t be found.")
         XCTAssertFalse(commands().contains("backup"))
-        XCTAssertEqual(messages().map { $0.text }, ["The folder ~/photos isn't there. Nothing was backed up."])
-        XCTAssertEqual(ProblemText.line(for: result), "there was nothing to back up")
+        XCTAssertEqual(messages().map { $0.text }, ["The folder “~/photos” can’t be found. Nothing was backed up."])
+        XCTAssertEqual(ProblemText.line(for: result), "nothing to back up")
         // The folder's name isn't in what goes to the phone.
         XCTAssertFalse(ProblemText.phoneMessage(for: result).contains("photos"))
         XCTAssertEqual(makeRun().run(), 0)
@@ -120,7 +120,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(result.outcome, .noFiles)
         XCTAssertNotNil(result.stored)
         XCTAssertNil(result.lastOk)
-        XCTAssertEqual(ProblemText.message(for: result), "An empty backup was stored: everything in its folders is excluded, or they are empty.")
+        XCTAssertEqual(ProblemText.message(for: result), "The backup contains no files: its folders are empty or everything in them is excluded.")
         // Without a summary nothing is known, and the exit code stands.
         try home.fake("backup.stdout", statusLine + "\n")
         XCTAssertEqual(makeRun().run(), 0)
@@ -328,7 +328,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun().run(), 1)
         let result = try XCTUnwrap(last())
         XCTAssertEqual(result.outcome, .failed)
-        XCTAssertEqual(result.message, "restic was ended by signal 9")
+        XCTAssertEqual(result.message, "restic was terminated by signal 9")
         XCTAssertNil(result.resticExitCode)
     }
 
@@ -343,7 +343,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(commands(), ["snapshots"])
         XCTAssertEqual(awake.begun, 0)
         XCTAssertEqual(messages().map { $0.title }, ["Backup failed: Home"])
-        XCTAssertTrue(try XCTUnwrap(messages().first?.text).hasPrefix("ResticBar has no Full Disk Access"))
+        XCTAssertTrue(try XCTUnwrap(messages().first?.text).hasPrefix("ResticBar needs Full Disk Access"))
     }
 
     func testWrongSettings() throws {
@@ -375,13 +375,12 @@ final class BackupRunTests: XCTestCase {
     /// Each way the keychain can fail to give the address or the password: restic isn't started at all, and the owner is told why.
     func testAKeychainThatDoesNotGiveTheRepositorysSecrets() throws {
         let cases: [(name: String, change: (FakeSecrets) -> Void, words: String)] = [
-            ("missing", { $0[.password] = nil }, "The repository's password isn't in the Mac's keychain. It can be typed in ResticBar's Settings."),
-            ("no address", { $0[.repository] = nil }, "The repository's address isn't in the Mac's keychain. It can be typed in ResticBar's Settings."),
-            ("locked", { $0.isLocked = true }, "The Mac's keychain is locked, so the repository's address couldn't be read. "
-                + "Unlock it in Keychain Access, or log out and in again."),
-            ("another build", { $0.build = 2 }, "The Mac's keychain refused the repository's address (error -25293). That happens when ResticBar "
-                + "was replaced and its keys weren't saved again. Run the installer once more, or type it anew in ResticBar's Settings."),
-            ("no answer", { $0.silent = [.password] }, "The Mac's keychain didn't answer in 20 seconds, so the repository's password couldn't be read."),
+            ("missing", { $0[.password] = nil }, "The repository password can’t be found in the keychain. Enter it in ResticBar’s settings."),
+            ("no address", { $0[.repository] = nil }, "The repository address can’t be found in the keychain. Enter it in ResticBar’s settings."),
+            ("locked", { $0.isLocked = true }, "The keychain is locked. Unlock it in Keychain Access, or log out and back in."),
+            ("another build", { $0.build = 2 }, "ResticBar can’t access the repository address in the keychain (error -25293). Run the installer again, "
+                + "or enter it in ResticBar’s settings."),
+            ("no answer", { $0.silent = [.password] }, "The keychain didn’t respond within 20 seconds."),
         ]
         for (name, change, words) in cases {
             home.remove()
@@ -435,9 +434,9 @@ final class BackupRunTests: XCTestCase {
         try web.answer("POST", pushover, fixture: "pushover-sent")
         try web.answer("POST", pushover, fixture: "pushover-sent")
         XCTAssertEqual(makeRun().run(), 0)
-        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backing up again: Home"])
-        XCTAssertEqual(FakeWeb.fields(web.requests[0])["message"], "The Mac's keychain didn't give ResticBar the repository's address or "
-                       + "password. Nothing was backed up. Why is in ResticBar's menu on the Mac.")
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backup succeeded: Home"])
+        XCTAssertEqual(FakeWeb.fields(web.requests[0])["message"], "The repository address or password couldn’t be read from the keychain. "
+                       + "Nothing was backed up. See ResticBar on your Mac for details.")
         XCTAssertEqual(unsent(), [])
     }
 
@@ -612,7 +611,7 @@ final class BackupRunTests: XCTestCase {
         try home.fake("backup.exit", "0")
         clock = at("2026-01-05T16:00:40Z")
         XCTAssertEqual(makeRun().run(), 0)
-        XCTAssertEqual(messages().last?.text, "The last backup ended well. It had failed since 5 Jan 2026 at 15:04.")
+        XCTAssertEqual(messages().last?.text, "Backups had been failing since 5 Jan 2026 at 15:04.")
     }
 
     func testAFailureIsReportedOnceAndAGoodRunAfterItOnce() throws {
@@ -623,7 +622,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(alerts()?.sets["home"]?.reported, .nothingStored)
         XCTAssertEqual(messages().map { $0.kind }, [.failure])
         XCTAssertEqual(messages().first?.title, "Backup failed: Home")
-        XCTAssertEqual(messages().first?.text, "The repository stayed locked for the whole wait. Nothing was backed up.")
+        XCTAssertEqual(messages().first?.text, "Timed out waiting for the locked repository. Nothing was backed up.")
         let since = try XCTUnwrap(alerts()?.sets["home"]?.since)
 
         // The failure lasts: nothing new, and it is on since the first.
@@ -645,7 +644,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun().run(), 0)
         XCTAssertEqual(messages().map { $0.kind }, [.failure, .goodAgain])
         XCTAssertEqual(messages().map { $0.number }, [1, 2])
-        XCTAssertEqual(messages().last?.title, "Backing up again: Home")
+        XCTAssertEqual(messages().last?.title, "Backup succeeded: Home")
         XCTAssertEqual(alerts()?.sets, [:])
 
         // A good run with no failure on is no news.
@@ -716,7 +715,7 @@ final class BackupRunTests: XCTestCase {
         try web.answer("POST", pushover, fixture: "pushover-sent")
         XCTAssertEqual(makeRun().run(), 11)
         XCTAssertEqual(titlesSent(), ["Backup failed: Home"])
-        XCTAssertEqual(FakeWeb.fields(web.requests[0])["message"], "The repository stayed locked for the whole wait. Nothing was backed up.")
+        XCTAssertEqual(FakeWeb.fields(web.requests[0])["message"], "Timed out waiting for the locked repository. Nothing was backed up.")
         XCTAssertEqual(unsent(), [])
         XCTAssertTrue(home.log().contains("home phone: sent \"Backup failed: Home\""))
 
@@ -729,7 +728,7 @@ final class BackupRunTests: XCTestCase {
         try home.fake("backup.exit", "0")
         try web.answer("POST", pushover, fixture: "pushover-sent")
         XCTAssertEqual(makeRun().run(), 0)
-        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backing up again: Home"])
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backup succeeded: Home"])
         XCTAssertEqual(unsent(), [])
     }
 
@@ -920,7 +919,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun().run(), 1)
         let sent = FakeWeb.fields(try XCTUnwrap(web.requests.first))
         XCTAssertEqual(sent["title"], "Backup failed: Home")
-        XCTAssertEqual(sent["message"], "The backup failed. restic's own words are in ResticBar's menu on the Mac.")
+        XCTAssertEqual(sent["message"], "The backup failed. See ResticBar on your Mac for details.")
         // The Mac's own message has them, with the address restic printed.
         XCTAssertTrue(messages().first?.text.contains("config") ?? false)
         let body = String(decoding: try XCTUnwrap(web.requests.first?.body), as: UTF8.self)
@@ -1002,7 +1001,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(result.applesOwn.items.map { $0.item }, [applesOwn("a.bin")])
         XCTAssertNil(result.lastOk)
         XCTAssertEqual(messages().map { $0.kind }, [.failure])
-        XCTAssertEqual(messages().first?.text, "1 file couldn't be read. A backup of everything else was stored.")
+        XCTAssertEqual(messages().first?.text, "1 file couldn’t be read. Everything else was backed up.")
         XCTAssertEqual(alerts()?.sets["home"]?.reported, .unreadable)
         // The log's last line is restic's own for a failure: the count of Apple's own is said for a good run alone.
         XCTAssertTrue(home.log().contains("home ended: unreadable, Warning: at least one source file could not be read"))
@@ -1050,7 +1049,7 @@ final class BackupRunTests: XCTestCase {
         try web.answer("POST", pushover, fixture: "pushover-sent")
         XCTAssertEqual(makeRun().run(), 0)
         XCTAssertEqual(messages().map { $0.kind }, [.failure, .goodAgain])
-        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backing up again: Home"])
+        XCTAssertEqual(titlesSent(), ["Backup failed: Home", "Backup succeeded: Home"])
         XCTAssertNil(alerts()?.sets["home"])
 
         // It lasts: such files are no news at all, on the Mac or on the phone.

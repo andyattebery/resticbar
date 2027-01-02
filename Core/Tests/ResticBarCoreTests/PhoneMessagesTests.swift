@@ -26,7 +26,7 @@ final class PhoneMessagesTests: XCTestCase {
 
     private func message(_ number: Int, set: String = "home", kind: OwnerMessage.Kind = .failure, minutesAgo: Double = 10) -> OwnerMessage {
         OwnerMessage(number: number, time: now.addingTimeInterval(-minutesAgo * 60), set: set, kind: kind,
-                     title: kind == .failure ? "Backup failed: \(set)" : "Backing up again: \(set)", text: "text \(number)")
+                     title: kind == .failure ? "Backup failed: \(set)" : "Backup succeeded: \(set)", text: "text \(number)")
     }
 
     private func wait(_ messages: [OwnerMessage]) throws {
@@ -77,7 +77,7 @@ final class PhoneMessagesTests: XCTestCase {
         try web.answer("POST", path, fixture: "pushover-sent")
         try web.answer("POST", path, fixture: "pushover-sent")
         XCTAssertEqual(send(client()), 2)
-        XCTAssertEqual(titlesSent(), ["Backing up again: home", "Backup failed: containers"])
+        XCTAssertEqual(titlesSent(), ["Backup succeeded: home", "Backup failed: containers"])
         XCTAssertEqual(unsent(), [])
         XCTAssertEqual(said.first, "phone: dropped \"Backup failed: home\", a newer message of its set waits")
     }
@@ -290,7 +290,7 @@ final class PhoneMessagesTests: XCTestCase {
             try? self.home.store.write(alerts, to: self.home.store.alertsFile)
         }
         XCTAssertEqual(send(client()), 2)
-        XCTAssertEqual(titlesSent(), ["Backup failed: containers", "Backing up again: home"])
+        XCTAssertEqual(titlesSent(), ["Backup failed: containers", "Backup succeeded: home"])
         XCTAssertEqual(unsent(), [])
     }
 

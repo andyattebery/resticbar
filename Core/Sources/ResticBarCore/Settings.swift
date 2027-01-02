@@ -93,7 +93,7 @@ public enum SettingsReader {
     /// The saved settings.
     public static func read(locations: Locations) -> SettingsResult {
         let saved = locations.preferences.read(keys)
-        guard !saved.isEmpty else { return .wrong(["there are no settings: an installer saves them"]) }
+        guard !saved.isEmpty else { return .wrong(["no settings found: run the installer"]) }
         return check(saved, locations: locations, folders: .none)
     }
 
@@ -130,7 +130,7 @@ private struct Checker {
         }
         let restic = path(top, "restic", in: "the settings")
         if let restic, FileManager.default.fileExists(atPath: restic), !FileManager.default.isExecutableFile(atPath: restic) {
-            problems.append("\"restic\" isn't a program that can be run: \(restic)")
+            problems.append("\"restic\" must be an executable program: \(restic)")
         }
         let repository = object(top, "repository", in: "the settings").flatMap { self.repository($0) }
         var sets: [Settings.BackupSet] = []
@@ -138,7 +138,7 @@ private struct Checker {
             if list.isEmpty { problems.append("\"sets\" is empty") }
             for (index, entry) in list.enumerated() {
                 guard let dict = entry as? [String: Any] else {
-                    problems.append("set \(index + 1) isn't an object")
+                    problems.append("set \(index + 1) must be an object")
                     continue
                 }
                 if let set = backupSet(dict, index: index) { sets.append(set) }
@@ -154,7 +154,7 @@ private struct Checker {
             if let values, !values.isEmpty, values.allSatisfy({ (1...Pause.maxDays).contains($0 ?? 0) }) {
                 pauseChoices = values.compactMap { $0 }
             } else {
-                problems.append("\"pauseChoicesDays\" isn't a list of whole days, each from 1 to \(Pause.maxDays)")
+                problems.append("\"pauseChoicesDays\" must be a list of whole numbers from 1 to \(Pause.maxDays)")
             }
         }
         var openAtLogin = true
@@ -168,11 +168,11 @@ private struct Checker {
                     if let folder = applesOwnFolder(text) {
                         applesOwnFolders.append(folder)
                     } else {
-                        problems.append("\"applesOwnFolders\" has an entry that isn't a folder below ~/Library: \(text)")
+                        problems.append("\"applesOwnFolders\" must list folders in ~/Library: \(text)")
                     }
                 }
             } else {
-                problems.append("\"applesOwnFolders\" isn't a list of folders")
+                problems.append("\"applesOwnFolders\" must be a list of folders")
             }
         }
         let healthchecks = optionalObject(top, "healthchecks").flatMap { self.healthchecks($0) }
@@ -217,7 +217,7 @@ private struct Checker {
         let place = name.map { "the set \"\($0)\"" } ?? "set \(index + 1)"
         unknownKeys(dict, known: ["name", "title", "paths", "excludeFiles", "skipCloudOnlyFiles", "schedule"], in: place)
         if let name, !Settings.isValidSetName(name) {
-            problems.append("the name of \(place) isn't small letters, digits and hyphens")
+            problems.append("the name of \(place) can have only lowercase letters, digits and hyphens")
         }
         let title = string(dict, "title", in: place)
         let paths = paths(dict, "paths", in: place, folders: true)
@@ -229,7 +229,7 @@ private struct Checker {
         if let list = array(dict, "schedule", in: place) {
             for entry in list {
                 guard let entryDict = entry as? [String: Any] else {
-                    problems.append("a schedule entry of \(place) isn't an object")
+                    problems.append("a schedule entry of \(place) must be an object")
                     continue
                 }
                 schedule.append(scheduleEntry(entryDict, in: place))
@@ -247,7 +247,7 @@ private struct Checker {
         var values: [String: Int] = [:]
         for (key, range) in ranges where dict[key] != nil {
             guard let value = asInt(dict[key]!) else {
-                problems.append("\"\(key)\" in a schedule entry of \(place) isn't a whole number")
+                problems.append("\"\(key)\" in a schedule entry of \(place) must be a whole number")
                 continue
             }
             if !range.contains(value) {
@@ -266,7 +266,7 @@ private struct Checker {
         var checks: [String]?
         if let list = array(dict, "checks", in: place) {
             checks = list.compactMap { $0 as? String }.filter { !$0.isEmpty }
-            if checks?.count != list.count || list.isEmpty { problems.append("\"checks\" in \(place) isn't a list of names") }
+            if checks?.count != list.count || list.isEmpty { problems.append("\"checks\" in \(place) must be a list of names") }
         }
         guard let url, let checks else { return nil }
         return Settings.Healthchecks(url: url, checks: checks)
@@ -284,7 +284,7 @@ private struct Checker {
             matchersRead = true
             for entry in list {
                 guard let matcher = entry as? [String: Any] else {
-                    problems.append("a matcher in \(place) isn't an object")
+                    problems.append("a matcher in \(place) must be an object")
                     continue
                 }
                 let where_ = "a matcher in \(place)"
@@ -309,7 +309,7 @@ private struct Checker {
 
     private mutating func unknownKeys(_ dict: [String: Any], known: [String], in place: String) {
         for key in dict.keys.sorted() where !known.contains(key) {
-            problems.append("\(place) has a key this app doesn't know: \"\(key)\"")
+            problems.append("unknown key in \(place): \"\(key)\"")
         }
     }
 
@@ -320,7 +320,7 @@ private struct Checker {
     private mutating func string(_ dict: [String: Any], _ key: String, in place: String) -> String? {
         guard let value = dict[key] else { missing(key, in: place); return nil }
         guard let text = value as? String, !text.isEmpty else {
-            problems.append("\"\(key)\" in \(place) isn't text")
+            problems.append("\"\(key)\" in \(place) must be text")
             return nil
         }
         return text
@@ -329,7 +329,7 @@ private struct Checker {
     private mutating func int(_ dict: [String: Any], _ key: String, in place: String) -> Int? {
         guard let value = dict[key] else { missing(key, in: place); return nil }
         guard let number = asInt(value) else {
-            problems.append("\"\(key)\" in \(place) isn't a whole number")
+            problems.append("\"\(key)\" in \(place) must be a whole number")
             return nil
         }
         return number
@@ -338,7 +338,7 @@ private struct Checker {
     private mutating func bool(_ dict: [String: Any], _ key: String, in place: String) -> Bool? {
         guard let value = dict[key] else { missing(key, in: place); return nil }
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
-            problems.append("\"\(key)\" in \(place) isn't true or false")
+            problems.append("\"\(key)\" in \(place) must be true or false")
             return nil
         }
         return number.boolValue
@@ -347,7 +347,7 @@ private struct Checker {
     private mutating func array(_ dict: [String: Any], _ key: String, in place: String) -> [Any]? {
         guard let value = dict[key] else { missing(key, in: place); return nil }
         guard let list = value as? [Any] else {
-            problems.append("\"\(key)\" in \(place) isn't a list")
+            problems.append("\"\(key)\" in \(place) must be a list")
             return nil
         }
         return list
@@ -356,7 +356,7 @@ private struct Checker {
     private mutating func object(_ dict: [String: Any], _ key: String, in place: String) -> [String: Any]? {
         guard let value = dict[key] else { missing(key, in: place); return nil }
         guard let object = value as? [String: Any] else {
-            problems.append("\"\(key)\" in \(place) isn't an object")
+            problems.append("\"\(key)\" in \(place) must be an object")
             return nil
         }
         return object
@@ -365,7 +365,7 @@ private struct Checker {
     private mutating func optionalObject(_ dict: [String: Any], _ key: String) -> [String: Any]? {
         guard let value = dict[key] else { return nil }
         guard let object = value as? [String: Any] else {
-            problems.append("\"\(key)\" isn't an object")
+            problems.append("\"\(key)\" must be an object")
             return nil
         }
         return object
@@ -382,7 +382,7 @@ private struct Checker {
         var result: [String] = []
         for entry in list {
             guard let text = entry as? String, !text.isEmpty else {
-                problems.append("\"\(key)\" in \(place) isn't a list of paths")
+                problems.append("\"\(key)\" in \(place) must be a list of paths")
                 return nil
             }
             result.append(folders && mayBeGone(text) ? locations.expand(text) : existing(text, key: key, in: place))
@@ -402,7 +402,7 @@ private struct Checker {
     private mutating func existing(_ text: String, key: String, in place: String) -> String {
         let expanded = locations.expand(text)
         if !FileManager.default.fileExists(atPath: expanded) {
-            problems.append("\"\(key)\" in \(place) names a path that doesn't exist: \(text)")
+            problems.append("\"\(key)\" in \(place) names a path that can’t be found: \(text)")
         }
         return expanded
     }
@@ -411,7 +411,7 @@ private struct Checker {
     private mutating func address(_ dict: [String: Any], _ key: String, in place: String) -> URL? {
         guard let text = string(dict, key, in: place) else { return nil }
         guard let url = URL(string: text), url.scheme == "https", url.host != nil, url.query == nil, url.fragment == nil else {
-            problems.append("\"\(key)\" in \(place) isn't an https address without a query or fragment")
+            problems.append("\"\(key)\" in \(place) must be an https address without a query or fragment")
             return nil
         }
         return url

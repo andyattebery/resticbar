@@ -20,7 +20,7 @@ public enum Symbols {
     /// "Cancel Restore": in the toolbar, which draws a button around it, and with a circle of its own in the sidebar.
     public static let stop = "stop.fill"
     public static let stopInACircle = "stop.circle"
-    /// "Finish Restore": going on with a restore that didn't finish, as Safari's downloads have it.
+    /// "Resume Restore": going on with a restore that didn't finish, as Safari's downloads have it.
     public static let finish = "arrow.clockwise"
     /// A calendar's page with the day of the month on it, for a day in the sidebar: 1 to 31. Any other day gets the plain page.
     public static func calendar(day: Int) -> String { (1...31).contains(day) ? "\(day).calendar" : "calendar" }

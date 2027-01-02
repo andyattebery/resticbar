@@ -90,8 +90,8 @@ public enum ScheduleChoice: Equatable {
         case .hourly(let minute): return "Every hour, \(minute) \(minute == 1 ? "minute" : "minutes") past"
         case .everyHours(let step, let hour, let minute): return "Every \(step) hours, from \(ScheduleChoice.clock(hour % step, minute, locale))"
         case .daily(let hour, let minute): return "Every day at \(ScheduleChoice.clock(hour, minute, locale))"
-        case .none: return "No schedule"
-        case .other: return "A schedule of its own"
+        case .none: return "Manually"
+        case .other: return "Custom"
         }
     }
 

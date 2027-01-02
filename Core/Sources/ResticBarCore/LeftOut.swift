@@ -53,20 +53,20 @@ public enum LeftOut {
     /// Why this line can't be in a list that these sets use, or nil. One that restic can't read would fail every backup,
     /// and one that leaves everything out would empty them without a word.
     public static func problem(_ line: String, sets: [Settings.BackupSet]) -> String? {
-        if line.isEmpty { return "This entry is empty." }
+        if line.isEmpty { return "Enter a pattern." }
         if line.contains(where: { $0.isNewline }) || line != line.trimmingCharacters(in: .whitespaces) {
-            return "restic can't exclude a name with a line break, or with a space at its start or end."
+            return "Patterns can’t contain line breaks, or start or end with a space."
         }
-        if line.hasPrefix("#") { return "An entry can't start with #: restic takes that for a comment." }
-        if line.hasPrefix("!") { return "An entry can't start with !: restic would put back what another entry excludes." }
+        if line.hasPrefix("#") { return "Patterns can’t start with #." }
+        if line.hasPrefix("!") { return "Patterns can’t start with !." }
         if line.replacingOccurrences(of: "$$", with: "").contains("$") {
-            return "restic replaces a $ and the word behind it. Write $$ for a dollar sign."
+            return "Use $$ for a dollar sign."
         }
         let parts = Pattern(line)
-        guard parts.isValid else { return "restic can't read this entry. A [ needs its ], and a \\ a character after it." }
-        if parts.hasBackwardRange { return "This entry matches nothing: a range in it runs backwards." }
+        guard parts.isValid else { return "Invalid pattern: [ without ], or \\ at the end." }
+        if parts.hasBackwardRange { return "Invalid pattern: the range is reversed." }
         for set in sets where set.paths.contains(where: { leavesOutAll(of: $0, line) }) {
-            return "This would exclude all of \(set.title)."
+            return "This excludes everything in \(set.title)."
         }
         return nil
     }

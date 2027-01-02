@@ -186,7 +186,7 @@ final class BackupSearchTests: XCTestCase {
         var single = search("plan", .thisBackup, origin: two)
         take(&single, [hit("/plan.md", in: two), gone(two)])
         single.ended(.done)
-        XCTAssertEqual(single.emptyText, "This backup is gone")
+        XCTAssertEqual(single.emptyText, "This backup is no longer available")
         XCTAssertEqual(single.rows(in: two), [])
     }
 
@@ -202,7 +202,7 @@ final class BackupSearchTests: XCTestCase {
 
     /// All backups of a set are gone: there is nothing of the name, and no single backup to speak of.
     func testTheWordsWhenNoBackupIsLeft() {
-        for (scope, words) in [(BackupSearch.Scope.all, "No results for “plan”"), (.thisBackup, "This backup is gone")] {
+        for (scope, words) in [(BackupSearch.Scope.all, "No results for “plan”"), (.thisBackup, "This backup is no longer available")] {
             var found = search("plan", scope)
             found.ended(.done)
             found.keepOnly([])
@@ -214,7 +214,7 @@ final class BackupSearchTests: XCTestCase {
         var found = search()
         take(&found, [searched(three), hit("/plan.md", in: two)])
         found.ended(.failed("connect: host is down"))
-        XCTAssertEqual(found.problem, HelperAnswer.Problem(title: "The repository couldn't be read.", words: "connect: host is down", canTryAgain: true))
+        XCTAssertEqual(found.problem, HelperAnswer.Problem(title: "The repository couldn’t be read.", words: "connect: host is down", canTryAgain: true))
         XCTAssertEqual(found.progressText, "Stopped at 1 of 3 backups")
         XCTAssertNil(found.emptyText)
         XCTAssertEqual(found.goOn(), [two, one])
@@ -252,9 +252,9 @@ final class BackupSearchTests: XCTestCase {
         take(&found, [searched(three)])
         XCTAssertEqual(found.missingLines, [])
         take(&found, [searched(two, more: true)])
-        XCTAssertEqual(found.missingLines, ["Only the first 5,000 results of each backup are shown."])
+        XCTAssertEqual(found.missingLines, ["Showing the first 5,000 results of each backup."])
         take(&found, [searched(one, more: true, incomplete: true)])
-        XCTAssertEqual(found.missingLines, ["Only the first 5,000 results of each backup are shown.", "Some folders couldn't be read, so results may be missing."])
+        XCTAssertEqual(found.missingLines, ["Showing the first 5,000 results of each backup.", "Some folders couldn’t be searched. Results may be incomplete."])
         XCTAssertEqual(BackupReading.mostHits, 5000)
     }
 

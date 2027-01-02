@@ -43,17 +43,17 @@ final class RestoreActivityTests: XCTestCase {
 
     func testTheLineWhileItRuns() {
         var running = activity()
-        XCTAssertEqual(line(running), "Starting the restore")
+        XCTAssertEqual(line(running), "Preparing to restore…")
         running.take(phase(.preparing), now: start)
-        XCTAssertEqual(line(running), "Starting the restore")
+        XCTAssertEqual(line(running), "Preparing to restore…")
         XCTAssertNil(running.share)
         XCTAssertFalse(running.cancelAsksFirst)
         // The helper says "waiting" before every start of restic. Only after 10 seconds does it read as a wait.
         running.take(phase(.waiting), now: start)
-        XCTAssertEqual(line(running, after: 9.9), "Starting the restore")
+        XCTAssertEqual(line(running, after: 9.9), "Preparing to restore…")
         // Said again every 5 seconds: the wait began at the first.
         running.take(phase(.waiting), now: start.addingTimeInterval(5))
-        XCTAssertEqual(line(running, after: 10), "The restore hasn't started. Waiting since \(TimeText.clock(start, calendar: WindowTest.calendar, locale: WindowTest.locale)). It starts by itself.")
+        XCTAssertEqual(line(running, after: 10), "Waiting for the repository since \(TimeText.clock(start, calendar: WindowTest.calendar, locale: WindowTest.locale))")
         XCTAssertFalse(running.cancelAsksFirst)
         XCTAssertNil(running.share)
         running.take(phase(.restoring), now: start.addingTimeInterval(60))
@@ -64,12 +64,12 @@ final class RestoreActivityTests: XCTestCase {
         XCTAssertEqual(line(running, after: 61), "Restoring 120 of 214 files")
         XCTAssertEqual(running.share, 0.25)
         running.take(phase(.checking), now: start.addingTimeInterval(70))
-        XCTAssertEqual(line(running, after: 70), "Checking the restored files")
+        XCTAssertEqual(line(running, after: 70), "Verifying restored files…")
         XCTAssertTrue(running.cancelAsksFirst)
         XCTAssertNil(running.report)
         // A second start of restic waits anew.
         running.take(phase(.waiting), now: start.addingTimeInterval(80))
-        XCTAssertEqual(line(running, after: 85), "Starting the restore")
+        XCTAssertEqual(line(running, after: 85), "Preparing to restore…")
         XCTAssertFalse(running.cancelAsksFirst)
     }
 
@@ -87,10 +87,10 @@ final class RestoreActivityTests: XCTestCase {
         let running = activity()
         XCTAssertEqual(running.quitQuestion, RestoreActivity.Question(
             title: "Quit and stop the restore?",
-            text: "The restore of “notes” stops with ResticBar. A file that is being written may be left incomplete. You can finish the restore later.",
+            text: "The restore of “notes” will stop. You can resume it later.",
             keep: "Cancel", stop: "Stop and Quit"))
         XCTAssertEqual(running.cancelQuestion.title, "Stop the restore of “notes”?")
-        XCTAssertTrue(running.cancelQuestion.text.contains("may be left incomplete") && running.cancelQuestion.text.contains("finish the restore later"))
+        XCTAssertTrue(running.cancelQuestion.text.contains("may be incomplete") && running.cancelQuestion.text.contains("resume it later"))
     }
 
     func testAGoodEnd() {
@@ -199,7 +199,7 @@ final class RestoreActivityTests: XCTestCase {
             return one
         }
         // Stopped at its start, refused, or ended before restic wrote: no word on any file. It isn't "nothing was restored".
-        for answer in [HelperAnswer.stopped, .refused("already exists"), .locked, .failed("resticbar-helper was ended by signal 9")] {
+        for answer in [HelperAnswer.stopped, .refused("already exists"), .locked, .failed("resticbar-helper was terminated by signal 9")] {
             let ended = finish([], answer)
             XCTAssertFalse(ended.leavesNothing, "\(answer)")
             // The restore before it stays, with what the finish said as its error.
@@ -215,12 +215,12 @@ final class RestoreActivityTests: XCTestCase {
         let stoppedAgain = finish([result(.unfinished, place + "/blobs/1.bin", why: "written"), end(unfinished: 1)], .stopped)
         XCTAssertEqual(stoppedAgain.keeping(first), stoppedAgain)
         // So is one that ended after restic had begun to write, though it named no file: the folder has changed.
-        let killed = finish([phase(.restoring)], .failed("resticbar-helper was ended by signal 9"))
+        let killed = finish([phase(.restoring)], .failed("resticbar-helper was terminated by signal 9"))
         XCTAssertEqual(killed.keeping(first), killed)
         // And one that said how a file went before it ended early, without its last line.
         let said = finish([result(.unfinished, place + "/blobs/1.bin", why: "written")], .stopped)
         XCTAssertEqual(said.keeping(first), said)
-        XCTAssertEqual(finish([], .locked).keeping(first).errorWords, "The repository is locked right now. Try again in a while.")
+        XCTAssertEqual(finish([], .locked).keeping(first).errorWords, "The repository is locked. Try again later.")
         XCTAssertNil(finish([], .stopped).keeping(first).errorWords)
         // The newest word counts: where the restore before it ended with an error of its own, the finish's stands.
         var died = activity()
@@ -228,7 +228,7 @@ final class RestoreActivityTests: XCTestCase {
         died.take(end(failed: 1), now: start)
         died.ended(.failed("signal: killed"))
         XCTAssertEqual(died.errorWords, "signal: killed")
-        XCTAssertEqual(finish([], .refused("already exists")).keeping(died).errorWords, "already exists")
+        XCTAssertEqual(finish([], .refused("already exists")).keeping(died).errorWords, "Already exists.")
         XCTAssertEqual(finish([], .stopped).keeping(died).errorWords, "signal: killed")
         // Only a finish, only over the same folder, and only a restore that is over and has a report.
         let other = finish([], .stopped, isFinish: false)
@@ -247,14 +247,14 @@ final class RestoreActivityTests: XCTestCase {
             one.ended(answer)
             return one.errorWords
         }
-        XCTAssertEqual(ended([], .locked), "The repository is locked right now. Try again in a while.")
-        XCTAssertEqual(ended([], .wrongPassword), "The repository's password is wrong.")
+        XCTAssertEqual(ended([], .locked), "The repository is locked. Try again later.")
+        XCTAssertEqual(ended([], .wrongPassword), "Incorrect repository password.")
         XCTAssertEqual(ended([], .keychain("the keychain is locked")), "the keychain is locked")
-        XCTAssertEqual(ended([], .refused("it is a link")), "it is a link")
+        XCTAssertEqual(ended([], .refused("it is a link")), "It is a link.")
         // The helper named the files and then ended badly: its last words, with or without a failed file.
         XCTAssertEqual(ended([result(.failed, place + "/a", why: "chmod"), end(failed: 1)], .failed("Fatal: There were 1 errors")), "Fatal: There were 1 errors")
         XCTAssertEqual(ended([result(.restored, place + "/a"), end(restored: 1)], .failed("Fatal: There were 1 errors")), "Fatal: There were 1 errors")
-        XCTAssertEqual(ended([result(.restored, place + "/a"), end(restored: 1)], .locked), "The repository is locked right now. Try again in a while.")
+        XCTAssertEqual(ended([result(.restored, place + "/a"), end(restored: 1)], .locked), "The repository is locked. Try again later.")
         XCTAssertNil(ended([result(.restored, place + "/a"), end(restored: 1)], .done))
         XCTAssertNil(ended([], .stopped))
     }
@@ -350,7 +350,7 @@ final class RestoreActivityTests: XCTestCase {
         XCTAssertEqual(report?.groups[2].rows[0].reason, "Skipped: unsupported file type")
         XCTAssertFalse(ended.endedWell)
         XCTAssertNil(ended.alert)
-        XCTAssertEqual(line(ended), "The restore of “notes” didn't finish: 1 file may be incomplete")
+        XCTAssertEqual(line(ended), "The restore of “notes” is unfinished: 1 file may be incomplete")
         // Each row has a number of its own.
         XCTAssertEqual(Set(report?.groups.flatMap { $0.rows.map { $0.id } } ?? []).count, 4)
     }
@@ -361,7 +361,7 @@ final class RestoreActivityTests: XCTestCase {
         failed.take(result(.failed, place + "/f.bin", why: "x"), now: start)
         failed.take(end(failed: 1, restored: 1), now: start)
         failed.ended(.failed("x"))
-        XCTAssertEqual(line(failed), "Restored 1 file to ~/Restored/2026-12-26 14-00 Home. 1 file couldn't be restored")
+        XCTAssertEqual(line(failed), "Restored 1 file to ~/Restored/2026-12-26 14-00 Home. 1 file couldn’t be restored")
         var alone = activity()
         alone.take(result(.leftAlone, place + "/socket", why: "cantBeRestored"), now: start)
         alone.take(end(leftAlone: 1, restored: 2), now: start)
@@ -390,20 +390,20 @@ final class RestoreActivityTests: XCTestCase {
         var refused = activity()
         refused.take(phase(.preparing), now: start)
         refused.ended(.refused("another restore is running"))
-        XCTAssertEqual(refused.alert, HelperAnswer.Problem(title: "“notes” can't be restored.", words: "another restore is running", canTryAgain: false))
+        XCTAssertEqual(refused.alert, HelperAnswer.Problem(title: "“notes” can’t be restored.", words: "Another restore is running.", canTryAgain: false))
         XCTAssertFalse(refused.endedWell)
         XCTAssertNil(refused.report)
-        XCTAssertEqual(line(refused), "The restore of “notes” didn't start")
+        XCTAssertEqual(line(refused), "The restore of “notes” didn’t start")
 
         var locked = activity()
         locked.take(phase(.waiting), now: start)
         locked.ended(.locked)
-        XCTAssertEqual(locked.alert?.title, "The restore of “notes” didn't start. The repository is locked right now. Try again in a while.")
+        XCTAssertEqual(locked.alert?.title, "“notes” couldn’t be restored. The repository is locked. Try again later.")
         XCTAssertNil(locked.report)
 
         var silent = activity()
         silent.ended(.done)
-        XCTAssertEqual(silent.alert?.title, "The restore of “notes” ended without saying how.")
+        XCTAssertEqual(silent.alert?.title, "The restore of “notes” ended unexpectedly.")
         XCTAssertFalse(silent.endedWell)
     }
 
@@ -423,7 +423,7 @@ final class RestoreActivityTests: XCTestCase {
         writing.ended(.stopped)
         XCTAssertNil(writing.alert)
         XCTAssertEqual(writing.report?.opensByItself, true)
-        XCTAssertEqual(line(writing), "The restore of “notes” didn't finish: 2 files may be incomplete")
+        XCTAssertEqual(line(writing), "The restore of “notes” is unfinished: 2 files may be incomplete")
     }
 
     // MARK: - what the fresh read found
@@ -437,9 +437,9 @@ final class RestoreActivityTests: XCTestCase {
         bad.ended(.failed("Fatal: There were 1 errors"))
         XCTAssertFalse(bad.endedWell)
         XCTAssertFalse(bad.showsInFinder(windowInFront: true))
-        XCTAssertEqual(bad.alert?.title, "An error was reported during the restore of “notes”, so it doesn't count as finished.")
+        XCTAssertEqual(bad.alert?.title, "The restore of “notes” couldn’t be completed because of an error.")
         XCTAssertEqual(bad.alert?.words, "Fatal: There were 1 errors")
-        XCTAssertEqual(line(bad), "The restore of “notes” to ~/Restored/2026-12-26 14-00 Home ended with an error")
+        XCTAssertEqual(line(bad), "The restore of “notes” failed")
     }
 
     func testFilesNamedAfterARepositoryThatNeverLetTheRestoreBeginSayWhy() {
@@ -449,7 +449,7 @@ final class RestoreActivityTests: XCTestCase {
         locked.take(end(failed: 1), now: start)
         locked.ended(.locked)
         XCTAssertFalse(locked.endedWell)
-        XCTAssertEqual(locked.alert?.title, "The restore of “notes” didn't start. The repository is locked right now. Try again in a while.")
+        XCTAssertEqual(locked.alert?.title, "“notes” couldn’t be restored. The repository is locked. Try again later.")
         // A file that failed in a restore that ran has no such alert.
         var ran = activity()
         ran.take(result(.failed, place + "/notes/a.txt", why: "no space left"), now: start)
@@ -490,28 +490,28 @@ final class RestoreActivityTests: XCTestCase {
         half.take(result(.unfinished, place + "/notes/a.txt"), now: start)
         half.take(end(unfinished: 1), now: start)
         half.ended(.stopped)
-        XCTAssertEqual(half.panelLine(now: start, calendar: calendar, locale: locale), "Didn't finish")
+        XCTAssertEqual(half.panelLine(now: start, calendar: calendar, locale: locale), "Unfinished")
         XCTAssertFalse(half.leavesNothing)
         // Never begun, and ended while files were being written: the second isn't "didn't start".
         var never = activity()
         never.ended(.locked)
-        XCTAssertEqual(never.panelLine(now: start, calendar: calendar, locale: locale), "Didn't start")
+        XCTAssertEqual(never.panelLine(now: start, calendar: calendar, locale: locale), "Not started")
         XCTAssertFalse(never.leavesNothing)
         var killed = activity()
         killed.take(phase(.restoring), now: start)
-        killed.ended(.failed("resticbar-helper was ended by signal 9"))
-        XCTAssertEqual(killed.panelLine(now: start, calendar: calendar, locale: locale), "Ended before it had finished")
-        XCTAssertEqual(line(killed), "The restore of “notes” ended before it had finished")
-        XCTAssertEqual(killed.alert?.title, "The restore of “notes” ended before it had finished. The repository couldn't be read.")
+        killed.ended(.failed("resticbar-helper was terminated by signal 9"))
+        XCTAssertEqual(killed.panelLine(now: start, calendar: calendar, locale: locale), "Interrupted")
+        XCTAssertEqual(line(killed), "The restore of “notes” was interrupted")
+        XCTAssertEqual(killed.alert?.title, "The restore of “notes” was interrupted. The repository couldn’t be read.")
         XCTAssertFalse(killed.leavesNothing)
         XCTAssertEqual(killed.facts(now: start, calendar: calendar, locale: locale, from: "Home, Dec 26").map { "\($0.label): \($0.value)" },
-                       ["Status: Ended before it had finished", "To: ~/Restored/2026-12-26 14-00 Home", "From: Home, Dec 26", "Error: resticbar-helper was ended by signal 9"])
+                       ["Status: Interrupted", "To: ~/Restored/2026-12-26 14-00 Home", "From: Home, Dec 26", "Error: resticbar-helper was terminated by signal 9"])
         XCTAssertFalse(killed.endedWell)
         var errored = activity()
         errored.take(result(.restored, place + "/notes/a.txt"), now: start)
         errored.take(end(restored: 1), now: start)
         errored.ended(.failed("Fatal: There were 1 errors"))
-        XCTAssertEqual(errored.panelLine(now: start, calendar: calendar, locale: locale), "Ended with an error")
+        XCTAssertEqual(errored.panelLine(now: start, calendar: calendar, locale: locale), "Failed")
         var alone = activity()
         alone.take(result(.leftAlone, place + "/notes/a.txt", why: "cantBeRestored"), now: start)
         alone.take(end(leftAlone: 1, restored: 2), now: start)
@@ -527,7 +527,7 @@ final class RestoreActivityTests: XCTestCase {
         failed.take(result(.failed, place + "/notes/a.txt", why: "no space left"), now: start)
         failed.take(end(failed: 1, restored: 3), now: start)
         failed.ended(.failed("Fatal: There were 1 errors"))
-        XCTAssertEqual(failed.panelLine(now: start, calendar: calendar, locale: locale), "1 file couldn't be restored")
+        XCTAssertEqual(failed.panelLine(now: start, calendar: calendar, locale: locale), "1 file couldn’t be restored")
     }
 
     func testFinderShowsTheFolderOnlyAfterAGoodEndWithTheWindowInFront() {

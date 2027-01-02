@@ -44,7 +44,7 @@ let jobs = JobFiles(locations: locations, launchctl: SystemLaunchctl(), backgrou
 /// What saves settings or loads jobs does it alone. Whatever keeps at it for more than a minute isn't waited for.
 func alone(_ body: () -> Int32) -> Int32 {
     if let code = Changing.alone(locations: locations, body) { return code }
-    say("another program is changing ResticBar's settings")
+    say("another program is changing ResticBar’s settings")
     return 1
 }
 

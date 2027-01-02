@@ -86,7 +86,7 @@ final class ChangingTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: home.locations.jobFile(forSet: "photos").path))
         XCTAssertEqual(try change(.remove(set: "photos")), 0)
         XCTAssertEqual(try change(.remove(set: "home")), 41)
-        XCTAssertEqual(said, ["ResticBar needs one backup at least."])
+        XCTAssertEqual(said, ["At least one backup is required."])
     }
 
     /// launchd has the old schedule then, and the same change can be sent again.
@@ -123,13 +123,13 @@ final class ChangingTests: XCTestCase {
     func testWhatIsRefusedOrNotSaved() throws {
         let before = home.preferences.writes
         XCTAssertEqual(try change(.title(set: "home", title: "")), 41)
-        XCTAssertEqual(said, ["A backup needs a name."])
+        XCTAssertEqual(said, ["Enter a name."])
         XCTAssertEqual(began, [])
         XCTAssertEqual(home.preferences.writes, before)
         XCTAssertEqual(Changing.change(json: Data("{}".utf8), locations: home.locations, jobs: jobs) { self.said.append($0) }, 64)
         home.preferences.refuses = true
         XCTAssertEqual(try change(.openAtLogin(false)), 1)
-        XCTAssertEqual(said, ["the settings couldn't be saved"])
+        XCTAssertEqual(said, ["the settings couldn’t be saved"])
     }
 
     // MARK: - what must not happen at the same time
@@ -166,7 +166,7 @@ final class ChangingTests: XCTestCase {
         try home.store.makeFolder()
         let lock = try XCTUnwrap(FileLock.tryLock(at: home.store.settingsLockFile))
         XCTAssertEqual(try change(.openAtLogin(false), patience: 0.3), 1)
-        XCTAssertEqual(said, ["another program is changing ResticBar's settings"])
+        XCTAssertEqual(said, ["another program is changing ResticBar’s settings"])
         XCTAssertTrue(try home.settings().openAtLogin)
         XCTAssertNil(Changing.alone(locations: home.locations, patience: 0.3) { 1 })
         let keys = Data(#"{"grafana-token": "x"}"#.utf8), host = Data(#"{"host": "other-mac"}"#.utf8)
@@ -263,8 +263,8 @@ final class ChangingTests: XCTestCase {
     func testARepositoryThatDoesNotOpen() throws {
         try home.fake("snapshots.stdout", "")
         try home.fake("snapshots.stderr", "Fatal: invalid: rest:http://alex:secret-login@backup.example.com/\n")
-        for (exit, code, words) in [(10, 10, "There is no repository at this address."), (12, 12, "The repository's password is wrong."),
-                                    (1, 1, "restic couldn't open the repository (exit code 1)."), (0, 1, "restic couldn't open the repository (exit code 0).")] {
+        for (exit, code, words) in [(10, 10, "The repository can’t be found."), (12, 12, "Incorrect repository password."),
+                                    (1, 1, "restic couldn’t open the repository (exit code 1)."), (0, 1, "restic couldn’t open the repository (exit code 0).")] {
             try home.fake("snapshots.exit", "\(exit)")
             XCTAssertEqual(try repository(.init(address: "new-address", anyway: true)), Int32(code))
             XCTAssertEqual(said, [words])
@@ -273,7 +273,7 @@ final class ChangingTests: XCTestCase {
         XCTAssertEqual(began, [])
         try home.fake("snapshots.hold", "")
         XCTAssertEqual(try repository(.init(address: "new-address"), patience: 1), 1)
-        XCTAssertEqual(said, ["The repository didn't answer in 1 seconds."])
+        XCTAssertEqual(said, ["The repository didn’t respond within 1 seconds."])
         XCTAssertEqual(home.calls().last, "INT")
     }
 
@@ -281,8 +281,8 @@ final class ChangingTests: XCTestCase {
     func testAServerThatRefusesTheLogin() throws {
         try home.fake("snapshots.stdout", "")
         try home.fake("snapshots.exit", "1")
-        for (answer, words) in [("401): 401 Unauthorized", "The server refused the user name or the server password."), ("403): 403 Forbidden", "The server refused the user name or the server password."),
-                                ("500): 500 Internal Server Error", "restic couldn't open the repository (exit code 1).")] {
+        for (answer, words) in [("401): 401 Unauthorized", "Incorrect user name or server password."), ("403): 403 Forbidden", "Incorrect user name or server password."),
+                                ("500): 500 Internal Server Error", "restic couldn’t open the repository (exit code 1).")] {
             try home.fake("snapshots.stderr", "Stat(<config/>) failed: unexpected HTTP response (\(answer)\n"
                 + #"{"message_type":"exit_error","code":1,"message":"Fatal: unable to open config file: unexpected HTTP response (\#(answer)\nrest:http://user:***@backup.example.com/"}"# + "\n")
             XCTAssertEqual(try repository(.init(address: "new-address")), 1)
@@ -298,7 +298,7 @@ final class ChangingTests: XCTestCase {
         try Data("#!/bin/bash\ntrap '' INT\nsleep 6 &\ntouch \"$0.began\"\nwait\nsleep 6\n".utf8).write(to: restic)
         var began = Date()
         XCTAssertEqual(Changing.setRepository(json: Data(#"{"address": "new-address"}"#.utf8), locations: home.locations, secrets: home.secrets, patience: 0.5, grace: 0.5) { self.said.append($0) }, 1)
-        XCTAssertEqual(said, ["The repository didn't answer in 0 seconds."])
+        XCTAssertEqual(said, ["The repository didn’t respond within 0 seconds."])
         XCTAssertLessThan(Date().timeIntervalSince(began), 4)
         XCTAssertFalse(FileLock.isHeld(at: home.store.runLockFile))
         let trial = Changing.Trial()
@@ -370,7 +370,7 @@ final class ChangingTests: XCTestCase {
         home.preferences.refuses = true
         home.secrets.unsavableAfterwards = .repository
         XCTAssertEqual(try repository(.init(address: "new-address", host: "other-mac")), 1)
-        XCTAssertEqual(said.suffix(2), ["the old repository couldn't be put back", "the settings couldn't be saved"])
+        XCTAssertEqual(said.suffix(2), ["the old repository couldn't be put back", "the settings couldn’t be saved"])
     }
 
     func testAnInputThatSaysNothing() throws {
@@ -406,7 +406,7 @@ final class ChangingTests: XCTestCase {
     }
 
     func testKeysThatAreNotTaken() throws {
-        let cases: [([String: String], String)] = [(["colour": "x"], "a name this app doesn't know: colour"), (["password": "x"], "password is the repository's"),
+        let cases: [([String: String], String)] = [(["colour": "x"], "unknown key: colour"), (["password": "x"], "password is the repository's"),
                                                    (["grafana-token": " "], "grafana-token is empty")]
         for (given, words) in cases {
             XCTAssertEqual(try keys(given), 64)
@@ -535,13 +535,13 @@ final class ChangingTests: XCTestCase {
 
     func testWhatTheWindowSaysOfAnAnswer() {
         let cases: [(Int32, [String], String?)] = [
-            (0, ["changed: sets"], nil), (41, ["A backup needs a name.", "And more."], "A backup needs a name.\nAnd more."),
+            (0, ["changed: sets"], nil), (41, ["Enter a name.", "And more."], "Enter a name.\nAnd more."),
             (45, ["changed: sets", "launchd refused to load x"], nil),
-            (75, ["a backup is running"], "A backup is running. Try again when it has ended."),
-            (1, ["changed: sets", "could not write x: y", "unchanged: z"], "The schedule couldn't be written, so nothing was changed."),
-            (1, ["the settings couldn't be saved"], "The settings couldn't be saved."), (12, ["The repository's password is wrong."], "The repository's password is wrong."),
+            (75, ["a backup is running"], "A backup is running. Try again later."),
+            (1, ["changed: sets", "could not write x: y", "unchanged: z"], "The schedule couldn’t be saved."),
+            (1, ["the settings couldn’t be saved"], "The settings couldn’t be saved."), (12, ["Incorrect repository password."], "Incorrect repository password."),
             (42, ["saved: repository", "could not save password: the keychain is locked"], "Could not save password: the keychain is locked."),
-            (1, [], "It couldn't be saved."), (41, [], "resticbar-helper ended with exit code 41."), (9, ["x"], "resticbar-helper ended with exit code 9."),
+            (1, [], "The change couldn’t be saved."), (41, [], "resticbar-helper exited with code 41."), (9, ["x"], "resticbar-helper exited with code 9."),
         ]
         for (code, lines, words) in cases { XCTAssertEqual(Changing.problem(exit: code, lines: lines), words) }
     }

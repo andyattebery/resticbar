@@ -6,15 +6,15 @@ public enum ProblemText {
     public static func line(for result: LastResult) -> String {
         switch result.outcome {
         case .unreadable:
-            return result.unreadable.count == 1 ? "1 file couldn't be read" : "\(result.unreadable.count) files couldn't be read"
-        case .locked: return "the repository stayed locked"
-        case .wrongPassword: return "the repository's password is wrong"
-        case .noRepository: return "no repository at the address"
+            return "\(RestoreOffer.files(result.unreadable.count)) couldn’t be read"
+        case .locked: return "repository locked"
+        case .wrongPassword: return "incorrect repository password"
+        case .noRepository: return "repository not found"
         case .noFullDiskAccess: return "no Full Disk Access"
-        case .keychainRefused: return "no password from the keychain"
-        case .badSettings: return "the settings were wrong"
-        case .noFiles: return "there was nothing to back up"
-        case .failed, .ok, .cancelled, .interrupted: return "the backup failed"
+        case .keychainRefused: return "keychain couldn’t be read"
+        case .badSettings: return "settings error"
+        case .noFiles: return "nothing to back up"
+        case .failed, .ok, .cancelled, .interrupted: return "backup failed"
         }
     }
 
@@ -22,12 +22,12 @@ public enum ProblemText {
     public static func message(for result: LastResult) -> String {
         switch result.outcome {
         case .unreadable:
-            return line(for: result) + ". A backup of everything else was stored."
-        case .locked: return "The repository stayed locked for the whole wait. Nothing was backed up."
-        case .wrongPassword: return "The repository's password is wrong. Nothing was backed up."
-        case .noRepository: return "There is no repository at the address. Nothing was backed up."
+            return line(for: result) + ". Everything else was backed up."
+        case .locked: return "Timed out waiting for the locked repository. Nothing was backed up."
+        case .wrongPassword: return "Incorrect repository password. Nothing was backed up."
+        case .noRepository: return "The repository can’t be found. Nothing was backed up."
         case .noFullDiskAccess:
-            return "ResticBar has no Full Disk Access, so restic wasn't started. Grant it in System Settings > Privacy & Security > Full Disk Access."
+            return "ResticBar needs Full Disk Access to back up. Turn it on in System Settings > Privacy & Security > Full Disk Access."
         case .keychainRefused:
             // Which of the two it was, and why, in the run's own words.
             return result.message + " Nothing was backed up."
@@ -36,35 +36,40 @@ public enum ProblemText {
             return result.message + (result.stored == nil ? " Nothing was backed up." : "")
         case .badSettings:
             let problems = result.message.split(separator: "\n", omittingEmptySubsequences: true)
-            let first = problems.first.map(String.init) ?? "they can't be read"
-            return "The settings are wrong: \(first)" + (problems.count > 1 ? " (and \(problems.count - 1) more)" : "")
+            let first = problems.first.map(String.init) ?? "they can’t be read"
+            return "Settings error: \(first)" + (problems.count > 1 ? " (and \(problems.count - 1) more)" : "")
         case .failed, .ok, .cancelled, .interrupted:
             if let first = result.message.split(separator: "\n", omittingEmptySubsequences: true).first {
                 return String(first.prefix(maxMessageLength))
             }
-            if let code = result.resticExitCode { return "restic ended with exit code \(code)." }
-            return "restic didn't run."
+            if let code = result.resticExitCode { return "restic exited with code \(code)." }
+            return "restic couldn’t be started."
         }
+    }
+
+    /// A reason as a sentence of its own, as an alert has it: "Another restore is in progress."
+    public static func sentence(_ reason: String) -> String {
+        reason.isEmpty ? "" : reason.prefix(1).uppercased() + reason.dropFirst() + (".!?".contains(reason.last ?? " ") ? "" : ".")
     }
 
     public static let maxMessageLength = 200
 
     /// Why there was nothing to back up. `folder` has "~" for the home folder.
-    public static func missingFolder(_ folder: String) -> String { "The folder \(folder) isn't there." }
-    public static let emptyBackup = "An empty backup was stored: everything in its folders is excluded, or they are empty."
+    public static func missingFolder(_ folder: String) -> String { "The folder “\(folder)” can’t be found." }
+    public static let emptyBackup = "The backup contains no files: its folders are empty or everything in them is excluded."
 
-    /// How many of Apple's own files macOS kept closed, as the settings window has it beside "Couldn't be read".
-    public static func applesOwnCount(_ count: Int) -> String { "\(count) of Apple's own files" }
+    /// How many of Apple's own files macOS kept closed, as the settings window has it beside "Skipped".
+    public static func applesOwnCount(_ count: Int) -> String { count == 1 ? "1 protected macOS file" : "\(count.formatted()) protected macOS files" }
 
     /// The title of the window "Details" about them.
     public static func applesOwnLine(count: Int) -> String {
-        applesOwnCount(count) + (count == 1 ? " wasn't backed up" : " weren't backed up")
+        applesOwnCount(count) + " skipped"
     }
 
     /// What that window says above the files. `ended` is when the run ended, in the menu's words.
     public static func applesOwnDetail(ended: String) -> String {
-        "macOS keeps these files closed: to every program but the one that made them, or to everybody at times, as while the screen is locked. "
-            + "restic couldn't read them in this backup's last run, which ended \(ended). They don't count as a failure."
+        "macOS lets no other app open these files, or none while the Mac is locked. "
+            + "They were skipped in the backup of \(ended), which isn’t counted as a failure."
     }
 
     /// Why an item couldn't be read: restic's words, and the item's class when it is one that closes a file.
@@ -87,30 +92,30 @@ public enum ProblemText {
     public static func phoneMessage(for result: LastResult) -> String {
         switch result.outcome {
         case .failed, .ok, .cancelled, .interrupted:
-            return "The backup failed. restic's own words are in ResticBar's menu on the Mac."
+            return "The backup failed. See ResticBar on your Mac for details."
         case .keychainRefused:
-            return "The Mac's keychain didn't give ResticBar the repository's address or password. Nothing was backed up. Why is in ResticBar's menu on the Mac."
+            return "The repository address or password couldn’t be read from the keychain. Nothing was backed up. See ResticBar on your Mac for details."
         case .badSettings:
-            return "The settings are wrong. What is wrong is in ResticBar's menu on the Mac."
+            return "ResticBar has a settings error. Nothing was backed up. See ResticBar on your Mac for details."
         case .noFiles:
             // The folder's name stays on the Mac.
-            return "There was nothing to back up: a folder is missing, empty or excluded as a whole. Which one is in ResticBar's menu on the Mac."
+            return "Nothing to back up: a folder is missing, empty, or excluded. See ResticBar on your Mac for details."
         case .unreadable, .locked, .wrongPassword, .noRepository, .noFullDiskAccess:
             return message(for: result)
         }
     }
 
     public static func failureTitle(_ title: String) -> String { "Backup failed: \(title)" }
-    public static func goodAgainTitle(_ title: String) -> String { "Backing up again: \(title)" }
+    public static func goodAgainTitle(_ title: String) -> String { "Backup succeeded: \(title)" }
 
     public static func goodAgainText(since: Date, zone: TimeZone, locale: Locale) -> String {
         var calendar = locale.calendar
         calendar.timeZone = zone
-        return "The last backup ended well. It had failed since \(TimeText.full(since, calendar: calendar, locale: locale))."
+        return "Backups had been failing since \(TimeText.full(since, calendar: calendar, locale: locale))."
     }
 
     /// What the menu says about an overdue backup, after "<title>: ".
-    public static let overdueLine = "a backup is overdue"
+    public static let overdueLine = "backup overdue"
     public static func overdueTitle(_ title: String) -> String { "Backup overdue: \(title)" }
 
     /// When the last run ended and when the next one was due, in the menu's words: "yesterday 3:00 PM".
@@ -125,9 +130,9 @@ public enum ProblemText {
 
     private static func overdueText(_ backup: LateBackup, time: (Date) -> String) -> String {
         let due = time(backup.scheduled)
-        if backup.lastOutcome == .interrupted { return "Its last run was cut off. The next was due \(due)." }
-        if backup.lastOutcome == .badSettings { return "The settings were wrong at its last run. The next was due \(due)." }
-        guard let ended = backup.lastEnded else { return "No backup of it has ended yet. The first was due \(due)." }
-        return "Its last run ended \(time(ended)). The next was due \(due)."
+        if backup.lastOutcome == .interrupted { return "The last attempt was interrupted. The next was due \(due)." }
+        if backup.lastOutcome == .badSettings { return "The last attempt failed with a settings error. The next was due \(due)." }
+        guard let ended = backup.lastEnded else { return "No backup has finished yet. The first was due \(due)." }
+        return "The last attempt ended \(time(ended)). The next was due \(due)."
     }
 }

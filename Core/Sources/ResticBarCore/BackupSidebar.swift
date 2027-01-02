@@ -191,9 +191,9 @@ public struct BackupSidebar: Equatable {
     public func after(picked: Backup?, calendar: Calendar, locale: Locale) -> Pick {
         guard let picked else { return first }
         if let still = backup(picked.id) { return Pick(backup: still) }
-        let gone = "The backup of \(TimeText.full(picked.time, calendar: calendar, locale: locale)) is no longer in the repository."
+        let gone = "The backup of \(TimeText.full(picked.time, calendar: calendar, locale: locale)) is no longer available."
         if let near = nearest(inSection: picked.section, to: picked.time) {
-            return Pick(backup: near, note: gone + " This is the one nearest in time.")
+            return Pick(backup: near, note: gone + " Showing the closest one.")
         }
         return Pick(backup: first.backup, note: gone)
     }

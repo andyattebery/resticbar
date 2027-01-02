@@ -85,8 +85,8 @@ final class InstallingTests: XCTestCase {
         object["pauseChoicesDays"] = [0]
         let before = home.preferences.writes
         XCTAssertEqual(try writeSettings(object), 41)
-        XCTAssertEqual(said, ["the settings has a key this app doesn't know: \"colour\"",
-                              "\"pauseChoicesDays\" isn't a list of whole days, each from 1 to 365"])
+        XCTAssertEqual(said, ["unknown key in the settings: \"colour\"",
+                              "\"pauseChoicesDays\" must be a list of whole numbers from 1 to 365"])
         XCTAssertEqual(home.preferences.writes, before)
         XCTAssertTrue(try home.settings().openAtLogin)
     }
@@ -95,7 +95,7 @@ final class InstallingTests: XCTestCase {
         for text in ["", "{ not json", "[1]"] {
             said = []
             XCTAssertEqual(Installing.writeSettings(json: Data(text.utf8), locations: home.locations) { self.said.append($0) }, 41)
-            XCTAssertEqual(said, ["the settings aren't a JSON object"], text)
+            XCTAssertEqual(said, ["invalid input: expected the settings as a JSON object"], text)
         }
         XCTAssertEqual(home.preferences.writes, 0)
     }
@@ -105,7 +105,7 @@ final class InstallingTests: XCTestCase {
         var object = home.settingsObject()
         object["openAtLogin"] = false
         XCTAssertEqual(try writeSettings(object), 1)
-        XCTAssertEqual(said, ["the settings couldn't be saved"])
+        XCTAssertEqual(said, ["the settings couldn’t be saved"])
     }
 
     /// Before an installer takes anything away it asks this. It saves nothing and reads no secret.
@@ -163,14 +163,14 @@ final class InstallingTests: XCTestCase {
 
     func testAWrongInputChangesNothing() throws {
         XCTAssertEqual(try writeSecrets(["repository": "a", "colour": "blue", "grafana-token": " ", "pushover-user": 3]), 64)
-        XCTAssertEqual(said, ["a name this app doesn't know: colour", "grafana-token isn't text, or is empty", "pushover-user isn't text, or is empty",
+        XCTAssertEqual(said, ["unknown key: colour", "grafana-token must be text, and not empty", "pushover-user must be text, and not empty",
                               "password is missing"])
         XCTAssertTrue(home.secrets.calls.isEmpty)
         XCTAssertEqual(try writeSecrets(["repository": "", "password": "p"]), 64)
-        XCTAssertEqual(said, ["repository isn't text, or is empty"])
+        XCTAssertEqual(said, ["repository must be text, and not empty"])
         said = []
         XCTAssertEqual(Installing.writeSecrets(json: Data("{".utf8), locations: home.locations, secrets: home.secrets) { self.said.append($0) }, 64)
-        XCTAssertEqual(said, ["the secrets aren't a JSON object"])
+        XCTAssertEqual(said, ["invalid input: expected the secrets as a JSON object"])
         XCTAssertEqual(home.secrets[.password], "made-up-password-0")
     }
 
@@ -194,7 +194,7 @@ final class InstallingTests: XCTestCase {
     func testNoAnswerEndsIt() throws {
         home.secrets.silent = [.repository, .password]
         XCTAssertEqual(try writeSecrets(both), 42)
-        XCTAssertEqual(said, ["could not save repository: the keychain didn't answer in 20 seconds"])
+        XCTAssertEqual(said, ["could not save repository: the keychain didn’t respond within 20 seconds"])
         XCTAssertFalse(home.secrets.calls.contains("read password"))
     }
 

@@ -203,7 +203,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         _ = flow.typed("a")
         _ = flow.searchNow(home: home)
         found(&flow, [searched(new, more: true)], ended: .done)
-        XCTAssertEqual(flow.missingLines, ["Only the first 5,000 results of each backup are shown."])
+        XCTAssertEqual(flow.missingLines, ["Showing the first 5,000 results of each backup."])
         XCTAssertEqual(flow.goBack(), .shown)
         XCTAssertEqual(flow.missingLines, [])
     }
@@ -344,7 +344,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         var one = withResults(.thisBackup)
         _ = listed(&one, snapshots.filter { $0.id != new })
         XCTAssertEqual(one.results, [])
-        XCTAssertEqual(one.emptyWords(isAsking: false), "This backup is gone")
+        XCTAssertEqual(one.emptyWords(isAsking: false), "This backup is no longer available")
         // The same when the search had been stopped.
         var stopped = opened()
         _ = stopped.typed("budget")
@@ -352,7 +352,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         stopped.stopSearch()
         XCTAssertNil(stopped.emptyWords(isAsking: false))
         _ = listed(&stopped, snapshots.filter { $0.id != new })
-        XCTAssertEqual(stopped.emptyWords(isAsking: false), "This backup is gone")
+        XCTAssertEqual(stopped.emptyWords(isAsking: false), "This backup is no longer available")
     }
 
     /// The app puts the results in order off the main thread. By the time it hands them over the owner can have picked another backup
@@ -408,7 +408,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.folderNotes, [])
         XCTAssertEqual(flow.goBack(), .shown)
         XCTAssertEqual(flow.folderNotes.count, 1)
-        XCTAssertEqual(flow.folderNotes.first?.hasSuffix("This is the one nearest in time."), true)
+        XCTAssertEqual(flow.folderNotes.first?.hasSuffix("Showing the closest one."), true)
     }
 
     /// A folder was double-clicked, and its backup is gone by the next list: the nearest one's folder shows, and Back leads to the results.
@@ -1362,7 +1362,7 @@ final class BackupsFlowSearchTests: XCTestCase {
             var gone = withResults(.thisBackup)
             _ = click(&gone, mid)
             _ = listed(&gone, snapshots.filter { $0.id != mid })
-            XCTAssertEqual(gone.emptyWords(isAsking: false), "This backup is gone")
+            XCTAssertEqual(gone.emptyWords(isAsking: false), "This backup is no longer available")
             XCTAssertEqual(leave(&gone, by: way), .shown, "\(way)")
             XCTAssertEqual(gone.picked?.id, new, "\(way)")
             // The one from before the search is gone: the click counts all the same, and the line about the nearest isn't for it.
@@ -1656,8 +1656,8 @@ final class BackupsFlowSearchTests: XCTestCase {
     func testNothingSelected() {
         var flow = withResults()
         XCTAssertFalse(flow.canOfferRestore)
-        XCTAssertEqual(flow.restoreTip(blocked: nil), "Select what to restore")
-        XCTAssertEqual(flow.restoreTip(blocked: "A restore is running"), "A restore is running")
+        XCTAssertEqual(flow.restoreTip(blocked: nil), "Select items to restore")
+        XCTAssertEqual(flow.restoreTip(blocked: "Another restore is in progress"), "Another restore is in progress")
         XCTAssertNil(flow.offer(home: home, zone: TimeZone(identifier: "UTC")!, exists: { _ in false }), "never the folder beneath the results")
         XCTAssertNil(flow.lookTarget)
         XCTAssertNil(flow.openTarget)
@@ -1967,12 +1967,12 @@ final class BackupsFlowSearchTests: XCTestCase {
         _ = flow.look(shown: nil, hasCopy: { _ in false })
         flow.fetchEnded(.failed("host is down"), of: file)
         XCTAssertFalse(flow.isFetching)
-        XCTAssertEqual(flow.fetchProblem, HelperAnswer.Problem(title: "“budget.txt” couldn't be read.", words: "host is down", canTryAgain: true))
+        XCTAssertEqual(flow.fetchProblem, HelperAnswer.Problem(title: "“budget.txt” couldn’t be read.", words: "host is down", canTryAgain: true))
         XCTAssertEqual(flow.fetchAgain(), .fetch(file))
         XCTAssertNil(flow.fetchProblem)
         // Where there are no words of restic's the plain reason stands there.
         flow.fetchEnded(.locked, of: file)
-        XCTAssertEqual(flow.fetchProblem?.words, "The repository is locked right now. Try again in a while.")
+        XCTAssertEqual(flow.fetchProblem?.words, "The repository is locked. Try again later.")
         // Another row is selected: the line is about something else by now.
         flow.select([home + "/a.txt"])
         XCTAssertNil(flow.fetchProblem)
@@ -2037,7 +2037,7 @@ final class BackupsFlowSearchTests: XCTestCase {
 
     func testTheWordsOfAFetch() {
         var fetch = QuickLookFetch(file: QuickLookFile(backup: new, path: "/a/movie.mov", size: 461_000_000))
-        XCTAssertEqual(fetch.title, "Reading “movie.mov”")
+        XCTAssertEqual(fetch.title, "Loading “movie.mov”…")
         XCTAssertEqual(fetch.words, "Zero KB of 461 MB".replacingOccurrences(of: "Zero KB", with: TimeText.size(0)).replacingOccurrences(of: "461 MB", with: TimeText.size(461_000_000)))
         fetch.bytes = 120_000_000
         XCTAssertEqual(fetch.words, "\(TimeText.size(120_000_000)) of \(TimeText.size(461_000_000))")

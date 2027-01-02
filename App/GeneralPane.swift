@@ -12,13 +12,13 @@ struct GeneralPane: View {
     var body: some View {
         Form {
             Section("Startup") {
-                SavedToggle(title: "Open at login", isOn: settings.openAtLogin) { on, done in
+                SavedToggle(title: "Open at Login", isOn: settings.openAtLogin) { on, done in
                     model.change(.openAtLogin(on), at: .openAtLogin) { _ in done() }
                 } below: {
                     Refused(model.refused[.openAtLogin])
                 }
                 if status.loginSwitchedOff {
-                    LabeledContent("Switched off in System Settings.") {
+                    LabeledContent("Turned off in System Settings") {
                         Button("Open System Settings…") { SMAppService.openSystemSettingsLoginItems() }
                     }
                 }
@@ -26,8 +26,8 @@ struct GeneralPane: View {
             PauseLengths(model: model, saved: settings.pauseChoicesDays)
             RepositorySection(status: status, model: model)
             Section("restic") {
-                SettingRow("Wait while the repository is locked") {
-                    SavedPicker(title: "Wait while the repository is locked", value: settings.repository.lockWaitMinutes, choices: [1, 2, 4, 6, 12, 24].map { $0 * 60 },
+                SettingRow("Wait for locked repository") {
+                    SavedPicker(title: "Wait for locked repository", value: settings.repository.lockWaitMinutes, choices: [1, 2, 4, 6, 12, 24].map { $0 * 60 },
                                 words: { SettingsEditor.wait($0).capitalized }) { minutes, done in
                         model.change(.lockWait(minutes: minutes), at: .lockWait) { _ in done() }
                     }
@@ -84,7 +84,7 @@ private struct RepositorySection: View {
             Input(title: "Host name", text: draft.host)
         } below: {
             if draft.wrappedValue.hostChanged {
-                Text("This starts a history of its own: the next backup reads every file again, and earlier ones leave the list in “Backups”.")
+                Text("The next backup will read every file again. Earlier backups will no longer be listed in Backups.")
             }
         }
     }
@@ -92,7 +92,7 @@ private struct RepositorySection: View {
     private func buttons(_ draft: RepositoryDraft) -> some View {
         HStack(alignment: .firstTextBaseline) {
             if model.repositoryIsEmpty {
-                Problem(text: "The repository opens and has no backups under the name \(draft.host).")
+                Problem(text: "The repository has no backups for host “\(draft.host)”.")
             } else if let problem = model.repositoryProblem {
                 Problem(text: problem).textSelection(.enabled)
             }
@@ -109,13 +109,13 @@ private struct RepositorySection: View {
     }
 
     /// The prompt of an empty field whose saved value can't be shown.
-    private var keep: String { "Leave empty to keep the saved one" }
+    private var keep: String { "Leave blank to keep current" }
 }
 
 /// Why some fields are dimmed.
 struct BusyRow: View {
     var body: some View {
-        Text("A backup is running. What it goes by can be changed when it has ended.").foregroundStyle(.secondary)
+        Text("Some settings can’t be changed while a backup is running.").foregroundStyle(.secondary)
     }
 }
 
@@ -129,9 +129,9 @@ struct KeychainTrouble: View {
     var body: some View {
         switch model.secrets[secret] {
         case nil: EmptyView()
-        case "saved"?: if model.hasAskedForValues, model.secretValues[secret] == nil { Text("The \(name) is in the keychain, and can't be shown.") }
-        case "missing"?: Problem(text: "The \(name) isn't in the keychain.")
-        case let why?: Problem(text: "The \(name) can't be read: \(why).")
+        case "saved"?: if model.hasAskedForValues, model.secretValues[secret] == nil { Text("The \(name) is saved but can’t be shown.") }
+        case "missing"?: Problem(text: "The \(name) can’t be found in the keychain.")
+        case let why?: Problem(text: "The \(name) can’t be read: \(why).")
         }
     }
 }
@@ -142,9 +142,9 @@ private struct PauseLengths: View {
     let saved: [Int]
 
     var body: some View {
-        Section("Pause Lengths") {
+        Section("Pause Durations") {
             VStack(alignment: .leading, spacing: 6) {
-                SavedList(title: "Pause lengths", one: "a length", saved: saved.map(String.init), new: next, checked: checked, save: { days, done in
+                SavedList(title: "Pause durations", one: "a duration", saved: saved.map(String.init), new: next, checked: checked, save: { days, done in
                     model.change(.pauseChoices(days.compactMap { Int($0) }), at: .pauseChoices) { _ in done() }
                 }, onSame: { model.refuse(at: .pauseChoices, nil) }) { row in
                     HStack(spacing: 6) {
@@ -162,7 +162,7 @@ private struct PauseLengths: View {
     private func checked(_ texts: [String]) -> [String]? {
         let days = texts.compactMap { Pause.days(from: $0) }
         guard days.count == texts.count else {
-            model.refuse(at: .pauseChoices, "A pause is a whole number of days, from 1 to \(Pause.maxDays).")
+            model.refuse(at: .pauseChoices, "Enter a whole number from 1 to \(Pause.maxDays).")
             return nil
         }
         model.refuse(at: .pauseChoices, nil)

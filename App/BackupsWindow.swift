@@ -28,10 +28,10 @@ struct BackupsWindow: View {
                         ControlGroup {
                             Button { model.goBack() } label: { Label("Back", systemImage: Symbols.back) }
                                 .disabled(!model.flow.canGoBack)
-                                .help("Show the folder that was shown before")
+                                .help("See folders you viewed previously")
                             Button { model.goForward() } label: { Label("Forward", systemImage: Symbols.forward) }
                                 .disabled(!model.flow.canGoForward)
-                                .help("Show the folder that was shown next")
+                                .help("See folders you viewed next")
                         }
                         // The style that is made for Back and Forward: without it the group isn't taken for navigation.
                         .controlGroupStyle(.navigation)
@@ -148,7 +148,7 @@ private struct BackupsDetail: View {
                     PathBar(parts: model.flow.pathParts) { model.go(to: $0) }
                     if model.isAsking || model.flow.isFetching || model.flow.searchesUnseen {
                         // Always in this place, and without words: it follows a click.
-                        ProgressView().controlSize(.small).accessibilityLabel(model.isAsking || model.flow.isFetching ? "Reading the backup" : "Searching")
+                        ProgressView().controlSize(.small).accessibilityLabel(model.isAsking || model.flow.isFetching ? "Loading backup" : "Searching")
                     }
                     Text(model.flow.countText).font(.subheadline).foregroundStyle(.secondary).fixedSize()
                 }
@@ -182,7 +182,7 @@ private struct Notices: View {
                 }
             }
             if model.asksForLong {
-                Notice(symbol: Symbols.information, color: .secondary, title: "Still reading the backup", text: "") {
+                Notice(symbol: Symbols.information, color: .secondary, title: "Loading backup…", text: "") {
                     Button("Stop") { model.stopBrowsing() }
                 }
             }
@@ -219,7 +219,7 @@ private struct Notices: View {
             if let file = model.unreadableRecord, RestoreNotice.isShown(restoring: model.isRestoring) {
                 Notice(symbol: Symbols.warning, color: .orange, title: RestoreNotice.unreadableTitle,
                        text: RestoreNotice.unreadableText(file: file, home: Surroundings.locations.home.path)) {
-                    Button("Put Aside") { model.putAsideTheRecord() }
+                    Button("Dismiss") { model.putAsideTheRecord() }
                 }
             }
         }

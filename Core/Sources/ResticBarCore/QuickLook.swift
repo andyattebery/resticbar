@@ -26,7 +26,7 @@ public struct QuickLookFetch: Equatable {
         self.file = file
     }
 
-    public var title: String { "Reading “\(file.name)”" }
+    public var title: String { "Loading “\(file.name)”…" }
     public var words: String { "\(TimeText.size(bytes)) of \(TimeText.size(file.size))" }
     public var share: Double { file.size > 0 ? min(1, Double(bytes) / Double(file.size)) : 0 }
 }

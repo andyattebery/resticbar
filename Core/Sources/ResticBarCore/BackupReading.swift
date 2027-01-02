@@ -40,7 +40,7 @@ public struct ResticSession {
         switch end {
         case .exit(let code): return code
         case .signal(let signal):
-            complain("restic was ended by signal \(signal)")
+            complain("restic was terminated by signal \(signal)")
             return 1
         case .notStarted(let why):
             complain("restic could not be started: \(why)")
@@ -216,7 +216,7 @@ public struct BackupReading {
                 guard trouble == nil else { return }
                 bytes += piece.count
                 if bytes > size {
-                    trouble = "\(file) isn't a file of \(size) bytes in this backup"
+                    trouble = "“\(file)” doesn’t have the expected size of \(size) bytes"
                 } else if !LineWriter.write(Data(piece), to: descriptor) {
                     trouble = "\(target): \(String(cString: strerror(errno)))"
                 }
@@ -237,7 +237,7 @@ public struct BackupReading {
         close(descriptor)
         var code = trouble == nil || session.cancellation.isCancelled ? session.code(end) : 1
         if code == 0, bytes != size {
-            trouble = "\(file) isn't a file of \(size) bytes in this backup"
+            trouble = "“\(file)” doesn’t have the expected size of \(size) bytes"
             code = 1
         }
         if code == 0 {

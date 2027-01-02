@@ -126,7 +126,7 @@ final class BackupSidebarTests: XCTestCase {
         gone.time = at("2026-12-28T09:20:00Z")
         let near = sidebar().after(picked: gone, calendar: WindowTest.calendar, locale: WindowTest.locale)
         XCTAssertEqual(near.backup?.id, b)
-        XCTAssertEqual(near.note, "The backup of \(TimeText.full(gone.time, calendar: WindowTest.calendar, locale: WindowTest.locale)) is no longer in the repository. This is the one nearest in time.")
+        XCTAssertEqual(near.note, "The backup of \(TimeText.full(gone.time, calendar: WindowTest.calendar, locale: WindowTest.locale)) is no longer available. Showing the closest one.")
         // As near to two: the newer.
         let between = sidebar().backup(b)!.time.addingTimeInterval(1800.5)
         XCTAssertEqual(sidebar().nearest(inSection: gone.section, to: between)?.id, a)

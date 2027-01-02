@@ -23,14 +23,14 @@ final class PushoverClientTests: XCTestCase {
 
     func testTheRequest() throws {
         try web.answer("POST", path, fixture: "pushover-sent")
-        XCTAssertEqual(client().send(title: "Backup failed: Home", text: "2 files couldn't be read.", time: time), .sent)
+        XCTAssertEqual(client().send(title: "Backup failed: Home", text: "2 files couldn’t be read.", time: time), .sent)
         let request = try XCTUnwrap(web.requests.first)
         XCTAssertEqual(web.requests.count, 1)
         XCTAssertEqual(request.method, "POST")
         XCTAssertEqual(request.url.absoluteString, "https://api.pushover.net/1/messages.json")
         XCTAssertEqual(request.headers, ["Content-Type": "application/x-www-form-urlencoded"])
         XCTAssertEqual(FakeWeb.fields(request), ["token": "made-up-token-123", "user": "made-up-user-456", "title": "Backup failed: Home",
-                                                 "message": "2 files couldn't be read.", "timestamp": "1767625450"])
+                                                 "message": "2 files couldn’t be read.", "timestamp": "1767625450"])
     }
 
     func testALongTitleAndTextAreCut() throws {

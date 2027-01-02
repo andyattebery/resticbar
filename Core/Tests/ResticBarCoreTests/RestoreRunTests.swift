@@ -151,7 +151,7 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(check(items, finish: true), 0)
         XCTAssertEqual(counts(), [2, 2, 1])
         XCTAssertEqual(call.lines.filter { $0.type == .leftAlone }.map { [$0.path, $0.why] }, [[new + "/a", "otherKind"]])
-        assertRefused(try restore(items, finish: true), "\(new)/a isn't what the backup has there")
+        assertRefused(try restore(items, finish: true), "“\(new)/a” is a different kind of item")
         XCTAssertEqual(text(elsewhere + "/b/x.txt"), "mine")
         XCTAssertEqual(record?.place, new)
     }
@@ -184,9 +184,9 @@ final class RestoreRunTests: XCTestCase {
         try write("x", source + "/x.txt")
         try makeBackup()
         try write("a file", place + "/file")
-        for there in [place!, place + "/file"] { assertRefused(try restore(["/x.txt"], at: there), "is there already") }
+        for there in [place!, place + "/file"] { assertRefused(try restore(["/x.txt"], at: there), "already exists") }
         assertRefused(try restore(["/x.txt"], at: home.locations.supportFolder.path + "/new"), "~/Library")
-        assertRefused(try restore(["/none"]), "isn't in this backup")
+        assertRefused(try restore(["/none"]), "isn’t in this backup")
         XCTAssertEqual(tree(place), ["/file"])
         XCTAssertEqual(FileLook.at(new), .missing)
         // A finish's folder is there, and its name comes from a file: a folder in the library, the library, and the folder above it.
@@ -201,11 +201,11 @@ final class RestoreRunTests: XCTestCase {
         try makeBackup()
         let items = ["/x.txt", "/y.txt"]
         let cases = [
-            (named("restored", "/x.txt"), "wouldn't restore /y.txt"),
-            (["/x.txt", "/y.txt", "/z.txt"].map { named("restored", $0) }.joined(), "also restore /z.txt"),
-            (["/x.txt", "/y.txt"].map { named("restored", $0) }.joined() + named("deleted", "/mine"), "doesn't know"),
-            (["/x.txt", "/y.txt"].map { named("restored", $0) }.joined() + #"{"message_type":"another"}"# + "\n", "doesn't know"),
-            (["/x.txt", "/y.txt"].map { named("restored", $0) }.joined() + "some text\n", "doesn't know"),
+            (named("restored", "/x.txt"), "would skip “/y.txt”"),
+            (["/x.txt", "/y.txt", "/z.txt"].map { named("restored", $0) }.joined(), "also restore “/z.txt”"),
+            (["/x.txt", "/y.txt"].map { named("restored", $0) }.joined() + named("deleted", "/mine"), "unexpected output"),
+            (["/x.txt", "/y.txt"].map { named("restored", $0) }.joined() + #"{"message_type":"another"}"# + "\n", "unexpected output"),
+            (["/x.txt", "/y.txt"].map { named("restored", $0) }.joined() + "some text\n", "unexpected output"),
         ]
         for (dry, words) in cases {
             try home.fake("dry", dry + summary)
@@ -299,7 +299,7 @@ final class RestoreRunTests: XCTestCase {
         try makeBackup()
         try home.fake("meanwhile", #"rm "$1/folder/b.txt"; echo x > "$1/folder/c.txt""#)
         XCTAssertEqual(try restore(["/folder"]), 1)
-        XCTAssertEqual(results(), ["failed /folder/b.txt doesn't match backup", "failed /folder/c.txt doesn't match backup",
+        XCTAssertEqual(results(), ["failed /folder/b.txt doesn’t match backup", "failed /folder/c.txt doesn’t match backup",
                                    "restored /folder/a.txt"])
         XCTAssertEqual(record?.place, new)
     }
@@ -696,7 +696,7 @@ final class RestoreRunTests: XCTestCase {
     func testNoOtherRestoreIntoANewFolderWhileOneIsUnfinished() throws {
         try stopped()
         let other = home.root.path + "/Restored/other"
-        assertRefused(try restore(["/notes"], at: other), "didn't finish")
+        assertRefused(try restore(["/notes"], at: other), "is unfinished")
         XCTAssertTrue(home.calls().isEmpty)
         XCTAssertEqual(FileLook.at(other), .missing)
         XCTAssertEqual(record?.place, new)
@@ -741,7 +741,7 @@ final class RestoreRunTests: XCTestCase {
         try write("a", source + "/notes/a.txt")
         try makeBackup()
         // What a finish would do can be asked only of a folder.
-        assertRefused(check(["/notes"], finish: true), "isn't a folder")
+        assertRefused(check(["/notes"], finish: true), "is not a folder")
         // Without a record.
         try write("mine", new + "/notes/a.txt")
         XCTAssertEqual(check(["/notes"], finish: true), 0)
@@ -759,10 +759,10 @@ final class RestoreRunTests: XCTestCase {
         // A folder that was exchanged for another, and a link to the one it was.
         XCTAssertEqual(rename(new, new + ".away"), 0)
         XCTAssertEqual(mkdir(new, 0o755), 0)
-        assertRefused(try restore(["/notes"], finish: true), "isn't the folder")
+        assertRefused(try restore(["/notes"], finish: true), "was replaced since the restore")
         XCTAssertEqual(rmdir(new), 0)
         XCTAssertEqual(symlink(new + ".away", new), 0)
-        assertRefused(try restore(["/notes"], finish: true), "isn't the folder")
+        assertRefused(try restore(["/notes"], finish: true), "was replaced since the restore")
         XCTAssertTrue(home.calls().isEmpty)
         XCTAssertEqual(unlink(new), 0)
         XCTAssertEqual(rename(new + ".away", new), 0)
@@ -770,15 +770,15 @@ final class RestoreRunTests: XCTestCase {
         XCTAssertEqual(chmod(new + "/notes", 0), 0)
         let refused = try restore(["/notes"], finish: true)
         XCTAssertEqual(chmod(new + "/notes", 0o755), 0)
-        assertRefused(refused, "\(new)/notes/a.txt isn't what the backup has there")
+        assertRefused(refused, "“\(new)/notes/a.txt” is a different kind of item")
         // Something of another kind than the backup has there: restic would delete it.
         unlink(new + "/notes/a.txt")
         try write("mine", new + "/notes/a.txt/in")
-        assertRefused(try restore(["/notes"], finish: true), "finishing would remove it")
+        assertRefused(try restore(["/notes"], finish: true), "would be deleted")
         XCTAssertEqual(text(new + "/notes/a.txt/in"), "mine")
         try FileManager.default.removeItem(atPath: new + "/notes")
         try write("mine", new + "/notes")
-        assertRefused(try restore(["/notes"], finish: true), "finishing would remove it")
+        assertRefused(try restore(["/notes"], finish: true), "would be deleted")
         XCTAssertEqual(text(new + "/notes"), "mine")
         XCTAssertEqual(record?.place, new)
     }
@@ -877,7 +877,7 @@ final class RestoreRunTests: XCTestCase {
         FileLock.tryLock(at: home.store.restoreLockFile)?.unlock()
         XCTAssertEqual(chmod(home.store.folder.path, 0o555), 0)
         defer { chmod(home.store.folder.path, 0o755) }
-        assertRefused(try restore(["/notes"]), "couldn't be put aside")
+        assertRefused(try restore(["/notes"]), "can’t be read or renamed")
         XCTAssertEqual(FileLook.at(new), .missing)
         XCTAssertEqual(FileManager.default.contents(atPath: home.store.restoreFile.path), Data("not json".utf8))
     }
@@ -890,7 +890,7 @@ final class RestoreRunTests: XCTestCase {
         try Data("not json".utf8).write(to: home.store.restoreFile)
         XCTAssertEqual(chmod(home.store.restoreFile.path, 0), 0)
         defer { chmod(home.store.restoreFile.path, 0o600) }
-        assertRefused(try restore(["/notes"]), "couldn't be opened")
+        assertRefused(try restore(["/notes"]), "couldn’t be opened")
         XCTAssertEqual(FileLook.at(new), .missing)
     }
 }

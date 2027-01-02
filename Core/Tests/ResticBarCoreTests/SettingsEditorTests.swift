@@ -57,6 +57,22 @@ final class SettingsEditorTests: XCTestCase {
 
     // MARK: - what it shows
 
+    func testAClosedWindowKeepsItsPanesOrWhatIsWrong() throws {
+        let before = SettingsState.right(try values())
+        _ = try save(.title(set: "home", title: "Another"))
+        let after = SettingsState.right(try values())
+        let wrong = SettingsState.wrong(["a"])
+        XCTAssertNotEqual(before, after)
+        for (new, shown) in [(after, before), (.wrong(["b"]), wrong)] {
+            XCTAssertTrue(new.replaces(shown, isOpen: false))
+            XCTAssertTrue(new.replaces(shown, isOpen: true))
+        }
+        for (new, shown) in [(after, wrong), (wrong, before), (after, nil), (wrong, nil)] as [(SettingsState, SettingsState?)] {
+            XCTAssertFalse(new.replaces(shown, isOpen: false), "\(new) for \(String(describing: shown))")
+            XCTAssertTrue(new.replaces(shown, isOpen: true))
+        }
+    }
+
     func testWhatItShows() throws {
         let values = try values()
         XCTAssertEqual(values.settings, try home.settings())
@@ -68,7 +84,7 @@ final class SettingsEditorTests: XCTestCase {
         home.preferences.values["version"] = 1
         XCTAssertEqual(editor.state(), .wrong(["\"version\" is 1, and this app reads version 2"]))
         home.preferences.values = [:]
-        XCTAssertEqual(editor.state(), .wrong(["there are no settings: an installer saves them"]))
+        XCTAssertEqual(editor.state(), .wrong(["no settings found: run the installer"]))
     }
 
     // MARK: - each change
@@ -111,35 +127,35 @@ final class SettingsEditorTests: XCTestCase {
 
     func testChangesThatAreRefused() throws {
         let cases: [(SettingsChange, String)] = [
-            (.pauseChoices([0]), "\"pauseChoicesDays\" isn't a list of whole days, each from 1 to 365"),
+            (.pauseChoices([0]), "\"pauseChoicesDays\" must be a list of whole numbers from 1 to 365"),
             (.lockWait(minutes: -1), "\"lockWaitMinutes\" is below 0"),
-            (.title(set: "home", title: "  "), "A backup needs a name."),
-            (.title(set: "gone", title: "x"), "This backup isn't in the settings any more."),
-            (.schedule(set: "home", entries: []), "Pick when it is backed up."),
+            (.title(set: "home", title: "  "), "Enter a name."),
+            (.title(set: "gone", title: "x"), "This backup no longer exists."),
+            (.schedule(set: "home", entries: []), "Choose a schedule."),
             (.schedule(set: "home", entries: [Settings.ScheduleEntry(minute: 60)]), "\"minute\" in a schedule entry of the set \"home\" is 60, outside 0 to 59"),
-            (.folders(set: "home", folders: []), "A backup needs a folder."),
-            (.folders(set: "home", folders: ["~/nowhere"]), "There is no folder ~/nowhere."),
-            (.folders(set: "home", folders: ["~/excludes"]), "There is no folder ~/excludes."),
-            (.folders(set: "home", folders: ["~/photos"]), "Photos backs up the same already."),
-            (.add(title: "Music", folders: ["~/data"], entries: ScheduleChoice.hourly(minute: 0).entries!), "Home backs up the same already."),
-            (.add(title: " ", folders: ["~/music"], entries: ScheduleChoice.hourly(minute: 0).entries!), "A backup needs a name."),
-            (.remove(set: "gone"), "This backup isn't in the settings any more."),
-            (.excluded(set: "home", list: "/no/such/list", removing: [], adding: []), "This list isn't in the settings any more."),
-            (.excluded(set: "home", list: home.root.path + "/excludes", removing: [], adding: ["photos"]), "This would exclude all of Photos."),
-            (.healthchecks(url: "http://a.example.com", checks: ["a"]), "The address has to start with https:// and can't have a ? or a # in it."),
+            (.folders(set: "home", folders: []), "Add a folder."),
+            (.folders(set: "home", folders: ["~/nowhere"]), "The folder “~/nowhere” can’t be found."),
+            (.folders(set: "home", folders: ["~/excludes"]), "The folder “~/excludes” can’t be found."),
+            (.folders(set: "home", folders: ["~/photos"]), "Photos already backs up these folders."),
+            (.add(title: "Music", folders: ["~/data"], entries: ScheduleChoice.hourly(minute: 0).entries!), "Home already backs up these folders."),
+            (.add(title: " ", folders: ["~/music"], entries: ScheduleChoice.hourly(minute: 0).entries!), "Enter a name."),
+            (.remove(set: "gone"), "This backup no longer exists."),
+            (.excluded(set: "home", list: "/no/such/list", removing: [], adding: []), "This list no longer exists."),
+            (.excluded(set: "home", list: home.root.path + "/excludes", removing: [], adding: ["photos"]), "This excludes everything in Photos."),
+            (.healthchecks(url: "http://a.example.com", checks: ["a"]), "Enter an address that starts with https:// and has no ? or #."),
             (.healthchecks(url: "https://a.example.com", checks: [" "]), "Name at least one check, as Healthchecks shows it."),
-            (.grafana(url: "https://a.example.com?x=1", marginMinutes: 0), "The address has to start with https:// and can't have a ? or a # in it."),
+            (.grafana(url: "https://a.example.com?x=1", marginMinutes: 0), "Enter an address that starts with https:// and has no ? or #."),
             (.grafana(url: "https://a.example.com", marginMinutes: -1), "The time after a pause can't be below 0."),
         ]
         let before = home.preferences.writes
         for (change, problem) in cases { XCTAssertEqual(editor.problems(with: change), [problem], "\(change)") }
         XCTAssertEqual(home.preferences.writes, before)
         try home.writeSettings(home.settingsObject())
-        XCTAssertEqual(editor.problems(with: .remove(set: "home")), ["ResticBar needs one backup at least."])
+        XCTAssertEqual(editor.problems(with: .remove(set: "home")), ["At least one backup is required."])
         XCTAssertEqual(editor.problems(with: .grafana(url: "https://a.example.com", marginMinutes: 0)), ["An installer has to name the alerts that a pause silences first."])
-        XCTAssertEqual(editor.problems(with: .service(.healthchecks, on: true)), ["It isn't set up yet."])
+        XCTAssertEqual(editor.problems(with: .service(.healthchecks, on: true)), ["It isn’t set up yet."])
         home.preferences.values["version"] = 1
-        XCTAssertEqual(editor.problems(with: .openAtLogin(true)), ["The settings are wrong. An installer has to save them again."])
+        XCTAssertEqual(editor.problems(with: .openAtLogin(true)), ["Settings error. Run the installer again."])
     }
 
     /// A folder that was deleted since is no reason to refuse anything else, and it can be put right here.
@@ -163,7 +179,7 @@ final class SettingsEditorTests: XCTestCase {
         try home.writeSettings(object)
         XCTAssertEqual(try save(.schedule(set: "photos", entries: [])), [])
         XCTAssertEqual(try save(.schedule(set: "photos", entries: ScheduleChoice.hourly(minute: 9).entries!)), ["sets"])
-        XCTAssertEqual(editor.problems(with: .schedule(set: "photos", entries: [])), ["Pick when it is backed up."])
+        XCTAssertEqual(editor.problems(with: .schedule(set: "photos", entries: [])), ["Choose a schedule."])
     }
 
     /// What is in it would come into the next backup, and nobody would see it.
@@ -171,11 +187,11 @@ final class SettingsEditorTests: XCTestCase {
         let list = home.root.appendingPathComponent("excludes")
         try Data([0x2F, 0x61, 0xFF, 0x0A]).write(to: list)
         let change = SettingsChange.excluded(set: "home", list: list.path, removing: [], adding: ["*.tmp"])
-        XCTAssertEqual(editor.problems(with: change), ["The list ~/excludes can't be read, so it isn't changed."])
+        XCTAssertEqual(editor.problems(with: change), ["The list “~/excludes” can’t be read."])
         try Data("/a\n".utf8).write(to: list)
         XCTAssertEqual(editor.problems(with: change), [])
         chmod(list.path, 0)
-        XCTAssertEqual(editor.problems(with: change), ["The list ~/excludes can't be read, so it isn't changed."])
+        XCTAssertEqual(editor.problems(with: change), ["The list “~/excludes” can’t be read."])
         chmod(list.path, 0o600)
     }
 
@@ -199,7 +215,7 @@ final class SettingsEditorTests: XCTestCase {
     /// The other way to an empty backup: moved into what its own list leaves out.
     func testAFolderThatTheSetsOwnListLeavesOut() throws {
         try Data("\(home.root.path)/mus*\n".utf8).write(to: home.root.appendingPathComponent("own"))
-        XCTAssertEqual(editor.problems(with: .folders(set: "photos", folders: ["~/music"])), ["Photos's list excludes all of it: ~/mus*"])
+        XCTAssertEqual(editor.problems(with: .folders(set: "photos", folders: ["~/music"])), ["“~/mus*” excludes everything in Photos."])
         // Home doesn't use that list.
         XCTAssertEqual(editor.problems(with: .folders(set: "home", folders: ["~/music"])), [])
     }
@@ -227,9 +243,9 @@ final class SettingsEditorTests: XCTestCase {
         XCTAssertEqual(try save(.excluded(set: "photos", list: own.path, removing: [], adding: ["*.tmp"])), [])
         XCTAssertEqual(try values().lists(of: "photos").last?.entries.count, 2)
         // Not another set's, and nothing that would empty this one.
-        XCTAssertEqual(editor.problems(with: .excluded(set: "home", list: own.path, removing: [], adding: [])), ["This list isn't in the settings any more."])
+        XCTAssertEqual(editor.problems(with: .excluded(set: "home", list: own.path, removing: [], adding: [])), ["This list no longer exists."])
         try home.writeSettings(object)
-        XCTAssertEqual(editor.problems(with: .excluded(set: "photos", list: own.path, removing: [], adding: ["photos"])), ["This would exclude all of Photos."])
+        XCTAssertEqual(editor.problems(with: .excluded(set: "photos", list: own.path, removing: [], adding: ["photos"])), ["This excludes everything in Photos."])
     }
 
     // MARK: - a new set
@@ -244,7 +260,7 @@ final class SettingsEditorTests: XCTestCase {
         XCTAssertEqual(set.excludeFiles, [home.root.path + "/excludes", home.locations.supportFolder.path + "/excluded-music-more"])
         XCTAssertEqual(try values().lists(of: "music-more").map { $0.entries.count }, [1, 0])
         try Data("\(home.root.path)/data/s*\n".utf8).write(to: home.root.appendingPathComponent("excludes"))
-        XCTAssertEqual(editor.problems(with: .add(title: "Sub", folders: ["~/data/sub"], entries: ScheduleChoice.hourly(minute: 0).entries!)), ["Sub's list excludes all of it: ~/data/s*"])
+        XCTAssertEqual(editor.problems(with: .add(title: "Sub", folders: ["~/data/sub"], entries: ScheduleChoice.hourly(minute: 0).entries!)), ["“~/data/s*” excludes everything in Sub."])
     }
 
     /// Nothing that an old set left behind is taken over, and no list is written over.

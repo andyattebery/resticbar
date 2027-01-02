@@ -85,10 +85,10 @@ final class SettingsTests: XCTestCase {
 
     func testNoSettingsAtAll() {
         home.preferences.values = [:]
-        XCTAssertEqual(SettingsReader.read(locations: home.locations), .wrong(["there are no settings: an installer saves them"]))
+        XCTAssertEqual(SettingsReader.read(locations: home.locations), .wrong(["no settings found: run the installer"]))
         // What AppKit keeps for the app isn't a setting.
         home.preferences.values = ["NSWindow Frame details": "0 0 620 440"]
-        XCTAssertEqual(SettingsReader.read(locations: home.locations), .wrong(["there are no settings: an installer saves them"]))
+        XCTAssertEqual(SettingsReader.read(locations: home.locations), .wrong(["no settings found: run the installer"]))
     }
 
     func testAnotherVersion() throws {
@@ -102,7 +102,7 @@ final class SettingsTests: XCTestCase {
         home.preferences.values["NSWindow Frame details"] = "0 0 620 440"
         XCTAssertEqual(try home.settings(), settings)
         XCTAssertEqual(try problems { object in changeRepository(&object) { $0["colour"] = "blue" } },
-                       ["\"repository\" has a key this app doesn't know: \"colour\""])
+                       ["unknown key in \"repository\": \"colour\""])
     }
 
     /// A misspelt key is an unknown key and a missing one.
@@ -112,7 +112,7 @@ final class SettingsTests: XCTestCase {
                 set["excludeFile"] = set.removeValue(forKey: "excludeFiles")
             }
         }
-        XCTAssertEqual(found, ["the set \"home\" has a key this app doesn't know: \"excludeFile\"",
+        XCTAssertEqual(found, ["unknown key in the set \"home\": \"excludeFile\"",
                                "the set \"home\" has no \"excludeFiles\""])
     }
 
@@ -134,7 +134,7 @@ final class SettingsTests: XCTestCase {
     func testASetsNameHasToBeSmallLettersDigitsAndHyphens() throws {
         for name in ["Home", "my set", "a/b", "ü"] {
             let found = try problems { object in changeSet(&object) { $0["name"] = name } }
-            XCTAssertEqual(found, ["the name of the set \"\(name)\" isn't small letters, digits and hyphens"])
+            XCTAssertEqual(found, ["the name of the set \"\(name)\" can have only lowercase letters, digits and hyphens"])
         }
         XCTAssertTrue(Settings.isValidSetName("home-2"))
         XCTAssertFalse(Settings.isValidSetName(""))
@@ -164,7 +164,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(try problems { object in changeSet(&object) { $0["schedule"] = nil } },
                        ["the set \"home\" has no \"schedule\""])
         XCTAssertEqual(try problems { object in changeSet(&object) { $0["schedule"] = "never" } },
-                       ["\"schedule\" in the set \"home\" isn't a list"])
+                       ["\"schedule\" in the set \"home\" must be a list"])
     }
 
     func testAScheduleNumberOutOfRange() throws {
@@ -175,7 +175,7 @@ final class SettingsTests: XCTestCase {
             XCTAssertEqual(found, ["\"\(key)\" in a schedule entry of the set \"home\" is \(value), outside \(range)"])
         }
         let found = try problems { object in changeSet(&object) { $0["schedule"] = [["minutes": 5]] } }
-        XCTAssertEqual(found, ["a schedule entry of the set \"home\" has a key this app doesn't know: \"minutes\""])
+        XCTAssertEqual(found, ["unknown key in a schedule entry of the set \"home\": \"minutes\""])
     }
 
     func testALockWaitBelowZero() throws {
@@ -185,9 +185,9 @@ final class SettingsTests: XCTestCase {
 
     func testAValueOfTheWrongKind() throws {
         XCTAssertEqual(try problems { object in changeRepository(&object) { $0["lockWaitMinutes"] = "long" } },
-                       ["\"lockWaitMinutes\" in \"repository\" isn't a whole number"])
+                       ["\"lockWaitMinutes\" in \"repository\" must be a whole number"])
         XCTAssertEqual(try problems { object in changeSet(&object) { $0["skipCloudOnlyFiles"] = 1 } },
-                       ["\"skipCloudOnlyFiles\" in the set \"home\" isn't true or false"])
+                       ["\"skipCloudOnlyFiles\" in the set \"home\" must be true or false"])
     }
 
     /// A folder that is gone is no mistake in saved settings: it fails its own set's run and no other. In settings that are
@@ -197,7 +197,7 @@ final class SettingsTests: XCTestCase {
         changeSet(&object) { $0["paths"] = ["~/data", "~/nowhere"] }
         try home.writeSettings(object)
         XCTAssertEqual(try home.settings().sets[0].paths, [home.dataFolder.path, home.root.path + "/nowhere"])
-        let gone = SettingsResult.wrong(["\"paths\" in the set \"home\" names a path that doesn't exist: ~/nowhere"])
+        let gone = SettingsResult.wrong(["\"paths\" in the set \"home\" names a path that can’t be found: ~/nowhere"])
         XCTAssertEqual(SettingsReader.check(object, locations: home.locations), gone)
         XCTAssertEqual(SettingsReader.check(object, locations: home.locations, folders: .new(besides: [home.dataFolder.path])), gone)
         guard case .ok = SettingsReader.check(object, locations: home.locations, folders: .new(besides: [home.root.path + "/nowhere"])) else {
@@ -207,22 +207,22 @@ final class SettingsTests: XCTestCase {
 
     func testAPathThatDoesNotExist() throws {
         XCTAssertEqual(try problems { object in changeSet(&object) { $0["excludeFiles"] = ["~/no-excludes"] } },
-                       ["\"excludeFiles\" in the set \"home\" names a path that doesn't exist: ~/no-excludes"])
+                       ["\"excludeFiles\" in the set \"home\" names a path that can’t be found: ~/no-excludes"])
         XCTAssertEqual(try problems { $0["restic"] = "/no/such/restic" },
-                       ["\"restic\" in the settings names a path that doesn't exist: /no/such/restic"])
+                       ["\"restic\" in the settings names a path that can’t be found: /no/such/restic"])
     }
 
     func testResticHasToBeAProgram() throws {
         XCTAssertEqual(try problems { $0["restic"] = "~/excludes" },
-                       ["\"restic\" isn't a program that can be run: \(home.root.path)/excludes"])
+                       ["\"restic\" must be an executable program: \(home.root.path)/excludes"])
     }
 
     func testAServiceWithAWrongAddressAndPushoverThatIsNeitherOnNorOff() throws {
         let found = try problems {
             $0["healthchecks"] = ["url": "ftp://example.com", "checks": ["a"]]
         }
-        XCTAssertEqual(found, ["\"url\" in \"healthchecks\" isn't an https address without a query or fragment"])
-        XCTAssertEqual(try problems { $0["pushover"] = ["tokenFile": "~/x"] }, ["\"pushover\" in the settings isn't true or false"])
+        XCTAssertEqual(found, ["\"url\" in \"healthchecks\" must be an https address without a query or fragment"])
+        XCTAssertEqual(try problems { $0["pushover"] = ["tokenFile": "~/x"] }, ["\"pushover\" in the settings must be true or false"])
     }
 
     func testTwoMistakesComeBackAsTwo() throws {
@@ -246,14 +246,14 @@ final class SettingsTests: XCTestCase {
         services["healthchecks"] = healthchecks
         try home.writeSettings(services)
         guard case .wrong(let problems) = SettingsReader.read(locations: home.locations) else { return XCTFail("http was taken") }
-        XCTAssertEqual(problems, ["\"url\" in \"healthchecks\" isn't an https address without a query or fragment", "\"url\" in \"grafana\" isn't an https address without a query or fragment"])
+        XCTAssertEqual(problems, ["\"url\" in \"healthchecks\" must be an https address without a query or fragment", "\"url\" in \"grafana\" must be an https address without a query or fragment"])
     }
 
     func testAPauseChoiceIsFromOneDayToAYear() throws {
         XCTAssertEqual(try problems { $0["pauseChoicesDays"] = [1, 366] },
-                       ["\"pauseChoicesDays\" isn't a list of whole days, each from 1 to 365"])
+                       ["\"pauseChoicesDays\" must be a list of whole numbers from 1 to 365"])
         XCTAssertEqual(try problems { $0["pauseChoicesDays"] = [0] },
-                       ["\"pauseChoicesDays\" isn't a list of whole days, each from 1 to 365"])
+                       ["\"pauseChoicesDays\" must be a list of whole numbers from 1 to 365"])
         var object = home.settingsObject()
         object["pauseChoicesDays"] = [2, 365]
         try home.writeSettings(object)
@@ -277,15 +277,15 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(try found { set(&$0, "grafana", "matchers", [[String: Any]]()) },
                        ["\"matchers\" in \"grafana\" is empty: a silence has to say which alerts it silences"])
         XCTAssertEqual(try found { set(&$0, "healthchecks", "checks", ["nightly-prune", ""]) },
-                       ["\"checks\" in \"healthchecks\" isn't a list of names"])
+                       ["\"checks\" in \"healthchecks\" must be a list of names"])
         // An address is a base: the app puts its own paths behind it.
         XCTAssertEqual(try found { set(&$0, "grafana", "url", "https://grafana.example.com/?orgId=1") },
-                       ["\"url\" in \"grafana\" isn't an https address without a query or fragment"])
+                       ["\"url\" in \"grafana\" must be an https address without a query or fragment"])
         XCTAssertEqual(try found { set(&$0, "grafana", "url", "https://grafana.example.com/#alerts") },
-                       ["\"url\" in \"grafana\" isn't an https address without a query or fragment"])
+                       ["\"url\" in \"grafana\" must be an https address without a query or fragment"])
         // No check named: the menu would say "checks passed" for none.
         XCTAssertEqual(try found { set(&$0, "healthchecks", "checks", [String]()) },
-                       ["\"checks\" in \"healthchecks\" isn't a list of names"])
+                       ["\"checks\" in \"healthchecks\" must be a list of names"])
     }
 
     // MARK: - the folders that count as Apple's own
@@ -309,10 +309,10 @@ final class SettingsTests: XCTestCase {
                      "~/Library/a/../../x", "~/Library/./a", "~/Library//a"]
         for entry in wrong {
             XCTAssertEqual(try problems { $0["applesOwnFolders"] = [entry] },
-                           ["\"applesOwnFolders\" has an entry that isn't a folder below ~/Library: \(entry)"], entry)
+                           ["\"applesOwnFolders\" must list folders in ~/Library: \(entry)"], entry)
         }
         XCTAssertEqual(try problems { $0["applesOwnFolders"] = ["~/Library/a", "~/b", "~/Library/c*"] }.count, 2)
-        XCTAssertEqual(try problems { $0["applesOwnFolders"] = "~/Library/a" }, ["\"applesOwnFolders\" isn't a list of folders"])
-        XCTAssertEqual(try problems { $0["applesOwnFolders"] = ["~/Library/a", 3] }, ["\"applesOwnFolders\" isn't a list of folders"])
+        XCTAssertEqual(try problems { $0["applesOwnFolders"] = "~/Library/a" }, ["\"applesOwnFolders\" must be a list of folders"])
+        XCTAssertEqual(try problems { $0["applesOwnFolders"] = ["~/Library/a", 3] }, ["\"applesOwnFolders\" must be a list of folders"])
     }
 }

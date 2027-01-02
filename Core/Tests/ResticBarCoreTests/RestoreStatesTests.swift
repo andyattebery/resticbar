@@ -8,7 +8,7 @@ final class RestoreStatesTests: XCTestCase {
     private let place = "/data/alex/Restored/2026-12-26 14-00 Home"
     private let start = at("2026-12-28T08:31:00Z")
     private let calendar = WindowTest.calendar, locale = WindowTest.locale
-    private let running = "A restore is running", unfinishedFirst = "A restore didn't finish: finish or dismiss it first"
+    private let running = "Another restore is in progress", unfinishedFirst = "Resume or dismiss the unfinished restore first"
 
     // MARK: - what a restore is made of
 
@@ -52,7 +52,7 @@ final class RestoreStatesTests: XCTestCase {
     /// An error that names no file.
     private var errored: RestoreActivity { over([result(.restored, "a.txt"), end(restored: 214)], .failed("Fatal: There were 1 errors")) }
     /// The background program ended while it wrote.
-    private var killed: RestoreActivity { over([phase(.restoring)], .failed("resticbar-helper was ended by signal 9")) }
+    private var killed: RestoreActivity { over([phase(.restoring)], .failed("resticbar-helper was terminated by signal 9")) }
     private let whyNot = "already exists"
     private var refused: RestoreActivity { over([], .refused(whyNot)) }
 
@@ -166,7 +166,7 @@ final class RestoreStatesTests: XCTestCase {
     /// The X does one thing in every state. Only a restore that could still be finished is asked about first: that is what is lost.
     func testOnlyARestoreThatCanStillBeFinishedIsAskedAbout() {
         let question = RestoreActivity.Question(title: "Dismiss the unfinished restore of “notes”?",
-                                                text: "It can't be finished afterwards. The files restored so far stay in ~/Restored/2026-12-26 14-00 Home.",
+                                                text: "You won’t be able to resume it. The files restored so far will stay in “~/Restored/2026-12-26 14-00 Home”.",
                                                 keep: "Cancel", stop: "Dismiss")
         XCTAssertEqual(state(nil, record: record).dismissQuestion(home: WindowTest.home), question)
         XCTAssertEqual(state(half, record: record).dismissQuestion(home: WindowTest.home), question)
@@ -187,8 +187,8 @@ final class RestoreStatesTests: XCTestCase {
 
     func testTheScreenBeforeResticHasBegun() {
         var one = activity()
-        var expected = RestoreScreen(title: "Current Restore", line: "Starting the restore", asksForAChoice: false, showsBar: true, share: nil, name: "notes",
-                                     facts: ranFacts("Starting the restore"), body: .nothing, toolbar: [.cancel], cancelAsksFirst: false,
+        var expected = RestoreScreen(title: "Current Restore", line: "Preparing to restore…", asksForAChoice: false, showsBar: true, share: nil, name: "notes",
+                                     facts: ranFacts("Preparing to restore…"), body: .nothing, toolbar: [.cancel], cancelAsksFirst: false,
                                      blocksRestore: running, opensPage: false)
         XCTAssertEqual(screen(state(one)), expected)
         one.take(phase(.preparing), now: start)
@@ -198,7 +198,7 @@ final class RestoreStatesTests: XCTestCase {
         XCTAssertEqual(screen(state(one), at: start.addingTimeInterval(5)), expected)
         let waiting = "Waiting since " + TimeText.clock(start, calendar: calendar, locale: locale)
         expected.line = waiting
-        expected.facts = ranFacts(waiting)
+        expected.facts = ranFacts("Waiting for the repository since " + TimeText.clock(start, calendar: calendar, locale: locale))
         XCTAssertEqual(screen(state(one), at: start.addingTimeInterval(11)), expected)
         // A finish: as any restore that runs, but for the tooltip while the record is known.
         expected.blocksRestore = unfinishedFirst
@@ -216,8 +216,8 @@ final class RestoreStatesTests: XCTestCase {
         XCTAssertEqual(screen(state(one)), expected)
         XCTAssertTrue(one.cancelAsksFirst)
         one.take(phase(.checking), now: start)
-        expected.line = "Checking the restored files"
-        expected.facts = ranFacts("Checking the restored files")
+        expected.line = "Verifying restored files…"
+        expected.facts = ranFacts("Verifying restored files…")
         XCTAssertEqual(screen(state(one)), expected)
         XCTAssertTrue(one.cancelAsksFirst)
         // A finish: as any restore that runs, but for the tooltip while the record is known.
@@ -267,8 +267,8 @@ final class RestoreStatesTests: XCTestCase {
 
     func testTheScreenWhenItCouldNotStart() {
         func expected(_ more: BackupSidebar.Fact...) -> RestoreScreen {
-            RestoreScreen(title: "Last Restore", line: "Didn't start", asksForAChoice: false, showsBar: false, share: nil, name: "notes",
-                          facts: ranFacts("Didn't start") + more, body: .nothing, toolbar: [.dismiss], cancelAsksFirst: false, blocksRestore: nil, opensPage: false)
+            RestoreScreen(title: "Last Restore", line: "Not started", asksForAChoice: false, showsBar: false, share: nil, name: "notes",
+                          facts: ranFacts("Not started") + more, body: .nothing, toolbar: [.dismiss], cancelAsksFirst: false, blocksRestore: nil, opensPage: false)
         }
         // Without words of restic's, the plain reason is the error.
         for answer in [HelperAnswer.locked, .noRepository, .wrongPassword, .badSettings] {
@@ -279,12 +279,12 @@ final class RestoreStatesTests: XCTestCase {
         }
         // With words of its own, the page has them.
         XCTAssertEqual(screen(state(over([], .keychain("the keychain is locked")))), expected(fact("Error", "the keychain is locked")))
-        XCTAssertEqual(screen(state(refused)), expected(fact("Error", whyNot)))
+        XCTAssertEqual(screen(state(refused)), expected(fact("Error", ProblemText.sentence(whyNot))))
         XCTAssertNotNil(refused.alert)
     }
 
     func testTheScreenOfAnUnfinishedRestore() {
-        var expected = RestoreScreen(title: "Unfinished Restore", line: "“notes” didn't finish", asksForAChoice: true, showsBar: false, share: nil, name: "notes",
+        var expected = RestoreScreen(title: "Unfinished Restore", line: "“notes”", asksForAChoice: true, showsBar: false, share: nil, name: "notes",
                                      facts: recordFacts("Unfinished"), body: selected, toolbar: [.finish, .dismiss], cancelAsksFirst: false,
                                      blocksRestore: unfinishedFirst, opensPage: false)
         // Found at a later start of the app: what was selected. So too when the background program ended and named no file.
@@ -298,7 +298,7 @@ final class RestoreStatesTests: XCTestCase {
         withALook.body = .report(found)
         withALook.facts = recordFacts("Unfinished", counts: "1 not restored")
         XCTAssertEqual(looked(state(nil, record: record)), withALook)
-        withALook.facts = recordFacts("Can't be finished", counts: "1 not restored", fact("Error", whyNot))
+        withALook.facts = recordFacts("Can’t be resumed", counts: "1 not restored", fact("Error", whyNot))
         withALook.toolbar = [.dismiss]
         XCTAssertEqual(looked(state(nil, record: record, refused: whyNot)), withALook)
         // The report of the restore that this start of the app ran comes before a look, and a look says nothing without a record.
@@ -313,7 +313,7 @@ final class RestoreStatesTests: XCTestCase {
         XCTAssertEqual(state(elsewhere, record: record), .unfinished(record, ranHere: nil))
         XCTAssertEqual(state(elsewhere, record: record, refused: whyNot), .cannotBeFinished(record, why: whyNot, ranHere: nil))
         // The background program ended and named no file: what was selected, and its last words as the error.
-        expected.facts = recordFacts("Unfinished", fact("Error", "resticbar-helper was ended by signal 9"))
+        expected.facts = recordFacts("Unfinished", fact("Error", "resticbar-helper was terminated by signal 9"))
         XCTAssertEqual(screen(state(killed, record: record)), expected)
         // An error that names no file: the report is there, and an alert says it. The page doesn't open by itself.
         expected.facts = recordFacts("Unfinished", counts: "214 restored", fact("Error", "Fatal: There were 1 errors"))
@@ -353,7 +353,7 @@ final class RestoreStatesTests: XCTestCase {
         XCTAssertEqual(screen(state(stopped, record: record)), expected)
         // And when the finish of it was refused.
         expected.facts.append(fact("Error", whyNot))
-        expected.facts[0] = fact("Status", "Can't be finished")
+        expected.facts[0] = fact("Status", "Can’t be resumed")
         expected.toolbar = [.dismiss]
         XCTAssertEqual(screen(state(stopped, record: record, refused: whyNot)), expected)
         // A finish that ended well has its old record until the state is read again: it is restored all the same, since
@@ -381,16 +381,16 @@ final class RestoreStatesTests: XCTestCase {
 
     func testTheScreenAfterARefusedFinish() {
         XCTAssertEqual(screen(state(refused, record: record, refused: whyNot)),
-                       RestoreScreen(title: "Unfinished Restore", line: "“notes” didn't finish", asksForAChoice: true, showsBar: false, share: nil, name: "notes",
-                                     facts: recordFacts("Can't be finished", fact("Error", whyNot)), body: selected, toolbar: [.dismiss],
+                       RestoreScreen(title: "Unfinished Restore", line: "“notes”", asksForAChoice: true, showsBar: false, share: nil, name: "notes",
+                                     facts: recordFacts("Can’t be resumed", fact("Error", whyNot)), body: selected, toolbar: [.dismiss],
                                      cancelAsksFirst: false, blocksRestore: unfinishedFirst, opensPage: false))
     }
 
     func testTheScreenAfterLeaveUnfinished() {
         // The app ran that restore itself: it is the last restore now. Else there is none.
         XCTAssertEqual(screen(state(half)),
-                       RestoreScreen(title: "Last Restore", line: "Didn't finish", asksForAChoice: false, showsBar: false, share: nil, name: "notes",
-                                     facts: ranFacts("Didn't finish", fact("Files", "214 not restored")),
+                       RestoreScreen(title: "Last Restore", line: "Unfinished", asksForAChoice: false, showsBar: false, share: nil, name: "notes",
+                                     facts: ranFacts("Unfinished", fact("Files", "214 not restored")),
                                      body: report(RestoreReport.Group(kind: .unfinished, count: 214, rows: [row(0, "a.txt", reason: "Not restored")])),
                                      toolbar: [.dismiss], cancelAsksFirst: false, blocksRestore: nil, opensPage: true))
     }

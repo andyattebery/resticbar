@@ -145,7 +145,7 @@ public struct BackupsFlow {
     public mutating func listStopped() -> HelperAnswer.Problem? {
         wantsNewest = false
         listIsMissing = true
-        return hasListed ? nil : HelperAnswer.Problem(title: "The backups weren't read.", words: "", canTryAgain: true)
+        return hasListed ? nil : HelperAnswer.Problem(title: "The backups couldn’t be loaded.", words: "", canTryAgain: true)
     }
 
     /// What Stop, Esc and Command-Period end: the reading of folders when one runs, and the reading of the list only when
@@ -632,7 +632,7 @@ public struct BackupsFlow {
 
     public static let thisTitle = "This Backup"
 
-    private func allTitle(_ section: BackupSidebar.Section?) -> String { "All \(section.flatMap { $0.set == nil ? nil : $0.title } ?? "These") Backups" }
+    private func allTitle(_ section: BackupSidebar.Section?) -> String { section.flatMap { $0.set == nil ? nil : "All \($0.title) Backups" } ?? "All Backups" }
 
     /// As in Finder it is there with the results alone: not before something was searched for, nor while a folder is looked at.
     public var scopeBar: ScopeBar? {
@@ -766,7 +766,7 @@ public struct BackupsFlow {
             fetch = nil
             return answer == .done ? .open(file) : .nothing
         }
-        fetch?.problem = HelperAnswer.Problem(title: "“\(file.name)” couldn't be read.", words: problem.words.isEmpty ? problem.title : problem.words, canTryAgain: problem.canTryAgain)
+        fetch?.problem = HelperAnswer.Problem(title: "“\(file.name)” couldn’t be read.", words: problem.words.isEmpty ? problem.title : problem.words, canTryAgain: problem.canTryAgain)
         return .nothing
     }
 
@@ -823,7 +823,7 @@ public struct BackupsFlow {
         public var title: String {
             switch self {
             case .cancel: return "Cancel Restore"
-            case .finish: return "Finish Restore"
+            case .finish: return "Resume Restore"
             case .showInFinder: return "Show in Finder"
             case .dismiss: return "Dismiss"
             }
@@ -867,7 +867,7 @@ public struct BackupsFlow {
 
     /// Nothing to show has its own words, in the middle of the table.
     public func emptyWords(isAsking: Bool) -> String? {
-        if hasListed, sidebar.isEmpty { return "No backups yet" }
+        if hasListed, sidebar.isEmpty { return "No Backups" }
         if showsResults { return search?.emptyText }
         if !isAsking, !showsReport, browser.items?.isEmpty == true { return "This folder is empty" }
         return nil
@@ -934,8 +934,8 @@ public struct BackupsFlow {
     /// The tooltip of "Restore…": what it does, or why it is grey. `blocked` is the reason that another restore gives.
     public func restoreTip(blocked: String?) -> String {
         if let blocked { return blocked }
-        guard showsResults else { return "Restore the selected items, or the folder that is shown" }
-        return selected.isEmpty ? "Select what to restore" : "Restore the selected items"
+        guard showsResults else { return "Restore the selected items or the current folder" }
+        return selected.isEmpty ? "Select items to restore" : "Restore the selected items"
     }
 
     /// The sheet for what is selected, or for the folder that is shown. Of the results it is never the folder beneath them.

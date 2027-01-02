@@ -15,7 +15,7 @@ final class UnreadableFilesTests: XCTestCase {
         ], home: home)
         // In the order in which restic first met each reason, and in each the files in restic's order.
         XCTAssertEqual(groups.map { $0.reason }, ["Permission denied", "No such file or directory",
-                                                  "Operation not permitted · protection class 6: only the program that made it can open it"])
+                                                  "Operation not permitted · Data Protection class 6: only for the app that created it"])
         XCTAssertEqual(groups.map { $0.files.map { $0.name } }, [["a.txt", "c.txt"], ["b.txt"], ["d"]])
         XCTAssertEqual(groups.flatMap { $0.files }.map { $0.id }, [0, 2, 1, 3])
         XCTAssertEqual(UnreadableFiles.groups([], home: home), [])

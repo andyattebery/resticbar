@@ -93,7 +93,7 @@ final class BackupsModel: ObservableObject {
     @Published private(set) var unfinished: RestoreRecord?
     /// The record's file, when it can't be read.
     @Published private(set) var unreadableRecord: String?
-    /// Why "Finish Restore" was refused.
+    /// Why "Resume Restore" was refused.
     @Published private(set) var finishRefused: String? { didSet { tellTheMenu() } }
     /// The question before a restore that writes is cancelled.
     @Published var asksToCancel = false
@@ -362,7 +362,7 @@ final class BackupsModel: ObservableObject {
                         self.listProblem = self.flow.listStopped()
                     } else {
                         self.flow.listFailed()
-                        self.listProblem = ended == .done ? HelperAnswer.failed("restic's list couldn't be read").problem : ended.problem
+                        self.listProblem = ended == .done ? HelperAnswer.failed("The list of backups couldn’t be read.").problem : ended.problem
                     }
                     return
                 }
@@ -740,7 +740,7 @@ final class BackupsModel: ObservableObject {
     private func fetch(_ file: QuickLookFile) {
         let mine = fetching
         guard let target = copies.place(for: file) else {
-            flow.fetchEnded(.failed("A folder for the copy couldn't be made."), of: file)
+            flow.fetchEnded(.failed("The temporary folder couldn’t be created."), of: file)
             return
         }
         let stopper = Stopper()
@@ -797,13 +797,13 @@ final class BackupsModel: ObservableObject {
         run(offer.request, name: offer.name)
     }
 
-    /// "Finish Restore": the same restore again, over the folder that the record names.
+    /// "Resume Restore": the same restore again, over the folder that the record names.
     func finishRestore() {
         guard let record = unfinished, !isRestoring else { return }
         run(RestoreRequest(backup: record.backup, items: record.items, place: record.place, finish: true), name: RestoreNotice.name(record), isFinish: true)
     }
 
-    /// "Put Aside": the record that can't be read is renamed, and kept.
+    /// "Dismiss": the record that can't be read is renamed, and kept.
     func putAsideTheRecord() {
         calls.async {
             let aside = RestoreRecord.putAside(store: self.store)
@@ -816,7 +816,7 @@ final class BackupsModel: ObservableObject {
         stopLooking()
         let stopper = Stopper()
         restoreStop = stopper
-        // A page that shows stays: "Finish Restore" can be clicked on it. A new restore starts from a backup's folders.
+        // A page that shows stays: "Resume Restore" can be clicked on it. A new restore starts from a backup's folders.
         finishRefused = nil
         // What this start of the app knows of the restore that a finish goes over.
         let earlier = isFinish ? activity : nil
@@ -849,7 +849,7 @@ final class BackupsModel: ObservableObject {
                       self.activity = ended.keeping(earlier)
                       // A quit that began to wait between the helper's end and this line.
                       self.tellWhoWaitsToQuit()
-                      if isFinish, case .refused(let why) = answer { self.finishRefused = RestoreOffer.words(why: why) }
+                      if isFinish, case .refused(let why) = answer { self.finishRefused = ProblemText.sentence(RestoreOffer.words(why: why)) }
                       if self.screen(now: Date()).opensPage { self.flow.showsReport = true }
                       self.restoreAlert = ended.alert
                       self.readState()

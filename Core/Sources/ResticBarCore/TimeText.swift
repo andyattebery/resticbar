@@ -30,28 +30,28 @@ public enum TimeText {
         return formatter
     }
 
-    /// "today 3:00 PM", "yesterday 3:00 PM", "Sunday 8:34 AM" for two to six days before, else the whole date.
+    /// "today at 3:00 PM", "yesterday at 3:00 PM", "Sunday at 8:34 AM" for two to six days before, else the whole date.
     public static func time(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
         let parts = calendar.dateComponents([.weekday], from: date)
         let clock = TimeText.clock(date, calendar: calendar, locale: locale)
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? Int.max
         switch days {
-        case 0: return "today \(clock)"
-        case 1: return "yesterday \(clock)"
-        case 2...6: return "\(weekdays[((parts.weekday ?? 1) - 1) % 7]) \(clock)"
+        case 0: return "today at \(clock)"
+        case 1: return "yesterday at \(clock)"
+        case 2...6: return "\(weekdays[((parts.weekday ?? 1) - 1) % 7]) at \(clock)"
         default: return full(date, calendar: calendar, locale: locale)
         }
     }
 
-    /// A time ahead: "today 3:00 PM", "tomorrow 3:00 PM", "Thursday 3:00 PM" for two to six days ahead, else the whole date.
+    /// A time ahead: "today at 3:00 PM", "tomorrow at 3:00 PM", "Thursday at 3:00 PM" for two to six days ahead, else the whole date.
     public static func until(_ date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
         let parts = calendar.dateComponents([.weekday], from: date)
         let clock = TimeText.clock(date, calendar: calendar, locale: locale)
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? Int.max
         switch days {
-        case 0: return "today \(clock)"
-        case 1: return "tomorrow \(clock)"
-        case 2...6: return "\(weekdays[((parts.weekday ?? 1) - 1) % 7]) \(clock)"
+        case 0: return "today at \(clock)"
+        case 1: return "tomorrow at \(clock)"
+        case 2...6: return "\(weekdays[((parts.weekday ?? 1) - 1) % 7]) at \(clock)"
         default: return full(date, calendar: calendar, locale: locale)
         }
     }

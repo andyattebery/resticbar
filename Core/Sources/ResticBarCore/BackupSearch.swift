@@ -156,7 +156,7 @@ public struct BackupSearch: Equatable {
     /// `12 of 87 backups` while it runs, and `Stopped at 12 of 87 backups` after a stop or a failure. nil when it is done, and
     /// while one backup is read.
     public var progressText: String? {
-        let count = "\(done) of \(backups.count) \(backups.count == 1 ? "backup" : "backups")"
+        let count = "\(done.formatted()) of \(backups.count.formatted()) \(backups.count == 1 ? "backup" : "backups")"
         switch state {
         case .running: return scope == .all ? count : nil
         case .done: return nil
@@ -171,14 +171,14 @@ public struct BackupSearch: Equatable {
 
     public var emptyText: String? {
         // Whoever said that it is gone, the helper or a new list.
-        if scope == .thisBackup, backups.isEmpty, !hasSlash { return "This backup is gone" }
+        if scope == .thisBackup, backups.isEmpty, !hasSlash { return "This backup is no longer available" }
         return state == .done && found.isEmpty ? "No results for “\(text)”" : nil
     }
 
     /// What the results don't have, a line for each.
     public var missingLines: [String] {
-        (isCut ? ["Only the first \(BackupReading.mostHits.formatted()) results of each backup are shown."] : [])
-            + (isIncomplete ? ["Some folders couldn't be read, so results may be missing."] : [])
+        (isCut ? ["Showing the first \(BackupReading.mostHits.formatted()) results of each backup."] : [])
+            + (isIncomplete ? ["Some folders couldn’t be searched. Results may be incomplete."] : [])
     }
 
     // MARK: - the list of the backups changes

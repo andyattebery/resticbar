@@ -5,12 +5,12 @@ import Foundation
 public enum RestoreNotice {
     /// What is restored, as a restore that runs is named: `notes`, or `3 items`.
     public static func name(_ record: RestoreRecord) -> String {
-        record.items.count == 1 ? PathText.name(record.items[0]) : "\(record.items.count) items"
+        record.items.count == 1 ? PathText.name(record.items[0]) : "\(record.items.count.formatted()) items"
     }
 
     /// The sidebar's panel for it: `“notes” didn't finish`, or `3 items didn't finish`.
     public static func panelLine(_ record: RestoreRecord) -> String {
-        (record.items.count == 1 ? "“\(name(record))”" : name(record)) + " didn't finish"
+        record.items.count == 1 ? "“\(name(record))”" : name(record)
     }
 
     /// The restore's page for one that didn't finish, as labelled values. `Files` is how many it was to restore, by the
@@ -22,7 +22,7 @@ public enum RestoreNotice {
         number.numberStyle = .decimal
         number.locale = locale
         func text(_ count: Int) -> String { number.string(from: NSNumber(value: count)) ?? String(count) }
-        var facts = [BackupSidebar.Fact(label: "Status", value: refused == nil ? "Unfinished" : "Can't be finished"),
+        var facts = [BackupSidebar.Fact(label: "Status", value: refused == nil ? "Unfinished" : "Can’t be resumed"),
                      BackupSidebar.Fact(label: "Files", value: counts ?? text(record.files))]
         facts += [BackupSidebar.Fact(label: "Size", value: TimeText.size(record.bytes)),
                      BackupSidebar.Fact(label: "To", value: tilde(record.place, home: home))]
@@ -65,12 +65,11 @@ public enum RestoreNotice {
     public static func isShown(restoring: Bool) -> Bool { !restoring }
 
     /// The record is there and can't be read.
-    public static let unreadableTitle = "A restore's record can't be read"
+    public static let unreadableTitle = "Restore record is damaged"
 
-    /// What that means, where the file is, and what "Put Aside" does.
+    /// What that means, where the file is, and what "Dismiss" does.
     public static func unreadableText(file: String, home: String) -> String {
-        "A restore into a new folder under ~/Restored may have left a file incomplete, and the record that says which folder is damaged or of another "
-            + "version: \(tilde(file, home: home)). Put Aside renames that file and keeps it. A new restore can start either way."
+        "An earlier restore to ~/Restored may be incomplete. Its record can’t be read: \(tilde(file, home: home))"
     }
 
     private static func tilde(_ path: String, home: String) -> String {

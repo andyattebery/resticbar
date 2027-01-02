@@ -46,7 +46,7 @@ struct SettingsWindow: View {
             Button("Discard Changes", role: .destructive) {}
             Button("Keep Editing", role: .cancel) {}
         } message: {
-            Text("They aren't saved yet.")
+            Text("They haven’t been saved.")
         }
         .windowMinimizeBehavior(.disabled)
         .windowResizeBehavior(.disabled)
@@ -62,7 +62,7 @@ private struct WrongSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             Label { Text(MenuState.settingsText) } icon: { Image(systemName: Symbols.warning).foregroundStyle(.orange) }
                 .font(.headline)
-            Text("No backup runs until these are corrected. An installer has to save the settings again.")
+            Text("Backups are stopped until these errors are fixed. Run the installer again.")
             ForEach(problems, id: \.self) { Text($0).foregroundStyle(.secondary) }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -107,10 +107,7 @@ private struct WindowWatch: NSViewRepresentable {
                 self?.open()
                 self?.onKey()
             }
-            observers.append(NotificationCenter.default.addObserver(forName: AppWindow.settingsAsked, object: nil, queue: nil) { [weak self] _ in
-                self?.open()
-                self?.onKey()
-            })
+            observers.append(NotificationCenter.default.addObserver(forName: AppWindow.settingsAsked, object: nil, queue: nil) { [weak self] _ in self?.opened() })
             on(NSWindow.didResizeNotification) { [weak self] in self?.place() }
             on(NSWindow.willCloseNotification) { [weak self] in
                 self?.opening = nil
@@ -120,7 +117,14 @@ private struct WindowWatch: NSViewRepresentable {
             }
             open()
             // It may be the key window already.
-            DispatchQueue.main.async { [weak self] in self?.onKey() }
+            DispatchQueue.main.async { [weak self] in self?.opened() }
+        }
+
+        /// This is heard a moment after the window opened: it can be closed again.
+        private func opened() {
+            guard window?.isVisible == true else { return }
+            open()
+            onKey()
         }
 
         private var isOpen = false

@@ -11,13 +11,13 @@ struct DetailsWindow: View {
         Group {
             switch details {
             case .reading:
-                Message(symbol: Symbols.information, title: "Reading…")
+                Message(symbol: Symbols.information, title: "Loading…")
             case .detail(let detail):
                 // By the minute, or "today" would still stand there tomorrow.
                 TimelineView(.everyMinute) { DetailView(detail: detail, now: $0.date) }
             case .gone(let text, let set):
                 Message(symbol: details.isOver ? Symbols.good : Symbols.information, color: details.isOver ? .green : .secondary, title: text,
-                        facts: set.map { [("Last backup of \($0.title)", $0.lastBackup)] } ?? [])
+                        facts: set.map { [("Latest backup of \($0.title)", $0.lastBackup)] } ?? [])
             }
         }
         .textSelection(.enabled)
@@ -36,9 +36,9 @@ private struct DetailView: View {
     private var symbol: String { detail.isProblem ? Symbols.warning : Symbols.information }
     private var color: Color { detail.isProblem ? .orange : .secondary }
     private var facts: [(label: String, value: String)] {
-        [("Failing since", detail.since), ("Last tried", detail.lastTried)].compactMap { label, time in
+        [("Failing since", detail.since), ("Last attempt", detail.lastTried)].compactMap { label, time in
             time.map { (label, TimeText.time($0, now: now, calendar: .current, locale: .autoupdatingCurrent)) }
-        } + (detail.more > 0 ? [("Listed", "the first \(detail.unreadable.count) of \(detail.unreadable.count + detail.more)")] : [])
+        } + (detail.more > 0 ? [("Showing", "\(detail.unreadable.count.formatted()) of \((detail.unreadable.count + detail.more).formatted())")] : [])
     }
 
     var body: some View {

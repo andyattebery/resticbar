@@ -63,7 +63,7 @@ struct FoldersSheet: View {
     var body: some View {
         let changed = folders != set.paths
         let problem = changed ? model.problem(with: change) : nil
-        SettingsSheetFrame(title: "Folders of \(set.title)", problem: problem ?? refused, isSaving: isSaving, canSave: changed && problem == nil, cancel: { dismiss() }, save: {
+        SettingsSheetFrame(title: "\(set.title) Folders", problem: problem ?? refused, isSaving: isSaving, canSave: changed && problem == nil, cancel: { dismiss() }, save: {
             isSaving = true
             model.save([change]) { why in
                 isSaving = false
@@ -74,7 +74,7 @@ struct FoldersSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 FolderList(folders: $folders)
                 if changed, problem == nil {
-                    Text("This starts a history of its own: the next backup reads every file again, and earlier ones stay under the old folders.")
+                    Text("The next backup will read every file again. Existing backups will not be deleted.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -119,7 +119,7 @@ struct ScheduleFields: View {
     var body: some View {
         Picker("Back up", selection: step) {
             if choice.step == nil {
-                Text(choice == .none ? "Not on a Schedule" : "On a Schedule of Its Own").tag(0)
+                Text(choice == .none ? "Manually" : "Custom").tag(0)
                 Divider()
             }
             ForEach(ScheduleChoice.allSteps, id: \.self) { Text(ScheduleChoice.title(ofStep: $0)).tag($0) }
@@ -175,7 +175,7 @@ struct ScheduleSheet: View {
     }
 
     var body: some View {
-        SettingsSheetFrame(title: "Schedule of \(set.title)", problem: refused, isSaving: isSaving,
+        SettingsSheetFrame(title: "\(set.title) Schedule", problem: refused, isSaving: isSaving,
                            canSave: choice.entries != nil && choice != ScheduleChoice(set.schedule), cancel: { dismiss() }, save: {
             guard let entries = choice.entries else { return }
             isSaving = true
@@ -219,7 +219,7 @@ struct NewBackupSheet: View {
             }
         }) {
             Form {
-                TextField("Name in the menu", text: $title, prompt: Text("Documents"))
+                TextField("Name", text: $title, prompt: Text("Documents"))
                 ScheduleFields(choice: $choice)
                 VStack(alignment: .leading) {
                     Text("Folders")
@@ -271,7 +271,7 @@ struct LeftOutSheet: View {
         let gone = draft.takenOff
         guard !gone.isEmpty else { return nil }
         let known = gone.compactMap(sizes.size)
-        return known.isEmpty && gone.contains(where: sizes.isWaiting) ? "Measuring how much more the next backup gets…"
+        return known.isEmpty && gone.contains(where: sizes.isWaiting) ? "Calculating size…"
             : EntrySize.afterRemoval(known, waiting: known.count < gone.count)
     }
 
@@ -316,7 +316,7 @@ private struct ExcludedList: View {
             Text(title).font(.subheadline.bold()).foregroundStyle(.secondary)
             ScrollViewReader { scroller in
                 Table(shown, selection: $selection, sortOrder: $sorting) {
-                    TableColumn("Entry", value: \.row.text) { entry($0.row) }
+                    TableColumn("Item", value: \.row.text) { entry($0.row) }
                         .width(min: 200, ideal: 440)
                     // The biggest first at the first click.
                     TableColumn("Size", sortUsing: KeyPathComparator(\Shown.used, order: .reverse)) { size(of: $0.row) }
@@ -349,10 +349,10 @@ private struct ExcludedList: View {
                     }
                 }
             }
-            ListButtons(canRemove: !selection.isEmpty, removeWhat: "Remove the entry from \(title)", remove: remove) {
+            ListButtons(canRemove: !selection.isEmpty, removeWhat: "Remove the item from \(title)", remove: remove) {
                 Menu {
                     Button("Choose File or Folder…") { picks = true }
-                    Button("New Entry") {
+                    Button("New Pattern") {
                         let id = draft.add("", to: list)
                         new = id
                         selection = [id]
@@ -360,8 +360,8 @@ private struct ExcludedList: View {
                 } label: { PlusLabel() }
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .accessibilityLabel("Add an entry to \(title)")
-                .help("Add an entry to \(title)")
+                .accessibilityLabel("Add an item to \(title)")
+                .help("Add an item to \(title)")
             }
         }
         .fileImporter(isPresented: $picks, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
@@ -395,7 +395,7 @@ private struct ExcludedList: View {
 
     private func entry(_ row: LeftOutDraft.Row) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            TextField("Entry", text: Binding(get: { row.text }, set: { draft.change(row.id, to: $0) }), prompt: Text("~/Folder, or a name like *.tmp"))
+            TextField("Item", text: Binding(get: { row.text }, set: { draft.change(row.id, to: $0) }), prompt: Text("~/Folder, or a name like *.tmp"))
                 .labelsHidden()
                 .focused($edited, equals: row.id)
                 // Both ends of a long path say something, and the pointer over it shows the whole.
@@ -415,7 +415,7 @@ private struct ExcludedList: View {
         if let size = sizes.size(of: line) {
             Text(size.words).foregroundStyle(.secondary).monospacedDigit()
         } else if sizes.isWaiting(for: line) {
-            ProgressView().controlSize(.mini).accessibilityLabel("Measuring")
+            ProgressView().controlSize(.mini).accessibilityLabel("Calculating size")
         }
     }
 

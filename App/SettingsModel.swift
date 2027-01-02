@@ -80,6 +80,8 @@ final class SettingsModel: ObservableObject {
     }
 
     private func take(_ state: SettingsState) {
+        // It is read again when the window opens.
+        guard state.replaces(self.state, isOpen: isOpen) else { return }
         let keyWasOurs = values?.keysChangedHere.contains(.healthchecksKey) == true
         if state != self.state { self.state = state }
         if keyWasOurs, let values, !values.keysChangedHere.contains(.healthchecksKey) { onServerKeyPutBack() }

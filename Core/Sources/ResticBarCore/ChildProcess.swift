@@ -146,7 +146,7 @@ public final class ChildProcess {
         defer { pipes.forEach { close($0) } }
         if let access {
             for text in [access.address, access.password] {
-                guard let pipe = ChildProcess.filledPipe(text) else { return .notStarted("the pipe for the repository's address or password couldn't be made") }
+                guard let pipe = ChildProcess.filledPipe(text) else { return .notStarted("the pipe for the repository address or password couldn’t be created") }
                 pipes.append(pipe)
             }
         }
@@ -241,7 +241,7 @@ public final class ChildProcess {
         var status: Int32 = 0
         var usage = rusage()
         while wait4(child, &status, 0, &usage) == -1 {
-            guard errno == EINTR else { return .notStarted("its end couldn't be learned: \(ChildProcess.words(errno))") }
+            guard errno == EINTR else { return .notStarted("its exit status couldn’t be read: \(ChildProcess.words(errno))") }
         }
         // In bytes on a Mac.
         peak = usage.ru_maxrss

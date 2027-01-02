@@ -8,7 +8,7 @@ final class RestoreNoticeTests: XCTestCase {
 
     func testThePanelAndThePageSayWhatIsKnown() {
         let one = record(["/data/alex/Projects/notes"], place: "/data/alex/Restored/2026-12-26 14-00 Home")
-        XCTAssertEqual(RestoreNotice.panelLine(one), "“notes” didn't finish")
+        XCTAssertEqual(RestoreNotice.panelLine(one), "“notes”")
         let calendar = WindowTest.calendar, locale = WindowTest.locale
         XCTAssertEqual(RestoreNotice.facts(one, home: "/data/alex", from: "Home, Dec 26", refused: nil, calendar: calendar, locale: locale).map { "\($0.label): \($0.value)" },
                        ["Status: Unfinished", "Files: 2", "Size: " + TimeText.size(20), "To: ~/Restored/2026-12-26 14-00 Home", "From: Home, Dec 26",
@@ -16,7 +16,7 @@ final class RestoreNoticeTests: XCTestCase {
         // A backup that the list doesn't have any more has no row, and a finish that was refused says why.
         XCTAssertEqual(RestoreNotice.facts(one, home: "/data/alex", from: nil, refused: "already exists", calendar: calendar, locale: locale).map { $0.label },
                        ["Status", "Files", "Size", "To", "Started", "Error"])
-        XCTAssertEqual(RestoreNotice.facts(one, home: "/data/alex", from: nil, refused: "x", calendar: calendar, locale: locale).first?.value, "Can't be finished")
+        XCTAssertEqual(RestoreNotice.facts(one, home: "/data/alex", from: nil, refused: "x", calendar: calendar, locale: locale).first?.value, "Can’t be resumed")
         // How the files ended, when a report says, in the place of the count of all.
         func files(_ counts: String?) -> [String] {
             var record = one
@@ -48,7 +48,7 @@ final class RestoreNoticeTests: XCTestCase {
         XCTAssertEqual(error(refused: "it is a link", "signal: killed"), "it is a link")
         XCTAssertNil(error(refused: nil, nil))
         let three = record(["/data/alex/a", "/data/alex/b", "/data/alex/c"], place: "/data/alex/Restored/x")
-        XCTAssertEqual(RestoreNotice.panelLine(three), "3 items didn't finish")
+        XCTAssertEqual(RestoreNotice.panelLine(three), "3 items")
         XCTAssertEqual(RestoreNotice.selected(one, home: "/data/alex"), [RestoreNotice.Selected(id: "/data/alex/Projects/notes", name: "notes", folder: "~/Projects")])
         XCTAssertEqual(RestoreNotice.selected(three, home: "/data/alex").map { $0.name }, ["a", "b", "c"])
         // The same as rows of the report's table: no size and no status, and Copy takes the path in the backup.
@@ -59,17 +59,19 @@ final class RestoreNoticeTests: XCTestCase {
     }
 
     func testTheMenusItemEndsInAnEllipsisAndNoPeriodBeforeIt() {
-        XCTAssertEqual(MenuState.RestoreLine.unfinished.title, "A restore didn't finish…")
+        // A line that says with "…" that something goes on gets no second one.
+        XCTAssertEqual(MenuState.RestoreLine.running("Preparing to restore…", cancelAsksFirst: false).title, "Preparing to restore…")
+        XCTAssertEqual(MenuState.RestoreLine.unfinished.title, "Unfinished restore…")
         XCTAssertEqual(MenuState.RestoreLine.running("Restoring 120 of 214 files", cancelAsksFirst: true).title, "Restoring 120 of 214 files…")
-        XCTAssertEqual(MenuState.RestoreLine.running("The restore hasn't started. Waiting since 8:31 AM. It starts by itself.", cancelAsksFirst: false).title,
-                       "The restore hasn't started. Waiting since 8:31 AM. It starts by itself…")
+        XCTAssertEqual(MenuState.RestoreLine.running("Waiting for the repository since 8:31 AM", cancelAsksFirst: false).title,
+                       "Waiting for the repository since 8:31 AM…")
     }
 
     func testTheWordsForARecordThatCannotBeRead() {
-        XCTAssertEqual(MenuState.RestoreLine.unreadableRecord.title, "A restore's record can't be read…")
+        XCTAssertEqual(MenuState.RestoreLine.unreadableRecord.title, "Restore record is damaged…")
         let text = RestoreNotice.unreadableText(file: "/data/alex/Library/Application Support/ResticBar/state/restore.json", home: "/data/alex")
         XCTAssertTrue(text.contains("~/Library/Application Support/ResticBar/state/restore.json"), text)
-        XCTAssertTrue(text.hasSuffix("Put Aside renames that file and keeps it. A new restore can start either way."), text)
+        XCTAssertTrue(text.hasPrefix("An earlier restore to ~/Restored may be incomplete. Its record can’t be read: ~/"), text)
     }
 
     func testWhatHoldsTheSheetsRestoreBackAndWhenTheNoticesShow() {

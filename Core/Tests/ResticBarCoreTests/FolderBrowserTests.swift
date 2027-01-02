@@ -320,7 +320,7 @@ final class FolderBrowserTests: XCTestCase {
         older[notes + "/drafts"] = nil
         answer(&browser, browser.pick(target(two)), from: older)
         XCTAssertEqual(browser.shown, home + "/Projects")
-        XCTAssertEqual(browser.note, "This backup doesn't have “notes”. This is “Projects”, the nearest folder above it that it has.")
+        XCTAssertEqual(browser.note, "“notes” isn’t in this backup. Showing “Projects”.")
         XCTAssertEqual(browser.rows.map { $0.item.name }, ["a.txt"])
         XCTAssertTrue(browser.selection.isEmpty)
         XCTAssertTrue(browser.opened.isEmpty)
@@ -334,7 +334,7 @@ final class FolderBrowserTests: XCTestCase {
         answer(&bare, bare.go(to: notes), from: tree)
         answer(&bare, bare.pick(target(two)), from: [home: []])
         XCTAssertEqual(bare.shown, home)
-        XCTAssertEqual(bare.note, "This backup doesn't have “notes”. This is “Home”, the nearest folder above it that it has.")
+        XCTAssertEqual(bare.note, "“notes” isn’t in this backup. Showing “Home”.")
         XCTAssertEqual(bare.items, [])
     }
 
@@ -378,11 +378,11 @@ final class FolderBrowserTests: XCTestCase {
         answer(&browser, browser.go(to: home + "/Library/Containers"), from: tree)
         XCTAssertEqual(browser.otherSet(settings: WindowTest.settings)?.name, "containers")
         let line = browser.otherSetLine(settings: WindowTest.settings, sidebar: sidebar, calendar: WindowTest.calendar, locale: WindowTest.locale)
-        XCTAssertEqual(line?.text, "The set “Containers” backs up this folder.")
+        XCTAssertEqual(line?.text, "This folder is backed up in “Containers”.")
         XCTAssertEqual(line?.backup?.id, other)
-        XCTAssertEqual(line?.linkTitle, "Show Its Backup of " + TimeText.full(at("2026-12-27T12:30:00Z"), calendar: WindowTest.calendar, locale: WindowTest.locale))
+        XCTAssertEqual(line?.linkTitle, "Show Containers Backup of " + TimeText.full(at("2026-12-27T12:30:00Z"), calendar: WindowTest.calendar, locale: WindowTest.locale))
         let none = browser.otherSetLine(settings: WindowTest.settings, sidebar: BackupSidebar(), calendar: WindowTest.calendar, locale: WindowTest.locale)
-        XCTAssertEqual(none, FolderBrowser.OtherSetLine(text: "The set “Containers” backs up this folder. It has no backup yet."))
+        XCTAssertEqual(none, FolderBrowser.OtherSetLine(text: "This folder is backed up in “Containers”, which has no backups yet."))
         // The folder beside it isn't that set's, and in that set's own backup nothing is said.
         answer(&browser, browser.goUp(), from: tree)
         XCTAssertNil(browser.otherSet(settings: WindowTest.settings))

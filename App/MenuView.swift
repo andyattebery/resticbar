@@ -54,11 +54,11 @@ struct MenuView: View {
         if !menu.setLines.isEmpty {
             // Without the heading "Home: today 3:00 PM" doesn't say what happened then. It is a line of text: a `Section`
             // puts a separator above itself, also where it is the first thing in the menu.
-            Text("Last Backup").font(.subheadline.bold())
+            Text("Latest Backup").font(.subheadline.bold())
             ForEach(menu.setLines) { Text($0.text) }
         }
         // Without "…", as it asks for nothing more. Time Machine's own item for its window has none either.
-        Button("Backups") { AppWindow.backups.open(with: openWindow) }
+        Button("Browse Backups") { AppWindow.backups.open(with: openWindow) }
         if let restore = menu.restoreLine {
             Button(restore.title) { show(restore) }
             if case .running = restore {

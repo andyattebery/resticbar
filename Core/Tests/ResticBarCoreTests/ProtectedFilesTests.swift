@@ -96,9 +96,9 @@ final class ProtectedFilesTests: XCTestCase {
     }
 
     func testTheWordsForAClass() {
-        XCTAssertEqual(ProtectedFiles.words(forClass: 6), "protection class 6: only the program that made it can open it")
-        XCTAssertEqual(ProtectedFiles.words(forClass: 1), "protection class 1: closed at times, as while the screen is locked")
-        XCTAssertEqual(ProtectedFiles.words(forClass: 2), "protection class 2: closed at times, as while the screen is locked")
+        XCTAssertEqual(ProtectedFiles.words(forClass: 6), "Data Protection class 6: only for the app that created it")
+        XCTAssertEqual(ProtectedFiles.words(forClass: 1), "Data Protection class 1: unavailable while the Mac is locked")
+        XCTAssertEqual(ProtectedFiles.words(forClass: 2), "Data Protection class 2: unavailable while the Mac is locked")
         XCTAssertNil(ProtectedFiles.words(forClass: 3))
         XCTAssertNil(ProtectedFiles.words(forClass: nil))
     }

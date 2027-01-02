@@ -47,8 +47,8 @@ public enum OnThisMac {
         /// Against what, for the tooltip.
         public var explanation: String {
             switch self {
-            case .missing: return "Nothing is at this path on this Mac now."
-            case .different: return "What is at this path on this Mac now has another size or date of last change, or is a different kind of item."
+            case .missing: return "This item isn’t on this Mac."
+            case .different: return "This item has a different size, date, or kind on this Mac."
             }
         }
     }

@@ -383,7 +383,7 @@ public struct FolderBrowser {
         shown = folder
         note = nil
         if folder != pending.wanted, !pending.otherSection {
-            note = "This backup doesn't have “\(name(of: pending.wanted))”. This is “\(name(of: folder))”, the nearest folder above it that it has."
+            note = "“\(name(of: pending.wanted))” isn’t in this backup. Showing “\(name(of: folder))”."
         }
         // What comes beneath the results is no place that was gone to. Before the first folder only they can be one.
         if !(showsResults && pending.keepsResults), hadTarget || showsResults {
@@ -568,11 +568,11 @@ public struct FolderBrowser {
 
     public func otherSetLine(settings: Settings, sidebar: BackupSidebar, calendar: Calendar, locale: Locale) -> OtherSetLine? {
         guard let target, let set = otherSet(settings: settings) else { return nil }
-        let text = "The set “\(set.title)” backs up this folder."
+        let text = "This folder is backed up in “\(set.title)”"
         guard let time = sidebar.backup(target.backup)?.time,
               let near = sidebar.nearest(inSection: BackupSidebar.setSection(set.name), to: time) else {
-            return OtherSetLine(text: text + " It has no backup yet.")
+            return OtherSetLine(text: text + ", which has no backups yet.")
         }
-        return OtherSetLine(text: text, linkTitle: "Show Its Backup of \(TimeText.full(near.time, calendar: calendar, locale: locale))", backup: near)
+        return OtherSetLine(text: text + ".", linkTitle: "Show \(set.title) Backup of \(TimeText.full(near.time, calendar: calendar, locale: locale))", backup: near)
     }
 }

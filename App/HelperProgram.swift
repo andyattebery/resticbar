@@ -16,8 +16,8 @@ enum HelperProgram {
         /// Why it didn't do its work, for the log.
         var words: String {
             switch end {
-            case .exit(let code): return said.last { !$0.isEmpty } ?? "resticbar-helper ended with exit code \(code)"
-            case .signal(let signal): return "resticbar-helper was ended by signal \(signal)"
+            case .exit(let code): return said.last { !$0.isEmpty } ?? "resticbar-helper exited with code \(code)"
+            case .signal(let signal): return "resticbar-helper was terminated by signal \(signal)"
             case .notStarted(let why): return "resticbar-helper could not be started: \(why)"
             }
         }
@@ -29,7 +29,7 @@ enum HelperProgram {
     static func run(_ arguments: [String], input: String? = nil, keepsLines: Bool = true, onStart: (@escaping () -> Void) -> Void = { _ in },
                     onLine: @escaping (String) -> Void = { _ in }) -> Answer {
         guard let helper = Bundle.main.url(forAuxiliaryExecutable: "resticbar-helper") else {
-            return Answer(end: .notStarted("it isn't in the app's bundle"))
+            return Answer(end: .notStarted("it’s missing from the app"))
         }
         var answer = Answer(end: .exit(0))
         let child = ChildProcess(executable: helper.path, arguments: arguments)

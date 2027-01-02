@@ -9,10 +9,10 @@ public enum ActionNote: Equatable {
     case pauseNotStarted
     case pauseNotEnded
 
-    public static let pauseNotStartedText = "The pause couldn't be started"
-    public static let pauseNotEndedText = "The pause couldn't be ended"
-    public static func notTakenText(_ titles: [String]) -> String { titles.joined(separator: " and ") + " couldn't be started" }
-    public static func silentText(_ titles: [String]) -> String { titles.joined(separator: " and ") + " didn't start. Click \"Back Up Now\" again." }
+    public static let pauseNotStartedText = "Backups couldn’t be paused"
+    public static let pauseNotEndedText = "The pause couldn’t be ended"
+    public static func notTakenText(_ titles: [String]) -> String { titles.joined(separator: " and ") + " couldn’t be started" }
+    public static func silentText(_ titles: [String]) -> String { titles.joined(separator: " and ") + " didn’t start. Try again." }
 
     /// The line as things are now, with the sets that haven't started since. nil once it is over.
     public func text(_ inputs: StatusInputs, now: Date) -> String? {

@@ -34,7 +34,7 @@ public enum SecretRefusal: Error, Equatable {
         switch self {
         case .missing: return "it isn't in the keychain"
         case .locked: return "the keychain is locked"
-        case .noAnswer: return "the keychain didn't answer in \(Int(Keychain.patience)) seconds"
+        case .noAnswer: return "the keychain didn’t respond within \(Int(Keychain.patience)) seconds"
         case .refused(let status): return "the keychain refused it (error \(status))"
         }
     }
@@ -83,14 +83,14 @@ public struct SecretsMissing: Error, Equatable {
 
     /// Which one, and why, with what to do about it.
     public var message: String {
-        let name = secret == .repository ? "the repository's address" : "the repository's password"
+        let what = secret == .repository ? "address" : "password"
         switch why {
-        case .missing: return "\(name.prefix(1).uppercased() + name.dropFirst()) isn't in the Mac's keychain. It can be typed in ResticBar's Settings."
-        case .locked: return "The Mac's keychain is locked, so \(name) couldn't be read. Unlock it in Keychain Access, or log out and in again."
-        case .noAnswer: return "The Mac's keychain didn't answer in \(Int(Keychain.patience)) seconds, so \(name) couldn't be read."
+        case .missing: return "The repository \(what) can’t be found in the keychain. Enter it in ResticBar’s settings."
+        case .locked: return "The keychain is locked. Unlock it in Keychain Access, or log out and back in."
+        case .noAnswer: return "The keychain didn’t respond within \(Int(Keychain.patience)) seconds."
         case .refused(let status):
-            return "The Mac's keychain refused \(name) (error \(status)). That happens when ResticBar was replaced and its keys weren't "
-                + "saved again. Run the installer once more, or type it anew in ResticBar's Settings."
+            return "ResticBar can’t access the repository \(what) in the keychain (error \(status)). Run the installer again, or enter it in "
+                + "ResticBar’s settings."
         }
     }
 }

@@ -64,7 +64,7 @@ private struct KeyRow: View {
     var body: some View {
         SettingRow(title) {
             if isSetUp {
-                SavedField(title: title, value: model.secretValues[secret] ?? "", prompt: "Paste it here", secret: "the \(name)") { text, done in
+                SavedField(title: title, value: model.secretValues[secret] ?? "", secret: "the \(name)") { text, done in
                     // Emptied: the saved one stands there again.
                     guard !text.trimmingCharacters(in: .whitespaces).isEmpty else {
                         model.refuse(at: .key(secret), nil)
@@ -78,7 +78,7 @@ private struct KeyRow: View {
                     model.refuse(at: .key(secret), nil)
                 }
             } else {
-                Input(title: title, text: $typed, prompt: "Paste it here", secret: "the \(name)")
+                Input(title: title, text: $typed, secret: "the \(name)")
                     .onReceive(NotificationCenter.default.publisher(for: SettingsWindow.isClosing)) { _ in typed = "" }
             }
         } below: {
@@ -226,11 +226,9 @@ private struct PushoverFields: View {
                 if problem == nil { (token, user) = ("", "") }
                 done(problem)
             }
-        }) {
-            if !isSetUp { Text("Fill in the fields below first.") }
-        }
+        }) {}
         Group {
-            KeyRow(model: model, service: .pushover, title: "Application's token", secret: .pushoverToken, name: "token", isSetUp: isSetUp, typed: $token)
+            KeyRow(model: model, service: .pushover, title: "API token", secret: .pushoverToken, name: "token", isSetUp: isSetUp, typed: $token)
             KeyRow(model: model, service: .pushover, title: "User key", secret: .pushoverUser, name: "user key", isSetUp: isSetUp, typed: $user)
         }
         .disabled(isSetUp && !isOn)

@@ -101,6 +101,16 @@ extension Settings {
 public enum SettingsState: Equatable {
     case wrong([String])
     case right(SettingsValues)
+
+    /// Whether the window takes this in the place of what it has. While it is closed it doesn't exchange its panes for what is wrong, or
+    /// the other way round: SwiftUI gives a toolbar that is made in a closed window no icons and no names, and leaves it so when
+    /// the window opens.
+    public func replaces(_ shown: SettingsState?, isOpen: Bool) -> Bool {
+        switch (self, shown) {
+        case (.right, .right), (.wrong, .wrong): return true
+        default: return isOpen
+        }
+    }
 }
 
 /// Reads the settings for the window, and changes them one thing at a time. Only the background program saves with it.
@@ -198,7 +208,7 @@ public struct SettingsEditor {
     func next(_ change: SettingsChange) -> Result<Next, Refused> {
         let saved = locations.preferences.read(SettingsReader.keys)
         guard !saved.isEmpty, case .ok(let now) = SettingsReader.check(saved, locations: locations, folders: .none) else {
-            return .failure(Refused("The settings are wrong. An installer has to save them again."))
+            return .failure(Refused("Settings error. Run the installer again."))
         }
         var next = Next(settings: saved, switchedOff: locations.preferences.read([Extra.switchedOff])[Extra.switchedOff] as? [String: Any] ?? [:])
         do {
@@ -229,7 +239,7 @@ public struct SettingsEditor {
     private func apply(_ change: SettingsChange, to next: inout Next, now: Settings) throws {
         func changeSet(_ name: String, _ body: (inout [String: Any]) -> Void) throws {
             guard var sets = next.settings["sets"] as? [[String: Any]], let index = sets.firstIndex(where: { $0["name"] as? String == name }) else {
-                throw Refused("This backup isn't in the settings any more.")
+                throw Refused("This backup no longer exists.")
             }
             body(&sets[index])
             next.settings["sets"] = sets
@@ -259,17 +269,17 @@ public struct SettingsEditor {
             try changeSet(set) { $0["skipCloudOnlyFiles"] = skip }
         case .schedule(let set, let entries):
             // A set without a schedule can be loaded anew as it is.
-            guard !entries.isEmpty || now.set(named: set)?.schedule.isEmpty == true else { throw Refused("Pick when it is backed up.") }
+            guard !entries.isEmpty || now.set(named: set)?.schedule.isEmpty == true else { throw Refused("Choose a schedule.") }
             try changeSet(set) { $0["schedule"] = entries.map(SettingsEditor.raw) }
         case .folders(let name, let folders):
-            guard var set = now.set(named: name) else { throw Refused("This backup isn't in the settings any more.") }
+            guard var set = now.set(named: name) else { throw Refused("This backup no longer exists.") }
             set.paths = try checked(folders: folders, for: name, now: now)
             try checkThatSomethingIsLeft(of: set.paths, title: set.title, lists: SettingsEditor.lists(of: now).filter { $0.sets.contains(name) })
             try changeSet(name) { $0["paths"] = set.paths.map(locations.shorten) }
         case .add(let title, let folders, let entries):
             let title = try checked(title: title)
             let folders = try checked(folders: folders, for: nil, now: now)
-            guard !entries.isEmpty else { throw Refused("Pick when it is backed up.") }
+            guard !entries.isEmpty else { throw Refused("Choose a schedule.") }
             let name = freeName(for: title, now: now)
             let list = locations.listFile(forSet: name)
             // What every backup has excluded this one has too.
@@ -280,14 +290,14 @@ public struct SettingsEditor {
                 "skipCloudOnlyFiles": true, "schedule": entries.map(SettingsEditor.raw)]]
             next.list = (list, "")
         case .remove(let name):
-            guard now.sets.count > 1 else { throw Refused("ResticBar needs one backup at least.") }
-            guard now.set(named: name) != nil else { throw Refused("This backup isn't in the settings any more.") }
+            guard now.sets.count > 1 else { throw Refused("At least one backup is required.") }
+            guard now.set(named: name) != nil else { throw Refused("This backup no longer exists.") }
             next.settings["sets"] = (next.settings["sets"] as? [[String: Any]] ?? []).filter { $0["name"] as? String != name }
         case .excluded(let name, let file, let removing, let adding):
-            guard let set = now.set(named: name) else { throw Refused("This backup isn't in the settings any more.") }
+            guard let set = now.set(named: name) else { throw Refused("This backup no longer exists.") }
             let list = SettingsEditor.lists(of: now).first { $0.file == file && $0.sets.contains(name) }
             let own = locations.listFile(forSet: name).path
-            guard list != nil || file == own else { throw Refused("This list isn't in the settings any more.") }
+            guard list != nil || file == own else { throw Refused("This list no longer exists.") }
             let problems = adding.compactMap { LeftOut.problem($0, sets: list.map { list in now.sets.filter { list.sets.contains($0.name) } } ?? [set]) }
             guard problems.isEmpty else { throw Refused(problems) }
             guard list != nil else {
@@ -298,7 +308,7 @@ public struct SettingsEditor {
             }
             // Never written over: what is in it would come into the next backup.
             guard let text = FileManager.default.contents(atPath: file).flatMap({ String(data: $0, encoding: .utf8) }) else {
-                throw Refused("The list \(locations.shorten(file)) can't be read, so it isn't changed.")
+                throw Refused("The list “\(locations.shorten(file))” can’t be read.")
             }
             next.list = (URL(fileURLWithPath: file), LeftOut.changed(text, removing: removing, adding: adding))
         case .healthchecks(let url, let checks):
@@ -326,7 +336,7 @@ public struct SettingsEditor {
             if service == .grafana { try checkNoSilenceIsOpen() }
             if on {
                 guard let value = next.settings[key].flatMap({ ($0 as? Bool) == false ? nil : $0 }) ?? next.switchedOff[key] ?? (service == .pushover ? true : nil) else {
-                    throw Refused("It isn't set up yet.")
+                    throw Refused("It isn’t set up yet.")
                 }
                 next.settings[key] = value
                 next.switchedOff[key] = nil
@@ -356,13 +366,13 @@ public struct SettingsEditor {
 
     private func checked(title: String) throws -> String {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { throw Refused("A backup needs a name.") }
+        guard !title.isEmpty else { throw Refused("Enter a name.") }
         return title
     }
 
     private func checkThatSomethingIsLeft(of folders: [String], title: String, lists: [SettingsValues.List]) throws {
         for line in lists.flatMap({ $0.entries }) where folders.contains(where: { LeftOut.leavesOutAll(of: $0, line) }) {
-            throw Refused("\(title)'s list excludes all of it: \(LeftOut.shown(line, home: locations.home.path))")
+            throw Refused("“\(LeftOut.shown(line, home: locations.home.path))” excludes everything in \(title).")
         }
     }
 
@@ -376,14 +386,14 @@ public struct SettingsEditor {
             if !saved.contains(folder) {
                 var isFolder: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else {
-                    throw Refused("There is no folder \(locations.shorten(path)).")
+                    throw Refused("The folder “\(locations.shorten(path))” can’t be found.")
                 }
             }
             if !paths.contains(path) { paths.append(path) }
         }
-        guard !paths.isEmpty else { throw Refused("A backup needs a folder.") }
+        guard !paths.isEmpty else { throw Refused("Add a folder.") }
         if let other = now.sets.first(where: { $0.name != name && Snapshots.normalised($0.paths) == Snapshots.normalised(paths) }) {
-            throw Refused("\(other.title) backs up the same already.")
+            throw Refused("\(other.title) already backs up these folders.")
         }
         return paths
     }
@@ -404,7 +414,7 @@ public struct SettingsEditor {
     private func checked(address: String) throws -> String {
         let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: address), url.scheme == "https", url.host != nil, url.query == nil, url.fragment == nil else {
-            throw Refused("The address has to start with https:// and can't have a ? or a # in it.")
+            throw Refused("Enter an address that starts with https:// and has no ? or #.")
         }
         return address
     }

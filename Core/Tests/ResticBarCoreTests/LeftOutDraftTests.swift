@@ -56,7 +56,7 @@ final class LeftOutDraftTests: XCTestCase {
         let second = draft.add("", to: draft.lists[0])
         XCTAssertNotEqual(first, second)
         XCTAssertEqual(draft.rows(in: draft.lists[0]).map { $0.id }, [0, 1, 2, second])
-        XCTAssertEqual(draft.problems, [second: "This entry is empty."])
+        XCTAssertEqual(draft.problems, [second: "Enter a pattern."])
         draft.change(second, to: "~/new")
         XCTAssertEqual(draft.changes, [.excluded(set: "home", list: shared, removing: [], adding: ["/data/alex/new"])])
         // Containers has no list of its own yet, and gets one.
@@ -67,8 +67,8 @@ final class LeftOutDraftTests: XCTestCase {
 
     func testAChosenFileOrFolder() {
         var draft = draft("containers")
-        XCTAssertEqual(draft.add(chosen: home + "/Music", to: draft.lists.last!).problem, "~/Music isn't in a folder of Containers.")
-        XCTAssertEqual(draft.add(chosen: home + "/Library/Containers", to: draft.lists.last!).problem, "~/Library/Containers isn't in a folder of Containers.")
+        XCTAssertEqual(draft.add(chosen: home + "/Music", to: draft.lists.last!).problem, "“~/Music” isn’t in a folder of Containers.")
+        XCTAssertEqual(draft.add(chosen: home + "/Library/Containers", to: draft.lists.last!).problem, "“~/Library/Containers” isn’t in a folder of Containers.")
         let added = draft.add(chosen: home + "/Library/Containers/a [1]", to: draft.lists.last!)
         XCTAssertNil(added.problem)
         XCTAssertEqual(draft.rows.first { $0.id == added.row }?.text, "~/Library/Containers/a \\[1]")
@@ -119,7 +119,7 @@ final class LeftOutDraftTests: XCTestCase {
         XCTAssertEqual(draft.problems, [:])
         XCTAssertEqual(draft.changes, [])
         draft.change(1, to: "~/Library/Containers")
-        XCTAssertEqual(draft.problems, [1: "This would exclude all of Containers."])
+        XCTAssertEqual(draft.problems, [1: "This excludes everything in Containers."])
         draft.change(1, to: "[")
         XCTAssertEqual(draft.problems.count, 1)
         draft.remove([1])

@@ -77,8 +77,8 @@ final class RestoreOfferTests: XCTestCase {
 
     func testACheckThatIsRefusedOrFailsCannotBeRestored() throws {
         var refused = try XCTUnwrap(offer())
-        refused.ended(.refused("nothing is restored into ~/Library"))
-        XCTAssertEqual(refused.check, .refused("nothing is restored into ~/Library"))
+        refused.ended(.refused("files can’t be restored to ~/Library"))
+        XCTAssertEqual(refused.check, .refused("files can’t be restored to ~/Library"))
         XCTAssertFalse(refused.canRestore(unfinished: false, running: false))
         var failed = try XCTUnwrap(offer())
         failed.ended(.locked)

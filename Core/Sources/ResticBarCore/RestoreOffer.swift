@@ -20,8 +20,8 @@ public struct RestoreOffer: Equatable {
         case failed(HelperAnswer.Problem)
     }
 
-    public static let runningLine = "A restore is running. This one can start when it has ended."
-    public static let unfinishedLine = "An earlier restore didn't finish. Finish it or dismiss it first."
+    public static let runningLine = "Another restore is in progress."
+    public static let unfinishedLine = "Resume or dismiss the unfinished restore first."
 
     /// `Restore “notes”`, or `Restore 3 Items`.
     public let title: String
@@ -58,8 +58,8 @@ public struct RestoreOffer: Equatable {
             title = "Restore “\(one)”"
             name = one
         } else {
-            title = "Restore \(items.count) Items"
-            name = "\(items.count) items"
+            title = "Restore \(items.count.formatted()) Items"
+            name = "\(items.count.formatted()) items"
         }
         backupTime = time
         let base = PathText.join(PathText.join(home, "Restored"), RestoreOffer.folderName(time: time, setTitle: setTitle, zone: zone))
@@ -97,7 +97,7 @@ public struct RestoreOffer: Equatable {
     public mutating func ended(_ answer: HelperAnswer) {
         switch answer {
         case .done:
-            if case .counting = check { check = .failed(HelperAnswer.Problem(title: "The check didn't say what would be restored.", words: "", canTryAgain: true)) }
+            if case .counting = check { check = .failed(HelperAnswer.Problem(title: "The files to restore couldn’t be counted.", words: "", canTryAgain: true)) }
         case .refused(let why): check = .refused(why)
         case .stopped: break
         default:
@@ -117,7 +117,7 @@ public struct RestoreOffer: Equatable {
         return "\(RestoreOffer.files(files)), \(TimeText.size(bytes)), from the backup of \(TimeText.full(backupTime, calendar: calendar, locale: locale))"
     }
 
-    static func files(_ count: Int) -> String { count == 1 ? "1 file" : "\(count) files" }
+    static func files(_ count: Int) -> String { count == 1 ? "1 file" : "\(count.formatted()) files" }
 
     /// Why the helper leaves something alone, in the window's words.
     public static func words(why: String?) -> String {

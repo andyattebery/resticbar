@@ -3,34 +3,34 @@ import Foundation
 /// The helper's commands other than `run` and `jobs`. Each returns what the helper exits with.
 public enum Commands {
     public static let usage = """
-        resticbar-helper run <set>            one backup of one set; this is what launchd starts
-        resticbar-helper restic <arguments…>  restic with the repository and the password from the settings
+        resticbar-helper run <set>            backs up one set (run by launchd)
+        resticbar-helper restic <arguments…>  runs restic with the repository and its password
         resticbar-helper snapshots            lists the backups as JSON, and refreshes state/repository.json
-        resticbar-helper jobs write           writes one launchd job file for each set, from the settings
+        resticbar-helper jobs write           writes a launchd job file for each set
         resticbar-helper jobs load            loads the job files into launchd
-        resticbar-helper jobs unload          unloads them
-        resticbar-helper jobs status          for each job: its file, whether it is loaded, and what macOS says
-        resticbar-helper settings check       checks the settings on its input, as JSON, and saves nothing
-        resticbar-helper settings write       checks the settings on its input, as JSON, and saves them
-        resticbar-helper settings change      makes one change to the saved settings, as JSON on its input. For the settings window
-        resticbar-helper settings changes     what was changed since an installer saved the settings, as JSON
-        resticbar-helper secrets write        saves the passwords and keys on its input, as JSON, in the keychain
-        resticbar-helper secrets set          saves one or more of the services' keys on its input. For the settings window
-        resticbar-helper secrets status       which of the passwords and keys the keychain gives
-        resticbar-helper secrets show         the passwords and keys, as JSON. For the settings window: only the app gets an answer
-        resticbar-helper repository set       tries an address, a password or a host name on its input, and saves them. For the settings window
-        resticbar-helper sizes                measures the entries on its input, as a JSON list. For the settings window
-        resticbar-helper check-settings       says what is wrong with the saved settings, and which key the keychain doesn't give
+        resticbar-helper jobs unload          unloads the jobs from launchd
+        resticbar-helper jobs status          shows each job's file, whether it is loaded, and its state in macOS
+        resticbar-helper settings check       checks settings read from input, as JSON, and saves nothing
+        resticbar-helper settings write       checks settings read from input, as JSON, and saves them
+        resticbar-helper settings change      makes one change read from input, as JSON (for the settings window)
+        resticbar-helper settings changes     prints, as JSON, what was changed since an installer saved the settings
+        resticbar-helper secrets write        saves passwords and keys read from input, as JSON, in the keychain
+        resticbar-helper secrets set          saves services' keys read from input (for the settings window)
+        resticbar-helper secrets status       lists which passwords and keys can be read
+        resticbar-helper secrets show         prints the passwords and keys, as JSON (for the app alone)
+        resticbar-helper repository set       tries and saves an address, password or host name read from input (for the settings window)
+        resticbar-helper sizes                measures the items read from input, as a JSON list (for the settings window)
+        resticbar-helper check-settings       checks the saved settings, and that their keys can be read
         resticbar-helper checks               asks Healthchecks for the server's checks, and prints them as JSON
         resticbar-helper silence              one round of work on the silence of a pause
-        resticbar-helper list <backup> <path>…       what is in these folders of a backup
-        resticbar-helper search <text> <backup>…     what has the text in its name, several backups at once
+        resticbar-helper list <backup> <path>…       lists these folders of a backup
+        resticbar-helper search <text> <backup>…     finds files by name in one or more backups
         resticbar-helper fetch <backup> <file> <size> <target>
-                                              one file's content into a new file
-        resticbar-helper restore check        says what the restore on its input, as JSON, would do
-        resticbar-helper restore write        does the restore on its input, as JSON
-        resticbar-helper restore look         says what is in the folder of the unfinished restore on its input, as JSON
-        resticbar-helper version
+                                              writes one file's content to a new file
+        resticbar-helper restore check        previews the restore read from input, as JSON
+        resticbar-helper restore write        runs the restore read from input, as JSON
+        resticbar-helper restore look         shows what is in the folder of the unfinished restore read from input, as JSON
+        resticbar-helper version              prints the version
         """
 
     public static func version() -> String {
@@ -175,7 +175,7 @@ public enum Commands {
         case .exit(let code):
             return code
         case .signal(let signal):
-            say("restic was ended by signal \(signal)")
+            say("restic was terminated by signal \(signal)")
             return 1
         case .notStarted(let why):
             say("restic could not be started: \(why)")

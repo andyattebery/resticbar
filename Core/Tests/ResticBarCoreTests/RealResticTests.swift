@@ -71,7 +71,7 @@ final class RealResticTests: XCTestCase {
             })
             XCTAssertEqual(stored, Set(files.map { LeftOut.onDisk(data + "/" + $0) }.filter { !LeftOut.matches(entry, path: $0) }), entry)
             // Refused for that, and only for that: what empties a backup, not what leaves a part.
-            XCTAssertEqual(LeftOut.problem(entry, sets: [set]) == "This would exclude all of Home.", stored.isEmpty, entry)
+            XCTAssertEqual(LeftOut.problem(entry, sets: [set]) == "This excludes everything in Home.", stored.isEmpty, entry)
         }
         XCTAssertGreaterThan(asked, 8)
     }

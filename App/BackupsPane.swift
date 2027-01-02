@@ -67,17 +67,17 @@ struct BackupsPane: View {
 
     private func removalText(_ set: SavedSettings.BackupSet) -> String {
         let folders = set.paths.map { $0 == Surroundings.locations.home.path ? "your home folder" : folderName($0) }.formatted(.list(type: .and))
-        var text = "ResticBar stops backing up \(folders). Backups that exist stay in the repository."
+        var text = "\(folders.prefix(1).uppercased() + folders.dropFirst()) will no longer be backed up. Existing backups will not be deleted."
         let others = SettingsEditor.setsThatLeaveOut(set.name, in: values)
-        if !others.isEmpty { text += "\n\n\(others.formatted(.list(type: .and))) \(others.count == 1 ? "excludes" : "exclude") this, so nothing backs it up any more." }
+        if !others.isEmpty { text += "\n\n\(others.formatted(.list(type: .and))) \(others.count == 1 ? "excludes" : "exclude") this folder, so it won’t be backed up at all." }
         return text
     }
 
     private func form(_ set: SavedSettings.BackupSet) -> some View {
         Form {
             Section {
-                SettingRow("Name in the menu") {
-                    SavedField(title: "Name in the menu", value: set.title, putsBack: true) { text, done in
+                SettingRow("Name") {
+                    SavedField(title: "Name", value: set.title, putsBack: true) { text, done in
                         model.change(.title(set: set.name, title: text), at: .title(set.name)) { done($0 == nil) }
                     } onSame: {
                         model.refuse(at: .title(set.name), nil)
@@ -99,31 +99,31 @@ struct BackupsPane: View {
                         Button("Try Again") { model.change(.schedule(set: set.name, entries: set.schedule), at: .schedule(set.name)) }
                             .disabled(isBusy || model.saving.contains(.schedule(set.name)))
                     } label: {
-                        Problem(text: "macOS doesn't have this schedule yet.")
+                        Problem(text: "Schedule not applied")
                         Refused(model.refused[.schedule(set.name)])
                     }
                 }
                 SettingRow("Excluded") {
                     let count = values.lists(of: set.name).reduce(0) { $0 + $1.entries.count }
-                    Text(count == 0 ? "Nothing" : count == 1 ? "1 entry" : "\(count) entries")
+                    Text(count == 0 ? "None" : count == 1 ? "1 item" : "\(count.formatted()) items")
                     ChangeButton(what: "Change what is excluded from \(set.title)") { sheet = .leftOut(set.name) }
                 }
-                SavedToggle(title: "Skip files that are only in iCloud", isOn: set.skipCloudOnlyFiles) { on, done in
+                SavedToggle(title: "Skip files not downloaded from iCloud", isOn: set.skipCloudOnlyFiles) { on, done in
                     model.change(.skipCloudOnlyFiles(set: set.name, skip: on), at: .skip(set.name)) { _ in done() }
                 } below: {
                     Refused(model.refused[.skip(set.name)])
                 }
                 // What its last run couldn't read and nobody can change: only said here, and only when there is any.
                 if let files = status.menu.applesOwnLines.first(where: { $0.set == set.name }) {
-                    SettingRow("Couldn't be read") {
+                    SettingRow("Skipped") {
                         Text(files.text)
-                        ChangeButton(title: "Show…", what: "Show the files that couldn't be read in \(set.title)") {
+                        ChangeButton(title: "Details…", what: "Show the files skipped in \(set.title)") {
                             status.detailID = files.id
                             AppWindow.details.open(with: openWindow)
                         }
                     }
                 }
-                if let why = model.refused[.removed(set.name)] { Problem(text: "\(set.title) wasn't removed. \(why)") }
+                if let why = model.refused[.removed(set.name)] { Problem(text: "\(set.title) couldn’t be removed. \(why)") }
                 if isBusy { BusyRow() }
             }
         }
