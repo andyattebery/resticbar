@@ -41,7 +41,7 @@ public struct RestoreRecord: Codable, Equatable {
         return nil
     }
 
-    /// "Leave Unfinished": removes the record and nothing else. While a restore holds the lock it does nothing.
+    /// "Dismiss", for a restore that didn't finish: removes the record and nothing else. While a restore holds the lock it does nothing.
     /// True when no record is left.
     @discardableResult
     public static func leave(store: StateStore) -> Bool {

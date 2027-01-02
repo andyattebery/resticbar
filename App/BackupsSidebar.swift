@@ -128,10 +128,13 @@ struct RestorePanel: View {
                         .accessibilityHint("Shows the restore")
                     }
                     if screen.toolbar.contains(.cancel) {
-                        Button { model.cancelRestore() } label: { Label("Cancel Restore", systemImage: Symbols.stop) }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .help("Cancel Restore")
+                        Button { model.cancelRestore() } label: {
+                            // As much to click on as the smallest control of the Mac has.
+                            Label(BackupsFlow.PageAction.cancel.title, systemImage: Symbols.stopInACircle).frame(width: 20, height: 20).contentShape(Rectangle())
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help(BackupsFlow.PageAction.cancel.title)
                     } else if screen.asksForAChoice {
                         // It waits for a choice: a warning sign says so.
                         Image(systemName: Symbols.warning).foregroundStyle(.orange).accessibilityHidden(true)

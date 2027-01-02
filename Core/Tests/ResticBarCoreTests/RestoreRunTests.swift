@@ -672,7 +672,7 @@ final class RestoreRunTests: XCTestCase {
             try prepare()
             XCTAssertEqual(try restore(["/notes"], at: folder), code, what)
             XCTAssertEqual(record?.place, folder, what)
-            // "Leave Unfinished" removes the record and nothing else.
+            // "Dismiss" removes the record and nothing else.
             let before = tree(folder)
             XCTAssertFalse(before.isEmpty, what)
             XCTAssertTrue(RestoreRecord.leave(store: home.store), what)

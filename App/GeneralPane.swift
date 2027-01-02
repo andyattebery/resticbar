@@ -84,7 +84,7 @@ private struct RepositorySection: View {
             Input(title: "Host name", text: draft.host)
         } below: {
             if draft.wrappedValue.hostChanged {
-                Text("This starts a history of its own: the next backup reads every file again, and earlier ones leave the list in “Backups…”.")
+                Text("This starts a history of its own: the next backup reads every file again, and earlier ones leave the list in “Backups”.")
             }
         }
     }

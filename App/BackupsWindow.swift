@@ -41,18 +41,7 @@ struct BackupsWindow: View {
                     if model.showsReport {
                         ToolbarItemGroup(placement: .primaryAction) {
                             ForEach(screen.toolbar, id: \.self) { action in
-                                switch action {
-                                case .cancel:
-                                    Button { model.cancelRestore() } label: { Label("Cancel Restore", systemImage: Symbols.stop) }.help("Cancel Restore")
-                                case .leave:
-                                    Button { model.leaveUnfinished() } label: { Label("Leave Unfinished", systemImage: Symbols.dismiss) }.help("Leave Unfinished")
-                                case .finish:
-                                    Button { model.finishRestore() } label: { Label("Finish Restore", systemImage: Symbols.finish) }.help("Finish Restore")
-                                case .showInFinder:
-                                    Button { model.showInFinder() } label: { Label("Show in Finder", systemImage: Symbols.folder) }.help("Show in Finder")
-                                case .dismiss:
-                                    Button { model.dismissRestore() } label: { Label("Dismiss", systemImage: Symbols.dismiss) }.help("Dismiss")
-                                }
+                                Button { model.act(action) } label: { Label(action.title, systemImage: action.symbol) }.help(action.title)
                             }
                         }
                     } else {
@@ -104,6 +93,13 @@ struct BackupsWindow: View {
         .alert(model.activity?.cancelQuestion.title ?? "", isPresented: $model.asksToCancel, presenting: model.activity?.cancelQuestion) { question in
             Button(question.keep, role: .cancel) {}
             Button(question.stop) { model.stopTheRestore() }
+        } message: { question in
+            Text(question.text)
+        }
+        .alert(model.dismissQuestion?.title ?? "", isPresented: Binding(get: { model.dismissQuestion != nil }, set: { if !$0 { model.dismissQuestion = nil } }),
+               presenting: model.dismissQuestion) { question in
+            Button(question.keep, role: .cancel) {}
+            Button(question.stop) { model.dismissTheRestore() }
         } message: { question in
             Text(question.text)
         }
@@ -339,7 +335,8 @@ struct AsHighAsThereIsRoom<Content: View>: View {
 
 /// Gives the window a name under which AppKit keeps its frame: SwiftUI's own memory of it ends with the app, since the app
 /// keeps macOS from opening its windows again at a start.
-/// It also says when the window becomes the key window and when it stops being it: the menu commands are for it alone.
+/// It also says when the window becomes the key window and when it stops being it: the menu commands are for it alone. And it keeps the
+/// search field's text readable when the Mac turns dark or light.
 private struct WindowFrame: NSViewRepresentable {
     let name: String
     let onKey: (Bool) -> Void
@@ -374,6 +371,25 @@ private struct WindowFrame: NSViewRepresentable {
                 observers.append(NotificationCenter.default.addObserver(forName: notification, object: window, queue: .main) { [onKey] _ in onKey(isKey) })
             }
             onKey(window.isKeyWindow)
+        }
+
+        /// SwiftUI writes the search field's text in a fixed colour, that of the look the Mac had when it was typed: black letters stay
+        /// black when the Mac turns dark. Once more in the colour of the new look, after SwiftUI's own share.
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            DispatchQueue.main.async { [weak self] in self?.colourTheSearchField() }
+        }
+
+        private func colourTheSearchField() {
+            func find(_ view: NSView) -> NSSearchField? { (view as? NSSearchField) ?? view.subviews.lazy.compactMap(find).first }
+            // While somebody types, the field's editor draws the text, and in the right colour.
+            guard let field = window?.toolbar?.items.lazy.compactMap({ ($0 as? NSSearchToolbarItem)?.searchField ?? $0.view.flatMap(find) }).first,
+                  field.currentEditor() == nil, field.attributedStringValue.length > 0 else { return }
+            var colour = NSColor.controlTextColor
+            effectiveAppearance.performAsCurrentDrawingAppearance { colour = colour.usingColorSpace(.extendedSRGB) ?? colour }
+            let text = NSMutableAttributedString(attributedString: field.attributedStringValue)
+            text.addAttribute(.foregroundColor, value: colour, range: NSRange(location: 0, length: text.length))
+            field.attributedStringValue = text
         }
     }
 }

@@ -17,6 +17,7 @@ struct FolderList: View {
                     .listStyle(.bordered)
                     .asHighAsItsRowsInASheet(folders.count)
                     .accessibilityLabel("Folders")
+                    .dropDestination(for: URL.self) { urls, _ in add(urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }) }
                     .onChange(of: folders) { old, new in if new.count > old.count, let last = new.last { scroller.scrollTo(last) } }
             }
             ListButtons(canRemove: !selection.isEmpty, removeWhat: "Remove the folder", remove: {
@@ -27,13 +28,19 @@ struct FolderList: View {
             }
         }
         .fileImporter(isPresented: $picks, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            let new = urls.map { $0.path }.filter { !folders.contains($0) }
-            folders += new
-            selection = Set(new)
+            if case .success(let urls) = result { add(urls) }
         }
         .fileDialogBrowserOptions(.includeHiddenFiles)
         .fileDialogConfirmationLabel("Add")
+    }
+
+    /// Chosen behind the +, or dragged into the list. It says whether any of them is new.
+    @discardableResult private func add(_ urls: [URL]) -> Bool {
+        let new = urls.map { $0.path }.filter { !folders.contains($0) }
+        guard !new.isEmpty else { return false }
+        folders += new
+        selection = Set(new)
+        return true
     }
 }
 
@@ -321,6 +328,10 @@ private struct ExcludedList: View {
                 .asHighAsItsRowsInASheet(rows.count, withAProblem: rows.filter { problem(of: $0) != nil }.count, headings: true)
                 .accessibilityLabel(title)
                 .onDeleteCommand { remove() }
+                .dropDestination(for: URL.self) { urls, _ in
+                    for url in urls where url.isFileURL { choose(url.path) }
+                    return urls.contains { $0.isFileURL }
+                }
                 .onChange(of: selection) { _, new in if new.count == 1, let id = new.first { scroller.scrollTo(id) } }
                 .onChange(of: sorting, initial: true) {
                     edited = nil

@@ -375,6 +375,8 @@ public struct FolderBrowser {
         gaveUp = nil
         let before = showsResults ? FolderBrowser.results : shown
         let hadTarget = target != nil
+        // As in Finder: whoever goes to a folder above has the one they came from selected there. Another backup is no such move.
+        let wayBack = showsResults || !hadTarget || pending.move == .flip ? nil : FolderBrowser.row(leadingTo: shown, in: folder)
         // A folder of another backup that a result leads to is no flip: nobody has selected anything in it yet.
         let keepsSelection = pending.selecting.isEmpty && (pending.move != .go || target?.backup == pending.target.backup)
         target = pending.target
@@ -414,8 +416,13 @@ public struct FolderBrowser {
         // Kept where this backup has them. A folder that hasn't been read yet stays opened: its triangle asks for it.
         opened = opened.filter { !absent.contains(FolderBrowser.key(backup, $0)) && PathText.isWithin($0, pending.target.root) }
         let there = Set(rows.map { $0.id })
-        selection = (keepsSelection ? selection : pending.selecting).filter(there.contains)
-        if !pending.selecting.isEmpty { revealed += 1 }
+        selection = (wayBack.map { [$0] } ?? (keepsSelection ? selection : pending.selecting)).filter(there.contains)
+        if !pending.selecting.isEmpty || wayBack != nil { revealed += 1 }
+    }
+
+    /// What is directly in a folder and holds another one further down, or is that one. nil where the other isn't below it.
+    private static func row(leadingTo below: String, in folder: String) -> String? {
+        PathText.relative(below, to: folder).flatMap { PathText.parts($0).first }.map { PathText.join(folder, $0) }
     }
 
     private func name(of folder: String) -> String {

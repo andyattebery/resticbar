@@ -180,9 +180,9 @@ public struct RestoreActivity: Equatable {
     public struct Question: Equatable {
         public var title: String
         public var text: String
-        /// The button that goes on with the restore.
+        /// The button that changes nothing.
         public var keep: String
-        /// The button that stops it.
+        /// The button that does what the title asks about.
         public var stop: String
     }
 

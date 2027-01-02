@@ -48,16 +48,6 @@ struct MenuView: View {
         case .none:
             EmptyView()
         }
-        if let restore = menu.restoreLine {
-            Button(restore.title) { AppWindow.backups.open(with: openWindow) }
-            if case .running = restore {
-                // Once files are being written, the window asks first.
-                Button("Cancel Restore") {
-                    // By what the restore does now, not by what this menu was drawn with.
-                    if model.backups.cancelRestore() { AppWindow.backups.open(with: openWindow) }
-                }
-            }
-        }
         Divider()
 
         // The backups there are.
@@ -67,7 +57,18 @@ struct MenuView: View {
             Text("Last Backup").font(.subheadline.bold())
             ForEach(menu.setLines) { Text($0.text) }
         }
-        Button("Backups…") { AppWindow.backups.open(with: openWindow) }
+        // Without "…", as it asks for nothing more. Time Machine's own item for its window has none either.
+        Button("Backups") { AppWindow.backups.open(with: openWindow) }
+        if let restore = menu.restoreLine {
+            Button(restore.title) { show(restore) }
+            if case .running = restore {
+                // Once files are being written, the window asks first.
+                Button("Cancel Restore") {
+                    // By what the restore does now, not by what this menu was drawn with.
+                    if model.backups.cancelRestore() { show(restore) }
+                }
+            }
+        }
         Divider()
 
         // No problem, and still something to look at. On most days there is none of it.
@@ -85,7 +86,13 @@ struct MenuView: View {
         Button("About ResticBar") { AppWindow.openAbout() }
         // The app's own menu has the same keys, but that is only there while a window is open.
         Button("Settings…") { openTheSettings() }.keyboardShortcut(",")
-        Button("Quit ResticBar") { NSApp.terminate(nil) }
+        Button("Quit ResticBar") { NSApp.terminate(nil) }.keyboardShortcut("q")
+    }
+
+    /// The window at the restore that the line is about. A record that can't be read has no page: its notice stands above the folders.
+    private func show(_ restore: MenuState.RestoreLine) {
+        AppWindow.backups.open(with: openWindow)
+        if restore != .unreadableRecord { model.backups.showReport() }
     }
 
     private func openTheSettings(at set: String? = nil) {

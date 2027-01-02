@@ -488,6 +488,39 @@ final class BackupsFlowTests: XCTestCase {
         XCTAssertTrue(flow.showsReport)
     }
 
+    /// What can be done with the restore is in the menu too, with the window in front and whether its page shows or not.
+    func testTheRestoresCommandsAreThoseOfItsPage() {
+        var flow = opened()
+        XCTAssertEqual(flow.menu(isFront: true).restoreActions, [])
+        for actions: [BackupsFlow.PageAction] in [[.cancel], [.finish, .dismiss], [.showInFinder, .dismiss], [.dismiss]] {
+            XCTAssertEqual(flow.menu(isFront: true, actions: actions).restoreActions, actions)
+            XCTAssertEqual(flow.menu(isFront: false, actions: actions).restoreActions, [], "another window is in front")
+            flow.showsReport = true
+            XCTAssertEqual(flow.menu(isFront: true, actions: actions).restoreActions, actions)
+            flow.showsReport = false
+        }
+    }
+
+    /// "Open" does what a double-click on the one selected row does.
+    func testWhatOpenTakes() {
+        var flow = opened()
+        XCTAssertNil(flow.openTarget, "nothing is selected")
+        XCTAssertFalse(flow.menu(isFront: true).open)
+        flow.select([home + "/sub"])
+        XCTAssertEqual(flow.openTarget, .folder(home + "/sub"))
+        XCTAssertTrue(flow.menu(isFront: true).open)
+        XCTAssertFalse(flow.menu(isFront: false).open)
+        XCTAssertFalse(flow.menu(isFront: false, isLooking: true, isOpen: true).open)
+        flow.select([home + "/a.txt"])
+        XCTAssertEqual(flow.openTarget, .file)
+        flow.select([home + "/a.txt", home + "/sub"])
+        XCTAssertNil(flow.openTarget, "two rows")
+        flow.select([home + "/sub"])
+        flow.showsReport = true
+        XCTAssertNil(flow.openTarget, "a restore's page")
+        XCTAssertFalse(flow.menu(isFront: true).open)
+    }
+
     func testTheRowThatShowsAsPickedFollowsItsDay() {
         // Two backups on one day: the newest and an older one.
         let early = "ffffffff66"
@@ -526,6 +559,8 @@ final class BackupsFlowTests: XCTestCase {
         XCTAssertEqual(flow.goBack(), .shown)
         var back = top
         back.forward = true
+        // The folder that was left is selected, and opens again.
+        back.open = true
         XCTAssertEqual(flow.menu(isFront: true), back)
         // Before a list there is only Reload.
         var none = BackupsFlow.Menu()

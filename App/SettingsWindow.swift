@@ -471,7 +471,8 @@ struct Input: View {
             .focused($isTypedInto)
             if let secret {
                 let what = (isShown ? "Hide " : "Show ") + secret
-                Button(action: swap) { Image(systemName: isShown ? Symbols.hide : Symbols.show).frame(width: 18) }
+                // As much to click on as the smallest control of the Mac has.
+                Button(action: swap) { Image(systemName: isShown ? Symbols.hide : Symbols.show).frame(width: 20, height: 20).contentShape(Rectangle()) }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(what)
                     .help(what)

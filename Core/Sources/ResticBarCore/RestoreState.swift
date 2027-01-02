@@ -20,9 +20,9 @@ public enum RestoreState: Equatable {
     case didNotStart(RestoreActivity)
     /// Its record stands: it didn't finish. `ranHere` is the restore as this start of the app ran it, when it did.
     case unfinished(RestoreRecord, ranHere: RestoreActivity?)
-    /// The same, after "Finish Restore" was refused: only "Leave Unfinished" is left.
+    /// The same, after "Finish Restore" was refused: it can only be dismissed.
     case cannotBeFinished(RestoreRecord, why: String, ranHere: RestoreActivity?)
-    /// It ended badly and has no record any more, as after "Leave Unfinished": the last restore, to be dismissed.
+    /// It ended badly and has no record: the last restore, to be dismissed.
     case endedBadly(RestoreActivity)
 
     /// Which state it is. `activity` is the restore that this start of the app ran, running or over, `record` that of the
@@ -54,6 +54,15 @@ extension RestoreState {
         case .unfinished(_, let ranHere), .cannotBeFinished(_, _, let ranHere): return ranHere?.report == nil
         default: return false
         }
+    }
+
+    /// What "Dismiss" asks first: only of a restore that could still be finished, since that is what is lost with its record.
+    public func dismissQuestion(home: String) -> RestoreActivity.Question? {
+        guard case .unfinished(let record, _) = self else { return nil }
+        let name = record.items.count == 1 ? "“\(RestoreNotice.name(record))”" : RestoreNotice.name(record)
+        return RestoreActivity.Question(title: "Dismiss the unfinished restore of \(name)?",
+                                        text: "It can't be finished afterwards. The files restored so far stay in \(PathText.shortened(record.place, home: home)).",
+                                        keep: "Cancel", stop: "Dismiss")
     }
 }
 
@@ -93,7 +102,7 @@ public struct RestoreScreen: Equatable {
 
 extension RestoreState {
     static let runningTooltip = "A restore is running"
-    static let unfinishedTooltip = "A restore didn't finish: finish or leave it first"
+    static let unfinishedTooltip = "A restore didn't finish: finish or dismiss it first"
 
     /// What the window shows in this state. `source` is the backup that the restore is from, in words. There is no
     /// `default` here, so that a new state doesn't compile until each part of the window has its answer.
@@ -135,9 +144,9 @@ extension RestoreState {
         case .didNotStart(let activity):
             return ran(activity, toolbar: [.dismiss])
         case .unfinished(let record, let ranHere):
-            return recorded(record, refused: nil, ranHere: ranHere, toolbar: [.finish, .leave])
+            return recorded(record, refused: nil, ranHere: ranHere, toolbar: [.finish, .dismiss])
         case .cannotBeFinished(let record, let why, let ranHere):
-            return recorded(record, refused: why, ranHere: ranHere, toolbar: [.leave])
+            return recorded(record, refused: why, ranHere: ranHere, toolbar: [.dismiss])
         case .endedBadly(let activity):
             return ran(activity, toolbar: [.dismiss])
         }

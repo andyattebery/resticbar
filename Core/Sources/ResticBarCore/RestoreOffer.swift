@@ -21,7 +21,7 @@ public struct RestoreOffer: Equatable {
     }
 
     public static let runningLine = "A restore is running. This one can start when it has ended."
-    public static let unfinishedLine = "An earlier restore didn't finish. Finish it or leave it unfinished first."
+    public static let unfinishedLine = "An earlier restore didn't finish. Finish it or dismiss it first."
 
     /// `Restore “notes”`, or `Restore 3 Items`.
     public let title: String

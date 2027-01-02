@@ -93,6 +93,8 @@ struct FolderTable: NSViewRepresentable {
             outline.copyText = { [weak self] in self?.selectedPaths.sorted().joined(separator: "\n") ?? "" }
             outline.onCancel = { [weak model] in model?.escape() }
             outline.onSpace = { [weak model] in model?.look() }
+            outline.onOpen = { [weak model] in model?.openSelection() }
+            outline.onLook = { [weak self] in self?.lookAt(row: $0) ?? false }
             // The other list, or this one again, comes in its place.
             outline.onLeavingWithTheKeyboard = { [weak model] in DispatchQueue.main.async { model?.giveTheListTheKeyboard() } }
             // AppKit keeps the widths under this name, in the app's preferences. The sort order is the model's.
@@ -304,6 +306,24 @@ struct FolderTable: NSViewRepresentable {
             if list == .folders { model.select(paths) } else { model.selectResults(paths) }
         }
 
+        /// What typing goes by: the names alone, as in Finder. By itself AppKit takes the words of every column, and "m" finds "Missing".
+        func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
+            tableColumn?.identifier.rawValue == FolderBrowser.Column.name.rawValue ? (item as? Node)?.item.name : nil
+        }
+
+        /// A double-click on the line between two headings makes the column as wide as its longest value.
+        func outlineView(_ outlineView: NSOutlineView, sizeToFitWidthOfColumn index: Int) -> CGFloat {
+            let made = outline.tableColumns[index]
+            guard let column = FolderBrowser.Column(rawValue: made.identifier.rawValue) else { return made.width }
+            let isName = column == .name
+            // The picture before a name, and before that the room for a triangle, which grows with each folder that is opened in place.
+            let first = isName && outline.numberOfRows > 0 ? outline.frameOfCell(atColumn: index, row: 0).minX - outline.rect(ofColumn: index).minX : 0
+            let texts = (0..<outline.numberOfRows).compactMap { row in
+                (outline.item(atRow: row) as? Node).map { (text($0.item, column), isName ? first + CGFloat(outline.level(forRow: row)) * outline.indentationPerLevel : 0) }
+            }
+            return FinderList.width(for: texts, beside: isName ? 26 : 4, heading: made.title)
+        }
+
         /// As in Finder, "Name" stays the first.
         func outlineView(_ outlineView: NSOutlineView, shouldReorderColumn column: Int, toColumn target: Int) -> Bool { column != 0 && target != 0 }
 
@@ -321,7 +341,15 @@ struct FolderTable: NSViewRepresentable {
             if list == .folders { model.go(to: node.item.path) } else { model.openResult(node.item.path) }
         }
 
-        /// A right-click: what the toolbar and the File menu have, for the row under the pointer or the selection it is part of.
+        /// A firm press on a file: Quick Look for it, and it is the one that is selected then.
+        private func lookAt(row: Int) -> Bool {
+            guard let node = outline.item(atRow: row) as? Node, node.item.kind == .file else { return false }
+            outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            model.lookAt()
+            return true
+        }
+
+        /// A right-click: what the toolbar and the menus have, for the row under the pointer or the selection it is part of.
         /// Only what can be done with it.
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
@@ -337,9 +365,13 @@ struct FolderTable: NSViewRepresentable {
                 item.target = self
                 menu.addItem(item)
             }
+            // Of a file "Quick Look" says the same.
+            if case .folder? = flow.openTarget { add("Open", #selector(openClicked(_:))) }
             closesQuickLook = flow.lookTarget != nil && flow.lookTarget == model.shownInQuickLook
             if flow.lookTarget != nil { add(BackupsFlow.lookTitle(closes: closesQuickLook), #selector(lookClicked(_:))) }
             if flow.canShowEnclosing { add("Show in Enclosing Folder", #selector(enclosingClicked(_:))) }
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            add("Copy", #selector(copyClicked(_:)))
             if flow.canStartRestore(blocked: model.screen(now: Date()).blocksRestore != nil) { add("Restore…", #selector(restoreClicked(_:))) }
         }
 
@@ -358,6 +390,8 @@ struct FolderTable: NSViewRepresentable {
             guard selectWhatTheMenuWasOn() else { return }
             if !closesQuickLook { model.lookAt() } else if model.shownInQuickLook != nil { model.look() }
         }
+        @objc private func openClicked(_ sender: Any?) { if selectWhatTheMenuWasOn() { model.openSelection() } }
+        @objc private func copyClicked(_ sender: Any?) { if selectWhatTheMenuWasOn() { outline.copy(nil) } }
         @objc private func enclosingClicked(_ sender: Any?) { if selectWhatTheMenuWasOn() { model.showEnclosing() } }
         @objc private func restoreClicked(_ sender: Any?) { if selectWhatTheMenuWasOn() { model.offerRestore() } }
     }

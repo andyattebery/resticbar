@@ -714,6 +714,17 @@ public struct BackupsFlow {
         return QuickLookFile(backup: backup.id, path: one.path, size: one.size ?? 0)
     }
 
+    /// What "Open" does, as a double-click on the one row that is selected: it shows a folder, and a file in Quick Look.
+    public enum OpenTarget: Equatable { case folder(String), file }
+
+    public var openTarget: OpenTarget? {
+        guard !showsReport else { return nil }
+        let one = browser.showsResults ? (selected.count == 1 ? selected.first : nil)
+            : browser.selection.count == 1 ? browser.selection.first.flatMap(browser.item) : nil
+        if let one, one.isFolder { return .folder(one.path) }
+        return lookTarget == nil ? nil : .file
+    }
+
     public var isFetching: Bool { fetch.map { $0.problem == nil } ?? false }
 
     /// The space bar, the eye and Command-Y: Quick Look opens for the selected file, and an open one closes, whatever is selected.
@@ -805,8 +816,28 @@ public struct BackupsFlow {
     /// Whether the restore's page stands in the folders' place: it is asked for, and there is a restore.
     public func showsPage(hasRestore: Bool) -> Bool { showsReport && hasRestore }
 
-    /// What the restore's page has in the toolbar, in this order.
-    public enum PageAction: Equatable { case cancel, finish, leave, showInFinder, dismiss }
+    /// What can be done with a restore, in the toolbar of its page and in the menu "Restore", with one name and one picture for both.
+    public enum PageAction: Equatable, CaseIterable {
+        case cancel, finish, showInFinder, dismiss
+
+        public var title: String {
+            switch self {
+            case .cancel: return "Cancel Restore"
+            case .finish: return "Finish Restore"
+            case .showInFinder: return "Show in Finder"
+            case .dismiss: return "Dismiss"
+            }
+        }
+
+        public var symbol: String {
+            switch self {
+            case .cancel: return Symbols.stop
+            case .finish: return Symbols.finish
+            case .showInFinder: return Symbols.folder
+            case .dismiss: return Symbols.dismiss
+            }
+        }
+    }
 
     /// "Restore…" can be chosen: there is something to restore, and no other restore is in the way (`RestoreScreen.blocksRestore`).
     public func canStartRestore(blocked: Bool) -> Bool { canOfferRestore && !blocked }
@@ -846,6 +877,8 @@ public struct BackupsFlow {
 
     /// Which of the window's menu commands can be chosen. None while another window is in front.
     public struct Menu: Equatable {
+        /// "Open": one row is selected, a folder or a file that Quick Look takes.
+        public var open = false
         public var reload = false
         public var restore = false
         public var back = false
@@ -859,6 +892,8 @@ public struct BackupsFlow {
         public var enclosing = false
         /// The name of the command that shows the restore's page, while there is a restore and its page isn't shown.
         public var restorePage: String?
+        /// What can be done with the restore there is: the same as in its page's toolbar, whether that page is shown or not.
+        public var restoreActions: [PageAction] = []
 
         public init() {}
     }
@@ -868,7 +903,7 @@ public struct BackupsFlow {
 
     /// `isOpen`: Quick Look's window is there, so its command closes it. `isLooking`: that window has the keyboard, so this one isn't
     /// in front.
-    public func menu(isFront: Bool, isLooking: Bool = false, isOpen: Bool = false, restore: String? = nil, blocked: Bool = false) -> Menu {
+    public func menu(isFront: Bool, isLooking: Bool = false, isOpen: Bool = false, restore: String? = nil, actions: [PageAction] = [], blocked: Bool = false) -> Menu {
         var menu = Menu()
         menu.quickLook = isLooking
         menu.quickLookTitle = BackupsFlow.lookTitle(closes: isOpen)
@@ -876,7 +911,9 @@ public struct BackupsFlow {
         menu.find = hasListed && !sidebar.isEmpty
         menu.quickLook = isOpen || lookTarget != nil
         menu.enclosing = canShowEnclosing
+        menu.open = openTarget != nil
         menu.restorePage = showsReport ? nil : restore.map { "Show " + $0 }
+        menu.restoreActions = actions
         menu.reload = true
         menu.restore = canStartRestore(blocked: blocked)
         menu.back = canGoBack

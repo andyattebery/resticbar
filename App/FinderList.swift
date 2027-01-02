@@ -64,6 +64,16 @@ enum FinderList {
         }
     }
 
+    /// How wide a column has to be for its longest value and its heading, for a double-click on the line between two headings. `texts` has
+    /// each value with the room in front of it, `beside` is what a cell has around its text. Of many only the longest by their letters are
+    /// measured: the widest is among them but for a few points.
+    static func width(for texts: [(text: String, before: CGFloat)], beside: CGFloat, heading: String, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)) -> CGFloat {
+        func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+        let longest = texts.sorted { CGFloat($0.text.count) * 7 + $0.before > CGFloat($1.text.count) * 7 + $1.before }.prefix(200)
+        // A label keeps two points free at each side of its text, and a heading needs room for the arrow of the order.
+        return max(longest.map { width($0.text) + $0.before + beside + 4 }.max() ?? 0, width(heading) + 28)
+    }
+
     /// The Mac's own picture for a folder, and for a file by the ending of its name. One for each ending is kept: a folder can hold
     /// thousands of files.
     static func picture(of name: String, isFolder: Bool, size: CGFloat) -> NSImage {

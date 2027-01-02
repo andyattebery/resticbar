@@ -1660,6 +1660,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(flow.restoreTip(blocked: "A restore is running"), "A restore is running")
         XCTAssertNil(flow.offer(home: home, zone: TimeZone(identifier: "UTC")!, exists: { _ in false }), "never the folder beneath the results")
         XCTAssertNil(flow.lookTarget)
+        XCTAssertNil(flow.openTarget)
         XCTAssertFalse(flow.canShowEnclosing)
         XCTAssertEqual(flow.showEnclosing(), .nothing)
         XCTAssertEqual(flow.pathParts, [])
@@ -1677,6 +1678,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(offer?.request.items, [file])
         XCTAssertEqual(offer?.request.place, home + "/Restored/2026-12-28 10-00 Home")
         XCTAssertEqual(flow.lookTarget, QuickLookFile(backup: new, path: file, size: 9))
+        XCTAssertEqual(flow.openTarget, .file)
         XCTAssertTrue(flow.canShowEnclosing)
         XCTAssertEqual(flow.pathParts.map { $0.title }, ["Home", "sub", "budget.txt"])
         XCTAssertEqual(flow.countText, "1 of 2 selected")
@@ -1692,6 +1694,11 @@ final class BackupsFlowSearchTests: XCTestCase {
             XCTAssertNil(flow.lookTarget, name)
             XCTAssertTrue(flow.canShowEnclosing, name)
         }
+        // A folder opens, and a link doesn't.
+        flow.selectResults([home + "/budgets"])
+        XCTAssertEqual(flow.openTarget, .folder(home + "/budgets"))
+        flow.selectResults([home + "/budget link"])
+        XCTAssertNil(flow.openTarget)
     }
 
     func testSeveralResults() {
@@ -1702,6 +1709,7 @@ final class BackupsFlowSearchTests: XCTestCase {
         XCTAssertEqual(offer?.request.backup, mid)
         XCTAssertEqual(offer?.request.items.count, 2)
         XCTAssertNil(flow.lookTarget)
+        XCTAssertNil(flow.openTarget)
         XCTAssertFalse(flow.canShowEnclosing)
         XCTAssertEqual(flow.pathParts, [])
         XCTAssertEqual(flow.countText, "2 of 3 selected")

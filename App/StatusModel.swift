@@ -11,6 +11,8 @@ final class StatusModel: ObservableObject {
     @Published private(set) var hasRead = false
     /// The window "Details" is to be opened: a notification was clicked. The icon's view does it.
     @Published var wantsDetails = false
+    /// The window "Backups" is to be opened: the app was opened while it runs. The icon's view does it.
+    @Published var wantsBackups = false
     /// The owner switched the app off in System Settings' list of what opens at login.
     @Published private(set) var loginSwitchedOff = false
     /// Why Healthchecks gives no answer, for the settings window.
@@ -76,6 +78,7 @@ final class StatusModel: ObservableObject {
         notifier.start { [weak self] in self?.refreshAll() }
         settings.onSaved = { [weak self] in self?.refreshAll() }
         AppDelegate.backups = backups
+        AppDelegate.openBackups = { [weak self] in self?.wantsBackups = true }
         backups.onMenuChanged = { [weak self] menu in
             if self?.backupsMenu != menu { self?.backupsMenu = menu }
         }

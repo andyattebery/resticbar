@@ -9,6 +9,10 @@ final class CopyingOutlineView: NSOutlineView {
     var onCancel: () -> Void = {}
     /// nil: the space bar is as in any list.
     var onSpace: (() -> Void)?
+    /// Command-Down, which opens the selected row as in Finder. nil: nothing in the list opens.
+    var onOpen: (() -> Void)?
+    /// A firm press on a row, or a tap with three fingers. It says whether there is anything to look at in that row.
+    var onLook: ((Int) -> Bool)?
     /// It had the keyboard and is taken out of the window: the list that takes its place gets it.
     var onLeavingWithTheKeyboard: () -> Void = {}
 
@@ -26,7 +30,13 @@ final class CopyingOutlineView: NSOutlineView {
     /// Esc and Command-Period.
     override func cancelOperation(_ sender: Any?) { onCancel() }
 
+    override func quickLook(with event: NSEvent) {
+        let row = self.row(at: convert(event.locationInWindow, from: nil))
+        if row < 0 || onLook?(row) != true { super.quickLook(with: event) }
+    }
+
     override func keyDown(with event: NSEvent) {
+        if let onOpen, event.specialKey == .downArrow, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command { return onOpen() }
         guard let onSpace, event.charactersIgnoringModifiers == " ", event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else { return super.keyDown(with: event) }
         if !event.isARepeat { onSpace() }
     }
@@ -269,6 +279,18 @@ struct RestoreTable: NSViewRepresentable {
         }
 
         // MARK: - what the owner does in it
+
+        /// What typing goes by: the names alone. By itself AppKit takes the words of every column.
+        func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
+            tableColumn?.identifier.rawValue == RestoreReport.Column.name.rawValue ? (item as? Node)?.row?.name : nil
+        }
+
+        /// A double-click on the line between two headings.
+        func outlineView(_ outlineView: NSOutlineView, sizeToFitWidthOfColumn index: Int) -> CGFloat {
+            let made = outline.tableColumns[index]
+            guard let column = RestoreReport.Column(rawValue: made.identifier.rawValue) else { return made.width }
+            return FinderList.width(for: nodes.compactMap { $0.row }.map { (Coordinator.text($0, column), 0) }, beside: 4, heading: made.title)
+        }
 
         /// As in the folders' table, "Name" stays the first.
         func outlineView(_ outlineView: NSOutlineView, shouldReorderColumn column: Int, toColumn target: Int) -> Bool { column != 0 && target != 0 }

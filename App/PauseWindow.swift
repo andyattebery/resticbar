@@ -43,6 +43,8 @@ struct PauseWindow: View {
         }
         .padding()
         .frame(width: 380)
+        // It waits for an answer: there is nothing to put aside in the Dock.
+        .windowMinimizeBehavior(.disabled)
         .onAppear { text = PauseWindow.firstLength }
     }
 

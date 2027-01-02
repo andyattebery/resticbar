@@ -49,7 +49,8 @@ final class BackupsModel: ObservableObject {
 
     private func tellTheMenu() {
         let screen = self.screen(now: Date())
-        onMenuChanged(flow.menu(isFront: isFront, isLooking: isLooking, isOpen: quickLookURL != nil, restore: screen.title, blocked: screen.blocksRestore != nil))
+        onMenuChanged(flow.menu(isFront: isFront, isLooking: isLooking, isOpen: quickLookURL != nil, restore: screen.title, actions: screen.toolbar,
+                                blocked: screen.blocksRestore != nil))
     }
 
     /// The copy that macOS's Quick Look window shows. SwiftUI makes it nil when that window is closed.
@@ -93,9 +94,11 @@ final class BackupsModel: ObservableObject {
     /// The record's file, when it can't be read.
     @Published private(set) var unreadableRecord: String?
     /// Why "Finish Restore" was refused.
-    @Published private(set) var finishRefused: String?
+    @Published private(set) var finishRefused: String? { didSet { tellTheMenu() } }
     /// The question before a restore that writes is cancelled.
     @Published var asksToCancel = false
+    /// The question before a restore that could still be finished is dismissed.
+    @Published var dismissQuestion: RestoreActivity.Question?
     /// A restore couldn't start, or ended with an error: said in an alert, once.
     @Published var restoreAlert: HelperAnswer.Problem?
 
@@ -292,7 +295,7 @@ final class BackupsModel: ObservableObject {
             tellTheMenu()
             lookAtTheFolder()
         }
-        // The page of a restore that is gone, as after "Leave Unfinished" with nothing else to show, gives way to the folders.
+        // The page of a restore that is gone gives way to the folders.
         if restoreState == .none, flow.showsReport { flow.showsReport = false }
         if unreadable != unreadableRecord { unreadableRecord = unreadable }
         if record == nil, finishRefused != nil { finishRefused = nil }
@@ -583,6 +586,15 @@ final class BackupsModel: ObservableObject {
     func openResult(_ path: String) { move(flow.openResult(path)) }
     func showEnclosing() { move(flow.showEnclosing()) }
 
+    /// "Open", Command-O and Command-Down: what a double-click on the selected row does.
+    func openSelection() {
+        switch flow.openTarget {
+        case .folder(let path)?: if flow.showsResults { openResult(path) } else { go(to: path) }
+        case .file?: lookAt()
+        case nil: break
+        }
+    }
+
     /// `rest`: how long to wait before the helper is started. The search that ran before is over at once.
     private func take(_ step: BackupsFlow.SearchStep, after rest: TimeInterval = 0) {
         switch step {
@@ -791,15 +803,6 @@ final class BackupsModel: ObservableObject {
         run(RestoreRequest(backup: record.backup, items: record.items, place: record.place, finish: true), name: RestoreNotice.name(record), isFinish: true)
     }
 
-    /// "Leave Unfinished": the record goes, and nothing else.
-    func leaveUnfinished() {
-        stopLooking()
-        calls.async {
-            RestoreRecord.leave(store: self.store)
-            DispatchQueue.main.async { self.readState() }
-        }
-    }
-
     /// "Put Aside": the record that can't be read is renamed, and kept.
     func putAsideTheRecord() {
         calls.async {
@@ -858,12 +861,50 @@ final class BackupsModel: ObservableObject {
               })
     }
 
-    /// The panel of a restore that is over, and its report, are sent away. A restore that didn't finish keeps its record, and with it its panel.
+    /// What the restore's page has in its toolbar, and the menu "Restore".
+    func act(_ action: BackupsFlow.PageAction) {
+        switch action {
+        case .cancel: cancelRestore()
+        case .finish:
+            // Its progress is on its page, wherever the command was chosen.
+            flow.showsReport = true
+            finishRestore()
+        case .showInFinder: showInFinder()
+        case .dismiss: dismissRestore()
+        }
+    }
+
+    /// The restore goes from the window: its panel, its page and the menu's line. What was restored stays. One that could still be
+    /// finished is asked about first.
     func dismissRestore() {
-        guard let activity, !activity.isRunning else { return }
+        guard !isRestoring else { return }
+        dismissQuestion = restoreState.dismissQuestion(home: home)
+        if dismissQuestion == nil { dismissTheRestore() }
+    }
+
+    /// A restore that didn't finish is gone once its record is. Where that can't be removed, the panel stays.
+    func dismissTheRestore() {
+        dismissQuestion = nil
+        guard !isRestoring else { return }
+        guard unfinished != nil else { return forgetTheRestore() }
+        stopLooking()
+        calls.async {
+            let isGone = RestoreRecord.leave(store: self.store)
+            DispatchQueue.main.async {
+                if isGone, !self.isRestoring {
+                    // Known here already: the panel doesn't wait for the next look at the state folder.
+                    self.unfinished = nil
+                    self.forgetTheRestore()
+                }
+                self.readState()
+            }
+        }
+    }
+
+    private func forgetTheRestore() {
         flow.showsReport = false
         restoreAlert = nil
-        self.activity = nil
+        activity = nil
     }
 
     func showInFinder() {

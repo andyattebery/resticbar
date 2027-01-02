@@ -7,6 +7,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The model with the restore. `StatusModel` sets it. Main thread only.
     static weak var backups: BackupsModel?
 
+    /// Opens the window "Backups". `StatusModel` sets it. Main thread only.
+    static var openBackups: () -> Void = {}
+
+    /// The app was opened again while it runs, from Spotlight or Finder. macOS hides menu bar icons when it runs out of room, so this is
+    /// the other way in. With a window in the Dock macOS brings that back itself.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if hasVisibleWindows || sender.windows.contains(where: { $0.isMiniaturized }) { return true }
+        AppDelegate.openBackups()
+        return false
+    }
+
     /// How long the app waits for the helper to end before it quits all the same.
     private static let patience: TimeInterval = 10
 

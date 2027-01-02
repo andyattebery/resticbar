@@ -118,7 +118,7 @@ public struct MenuState: Equatable {
     public enum RestoreLine: Equatable {
         /// One runs: its line, with "Cancel Restore" beside it, which asks first once files are being written.
         case running(String, cancelAsksFirst: Bool)
-        /// One into a new folder didn't finish. The window has "Finish Restore" and "Leave Unfinished".
+        /// One into a new folder didn't finish. The window has "Finish Restore" and "Dismiss".
         case unfinished
         /// The record of one can't be read: a restore may not have finished, and nobody can say which. The window has "Put Aside".
         case unreadableRecord

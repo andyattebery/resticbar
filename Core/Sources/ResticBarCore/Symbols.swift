@@ -10,17 +10,19 @@ public enum Symbols {
     /// Beside a password: shows it, or hides it again.
     public static let show = "eye"
     public static let hide = "eye.slash"
-    /// The window with the backups: a folder and a file in the table and the path, the toolbar's buttons.
+    /// The window with the backups: its toolbar's buttons. "Show in Finder" is the folder.
     public static let folder = "folder"
-    public static let file = "doc"
     public static let back = "chevron.left"
     public static let forward = "chevron.right"
     public static let restore = "clock.arrow.circlepath"
+    /// "Dismiss" alone: what is sent away goes from the window. Nothing else has this sign, so stopping has another.
     public static let dismiss = "xmark"
-    public static let stop = "stop.circle"
-    /// "Finish Restore": going on with a restore that didn't finish.
-    public static let finish = "play.fill"
+    /// "Cancel Restore": in the toolbar, which draws a button around it, and with a circle of its own in the sidebar.
+    public static let stop = "stop.fill"
+    public static let stopInACircle = "stop.circle"
+    /// "Finish Restore": going on with a restore that didn't finish, as Safari's downloads have it.
+    public static let finish = "arrow.clockwise"
     /// A calendar's page with the day of the month on it, for a day in the sidebar: 1 to 31. Any other day gets the plain page.
     public static func calendar(day: Int) -> String { (1...31).contains(day) ? "\(day).calendar" : "calendar" }
-    public static let all = [warning, information, good, general, backups, services, show, hide, folder, file, back, forward, restore, dismiss, stop, finish] + (0...31).map { calendar(day: $0) }
+    public static let all = [warning, information, good, general, backups, services, show, hide, folder, back, forward, restore, dismiss, stop, stopInACircle, finish] + (0...31).map { calendar(day: $0) }
 }

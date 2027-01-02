@@ -151,6 +151,84 @@ final class FolderBrowserTests: XCTestCase {
         XCTAssertNil(browser.children(of: home + "/never"))
     }
 
+    /// As in Finder: a move to a folder above the one that was shown selects the row that leads back to it, and brings it into view.
+    func testAMoveUpSelectsTheRowThatLeadsBack() {
+        let projects = home + "/Projects", notes = projects + "/notes"
+        var up = browserAtNotes()
+        up.selection = [notes + "/plan.md"]
+        var before = up.revealed
+        XCTAssertNil(up.goUp())
+        XCTAssertEqual(up.selection, [notes])
+        XCTAssertEqual(up.revealed, before + 1)
+        before = up.revealed
+        XCTAssertNil(up.goUp())
+        XCTAssertEqual(up.selection, [projects])
+        XCTAssertEqual(up.revealed, before + 1)
+        // Two folders up in one step, by Back and by a click on the path: the row in the folder that is shown now.
+        var back = browserAtNotes()
+        XCTAssertNil(back.goBack())
+        XCTAssertEqual(back.shown, home)
+        XCTAssertEqual(back.selection, [projects])
+        var path = browserAtNotes()
+        XCTAssertNil(path.go(to: home))
+        XCTAssertEqual(path.selection, [projects])
+        // Also when that folder is open in place, and something in it was selected.
+        var opened = browserAtNotes()
+        answer(&opened, opened.goUp(), from: tree)
+        answer(&opened, opened.open(notes), from: tree)
+        answer(&opened, opened.go(to: notes), from: tree)
+        opened.selection = [notes + "/plan.md"]
+        XCTAssertNil(opened.goUp())
+        XCTAssertEqual(opened.selection, [notes])
+    }
+
+    func testAMoveThatDoesNotLeadUpSelectsNothing() {
+        let projects = home + "/Projects", notes = projects + "/notes"
+        // Into a folder, by a double-click and by Forward.
+        var browser = browserAtNotes()
+        XCTAssertNil(browser.goUp())
+        let before = browser.revealed
+        XCTAssertNil(browser.go(to: notes))
+        XCTAssertEqual(browser.selection, [])
+        XCTAssertNil(browser.goBack())
+        XCTAssertEqual(browser.selection, [notes])
+        XCTAssertNil(browser.goForward())
+        XCTAssertEqual(browser.selection, [])
+        XCTAssertEqual(browser.revealed, before + 1, "only Back led up")
+        // To a folder beside it.
+        answer(&browser, browser.go(to: home + "/Library"), from: tree)
+        XCTAssertEqual(browser.selection, [])
+        // The same folder again, as by a click on the last part of the path, keeps what is selected.
+        browser.selection = [home + "/Library/Containers"]
+        XCTAssertNil(browser.go(to: home + "/Library"))
+        XCTAssertEqual(browser.selection, [home + "/Library/Containers"])
+    }
+
+    /// A backup of another set that lacks the folder shows its own top. The row that would lead back is there, and nobody went up.
+    func testAnotherBackupSelectsNoRowThatLeadsBack() {
+        var without = tree
+        without[home + "/Projects/notes"] = nil
+        without[home + "/Projects"] = [WindowTest.item(home + "/Projects/a.txt")]
+        var browser = browserAtNotes()
+        answer(&browser, browser.pick(target(two, section: "set:other")), from: without)
+        XCTAssertEqual(browser.shown, home)
+        XCTAssertTrue(browser.rows.contains { $0.id == home + "/Projects" })
+        XCTAssertEqual(browser.selection, [])
+        // A move up, made while that backup is on its way, is one: the row in the folder that shows.
+        var moved = browserAtNotes()
+        XCTAssertNotNil(moved.pick(target(two)))
+        answer(&moved, moved.goUp(), from: tree)
+        XCTAssertEqual(moved.target?.backup, two)
+        XCTAssertEqual(moved.shown, home + "/Projects")
+        XCTAssertEqual(moved.selection, [home + "/Projects/notes"])
+        // Where the row isn't there, nothing is selected.
+        var lacking = browserAtNotes()
+        XCTAssertNotNil(lacking.pick(target(two)))
+        answer(&lacking, lacking.goUp(), from: without)
+        XCTAssertEqual(lacking.shown, home + "/Projects")
+        XCTAssertEqual(lacking.selection, [])
+    }
+
     func testGoingToAFolderAndBackAndForwardAndUp() {
         var browser = browserAtNotes()
         XCTAssertEqual(browser.shown, home + "/Projects/notes")

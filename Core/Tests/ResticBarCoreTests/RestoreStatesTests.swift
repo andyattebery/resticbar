@@ -8,7 +8,7 @@ final class RestoreStatesTests: XCTestCase {
     private let place = "/data/alex/Restored/2026-12-26 14-00 Home"
     private let start = at("2026-12-28T08:31:00Z")
     private let calendar = WindowTest.calendar, locale = WindowTest.locale
-    private let running = "A restore is running", unfinishedFirst = "A restore didn't finish: finish or leave it first"
+    private let running = "A restore is running", unfinishedFirst = "A restore didn't finish: finish or dismiss it first"
 
     // MARK: - what a restore is made of
 
@@ -163,6 +163,21 @@ final class RestoreStatesTests: XCTestCase {
         for one in [half, failed, errored] { XCTAssertEqual(state(one), .endedBadly(one)) }
     }
 
+    /// The X does one thing in every state. Only a restore that could still be finished is asked about first: that is what is lost.
+    func testOnlyARestoreThatCanStillBeFinishedIsAskedAbout() {
+        let question = RestoreActivity.Question(title: "Dismiss the unfinished restore of “notes”?",
+                                                text: "It can't be finished afterwards. The files restored so far stay in ~/Restored/2026-12-26 14-00 Home.",
+                                                keep: "Cancel", stop: "Dismiss")
+        XCTAssertEqual(state(nil, record: record).dismissQuestion(home: WindowTest.home), question)
+        XCTAssertEqual(state(half, record: record).dismissQuestion(home: WindowTest.home), question)
+        var several = record
+        several.items += [WindowTest.home + "/a.txt"]
+        XCTAssertEqual(state(nil, record: several).dismissQuestion(home: WindowTest.home)?.title, "Dismiss the unfinished restore of 2 items?")
+        for one in [state(nil, record: record, refused: whyNot), state(good), state(alone), state(half), state(failed), state(refused), RestoreState.none] {
+            XCTAssertNil(one.dismissQuestion(home: WindowTest.home))
+        }
+    }
+
     // MARK: - what shows, one test for each state
 
     func testTheScreenWithoutARestore() {
@@ -270,7 +285,7 @@ final class RestoreStatesTests: XCTestCase {
 
     func testTheScreenOfAnUnfinishedRestore() {
         var expected = RestoreScreen(title: "Unfinished Restore", line: "“notes” didn't finish", asksForAChoice: true, showsBar: false, share: nil, name: "notes",
-                                     facts: recordFacts("Unfinished"), body: selected, toolbar: [.finish, .leave], cancelAsksFirst: false,
+                                     facts: recordFacts("Unfinished"), body: selected, toolbar: [.finish, .dismiss], cancelAsksFirst: false,
                                      blocksRestore: unfinishedFirst, opensPage: false)
         // Found at a later start of the app: what was selected. So too when the background program ended and named no file.
         XCTAssertEqual(screen(state(nil, record: record)), expected)
@@ -284,7 +299,7 @@ final class RestoreStatesTests: XCTestCase {
         withALook.facts = recordFacts("Unfinished", counts: "1 not restored")
         XCTAssertEqual(looked(state(nil, record: record)), withALook)
         withALook.facts = recordFacts("Can't be finished", counts: "1 not restored", fact("Error", whyNot))
-        withALook.toolbar = [.leave]
+        withALook.toolbar = [.dismiss]
         XCTAssertEqual(looked(state(nil, record: record, refused: whyNot)), withALook)
         // The report of the restore that this start of the app ran comes before a look, and a look says nothing without a record.
         XCTAssertEqual(looked(state(half, record: record)).body, screen(state(half, record: record)).body)
@@ -339,7 +354,7 @@ final class RestoreStatesTests: XCTestCase {
         // And when the finish of it was refused.
         expected.facts.append(fact("Error", whyNot))
         expected.facts[0] = fact("Status", "Can't be finished")
-        expected.toolbar = [.leave]
+        expected.toolbar = [.dismiss]
         XCTAssertEqual(screen(state(stopped, record: record, refused: whyNot)), expected)
         // A finish that ended well has its old record until the state is read again: it is restored all the same, since
         // the background program removes the record exactly then. A record of another folder stands.
@@ -367,7 +382,7 @@ final class RestoreStatesTests: XCTestCase {
     func testTheScreenAfterARefusedFinish() {
         XCTAssertEqual(screen(state(refused, record: record, refused: whyNot)),
                        RestoreScreen(title: "Unfinished Restore", line: "“notes” didn't finish", asksForAChoice: true, showsBar: false, share: nil, name: "notes",
-                                     facts: recordFacts("Can't be finished", fact("Error", whyNot)), body: selected, toolbar: [.leave],
+                                     facts: recordFacts("Can't be finished", fact("Error", whyNot)), body: selected, toolbar: [.dismiss],
                                      cancelAsksFirst: false, blocksRestore: unfinishedFirst, opensPage: false))
     }
 
