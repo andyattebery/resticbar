@@ -113,6 +113,16 @@ struct BackupsPane: View {
                 } below: {
                     Refused(model.refused[.skip(set.name)])
                 }
+                SettingRow("Ping URL") {
+                    SavedField(title: "Ping URL", value: set.pingURL?.absoluteString ?? "", prompt: "https://example.com/ping", isLong: true) { text, done in
+                        model.change(typed: .pingURL(set: set.name, url: text), at: .pingURL(set.name), answer: done)
+                    } onSame: {
+                        model.refuse(at: .pingURL(set.name), nil)
+                    }
+                } below: {
+                    if let why = model.refused[.pingURL(set.name)] { Problem(text: why) } else if let failed = status.menu.failedPings[set.name] { Problem(text: failed) }
+                }
+                .help("Ping this URL after each successful backup")
                 // What its last run couldn't read and nobody can change: only said here, and only when there is any.
                 if let files = status.menu.applesOwnLines.first(where: { $0.set == set.name }) {
                     SettingRow("Skipped") {

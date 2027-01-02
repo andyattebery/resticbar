@@ -51,6 +51,9 @@ final class SettingsTests: XCTestCase {
         try Data().write(to: home.locations.supportFolder.appendingPathComponent("excludes"))
         try FileManager.default.createDirectory(at: home.root.appendingPathComponent("Library/Containers"), withIntermediateDirectories: true)
         try home.writeSettings(object)
+        // Every key of a set too.
+        let set = try XCTUnwrap((object["sets"] as? [[String: Any]])?.first)
+        XCTAssertEqual(set.keys.sorted(), ["excludeFiles", "name", "paths", "pingURL", "schedule", "skipCloudOnlyFiles", "title"])
 
         guard case .ok(let settings) = SettingsReader.read(locations: home.locations) else {
             return XCTFail("\(SettingsReader.read(locations: home.locations))")
@@ -64,17 +67,16 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(settings.sets[0].skipCloudOnlyFiles)
         XCTAssertEqual(settings.pauseChoicesDays, [1, 3, 7])
         XCTAssertTrue(settings.openAtLogin)
-        XCTAssertEqual(settings.healthchecks?.checks, ["nightly-prune", "restore-test", "full-read"])
-        XCTAssertEqual(settings.grafana?.silenceMarginMinutes, 120)
-        XCTAssertEqual(settings.grafana?.matchers.first?.name, "__alert_rule_uid__")
+        XCTAssertEqual(settings.sets.map { $0.pingURL?.absoluteString }, ["https://healthchecks.example.com/ping/0f1e2d3c", nil])
+        XCTAssertEqual(settings.pauseScript, home.root.path + "/.local/bin/backup-pause")
         XCTAssertTrue(settings.pushover)
         XCTAssertEqual(Secret.needed(by: settings), Secret.allCases)
     }
 
-    func testTheServicesAndTwoDefaultsCanBeLeftOut() throws {
+    func testWhatCanBeLeftOut() throws {
         let settings = try home.settings()
-        XCTAssertNil(settings.healthchecks)
-        XCTAssertNil(settings.grafana)
+        XCTAssertNil(settings.pauseScript)
+        XCTAssertNil(settings.sets[0].pingURL)
         XCTAssertFalse(settings.pushover)
         XCTAssertEqual(Secret.needed(by: settings), [.repository, .password])
         XCTAssertEqual(settings.pauseChoicesDays, [1, 3, 7])
@@ -217,12 +219,69 @@ final class SettingsTests: XCTestCase {
                        ["\"restic\" must be an executable program: \(home.root.path)/excludes"])
     }
 
-    func testAServiceWithAWrongAddressAndPushoverThatIsNeitherOnNorOff() throws {
-        let found = try problems {
-            $0["healthchecks"] = ["url": "ftp://example.com", "checks": ["a"]]
-        }
-        XCTAssertEqual(found, ["\"url\" in \"healthchecks\" must be an https address without a query or fragment"])
+    func testPushoverThatIsNeitherOnNorOff() throws {
         XCTAssertEqual(try problems { $0["pushover"] = ["tokenFile": "~/x"] }, ["\"pushover\" in the settings must be true or false"])
+    }
+
+    /// The mistake is said without the URL: whoever has that can send pings to it.
+    func testAPingURL() throws {
+        for wrong in ["http://ping.example.com/abc", "ping.example.com/abc", "https://ping.example.com/abc#x", "https://"] {
+            XCTAssertEqual(try problems { object in changeSet(&object) { $0["pingURL"] = wrong } },
+                           ["\"pingURL\" in the set \"home\" must be an https URL without a fragment"], wrong)
+        }
+        for wrong in ["", 7] as [Any] {
+            XCTAssertEqual(try problems { object in changeSet(&object) { $0["pingURL"] = wrong } }, ["\"pingURL\" in the set \"home\" must be text"])
+        }
+        var object = home.settingsObject()
+        changeSet(&object) { $0["pingURL"] = "https://ping.example.com/abc?rid=7" }
+        try home.writeSettings(object)
+        XCTAssertEqual(try home.settings().sets[0].pingURL?.absoluteString, "https://ping.example.com/abc?rid=7")
+    }
+
+    /// Looked at when it is saved. Later on a script that is gone or was changed must not stop a backup: a pause finds that.
+    func testThePauseScriptIsOnlyLookedAtWhenItIsSaved() throws {
+        func check(_ script: Any) -> [String] {
+            var object = home.settingsObject()
+            object["pauseScript"] = script
+            home.preferences.values = object
+            XCTAssertEqual(SettingsReader.read(locations: home.locations), script is String ? .ok(try! home.settings()) : .wrong(["\"pauseScript\" in the settings must be text"]))
+            if case .wrong(let problems) = SettingsReader.check(object, locations: home.locations) { return problems }
+            return []
+        }
+        let good = try home.script("exit 0")
+        XCTAssertEqual(check(good), [])
+        XCTAssertEqual(try home.settings().pauseScript, good)
+        XCTAssertEqual(check("~/bin/pause"), [])
+        XCTAssertEqual(try home.settings().pauseScript, good)
+        XCTAssertEqual(check("~/bin/none"), ["\"pauseScript\" names a path that can’t be found: ~/bin/none"])
+        XCTAssertEqual(check("~/excludes"), ["\"pauseScript\" must be an executable file: ~/excludes"])
+        XCTAssertEqual(check("~/bin"), ["\"pauseScript\" must be an executable file: ~/bin"])
+        _ = try home.script("exit 0", mode: 0o777)
+        XCTAssertEqual(check("~/bin/pause"), ["\"pauseScript\" must be a file that only its owner can change: ~/bin/pause"])
+        _ = try home.script("exit 0", folder: "open", folderMode: 0o777)
+        XCTAssertEqual(check("~/open/pause"), ["\"pauseScript\" must be in a folder that only its owner can change: ~/open/pause"])
+        XCTAssertEqual(check(7), ["\"pauseScript\" in the settings must be text"])
+    }
+
+    /// A pause can be ended while the settings are wrong, and the script is told all the same.
+    func testThePauseScriptIsFoundWithWrongSettings() throws {
+        XCTAssertNil(SettingsReader.pauseScript(locations: home.locations))
+        home.preferences.values = ["version": 1, "pauseScript": "~/bin/pause"]
+        XCTAssertEqual(SettingsReader.pauseScript(locations: home.locations), home.root.path + "/bin/pause")
+        home.preferences.values["pauseScript"] = 7
+        XCTAssertNil(SettingsReader.pauseScript(locations: home.locations))
+    }
+
+    /// The saved settings of 0.6: what this version has no use for is passed over.
+    func testSettingsOfAnOlderVersionAreRead() throws {
+        let settings = try home.settings()
+        home.preferences.values["healthchecks"] = ["url": "https://healthchecks.example.com", "checks": ["a"]]
+        home.preferences.values["grafana"] = "nonsense"
+        home.preferences.values["switchedOffServices"] = ["pushover": true]
+        XCTAssertEqual(try home.settings(), settings)
+        // Handed over by an installer they are unknown.
+        XCTAssertEqual(SettingsReader.check(home.preferences.values.filter { $0.key != "switchedOffServices" }, locations: home.locations),
+                       .wrong(["unknown key in the settings: \"grafana\"", "unknown key in the settings: \"healthchecks\""]))
     }
 
     func testTwoMistakesComeBackAsTwo() throws {
@@ -231,22 +290,6 @@ final class SettingsTests: XCTestCase {
             changeRepository(&object) { $0["host"] = nil }
         }
         XCTAssertEqual(found.count, 2)
-    }
-
-    func testAServicesAddressHasToBeHttps() throws {
-        var services = try home.settingsWithServices()
-        try home.writeSettings(services)
-        guard case .ok = SettingsReader.read(locations: home.locations) else { return XCTFail("https has to pass") }
-
-        var grafana = services["grafana"] as! [String: Any]
-        grafana["url"] = "http://grafana.example.com"
-        services["grafana"] = grafana
-        var healthchecks = services["healthchecks"] as! [String: Any]
-        healthchecks["url"] = "http://healthchecks.example.com"
-        services["healthchecks"] = healthchecks
-        try home.writeSettings(services)
-        guard case .wrong(let problems) = SettingsReader.read(locations: home.locations) else { return XCTFail("http was taken") }
-        XCTAssertEqual(problems, ["\"url\" in \"healthchecks\" must be an https address without a query or fragment", "\"url\" in \"grafana\" must be an https address without a query or fragment"])
     }
 
     func testAPauseChoiceIsFromOneDayToAYear() throws {
@@ -258,34 +301,6 @@ final class SettingsTests: XCTestCase {
         object["pauseChoicesDays"] = [2, 365]
         try home.writeSettings(object)
         XCTAssertEqual(try home.settings().pauseChoicesDays, [2, 365])
-    }
-
-    func testAServiceThatCouldNotWork() throws {
-        func found(_ change: (inout [String: Any]) -> Void) throws -> [String] {
-            var services = try home.settingsWithServices()
-            change(&services)
-            try home.writeSettings(services)
-            guard case .wrong(let problems) = SettingsReader.read(locations: home.locations) else { return [] }
-            return problems
-        }
-        func set(_ services: inout [String: Any], _ service: String, _ key: String, _ value: Any) {
-            var part = services[service] as! [String: Any]
-            part[key] = value
-            services[service] = part
-        }
-        // A silence without a matcher would silence nothing, or everything.
-        XCTAssertEqual(try found { set(&$0, "grafana", "matchers", [[String: Any]]()) },
-                       ["\"matchers\" in \"grafana\" is empty: a silence has to say which alerts it silences"])
-        XCTAssertEqual(try found { set(&$0, "healthchecks", "checks", ["nightly-prune", ""]) },
-                       ["\"checks\" in \"healthchecks\" must be a list of names"])
-        // An address is a base: the app puts its own paths behind it.
-        XCTAssertEqual(try found { set(&$0, "grafana", "url", "https://grafana.example.com/?orgId=1") },
-                       ["\"url\" in \"grafana\" must be an https address without a query or fragment"])
-        XCTAssertEqual(try found { set(&$0, "grafana", "url", "https://grafana.example.com/#alerts") },
-                       ["\"url\" in \"grafana\" must be an https address without a query or fragment"])
-        // No check named: the menu would say "checks passed" for none.
-        XCTAssertEqual(try found { set(&$0, "healthchecks", "checks", [String]()) },
-                       ["\"checks\" in \"healthchecks\" must be a list of names"])
     }
 
     // MARK: - the folders that count as Apple's own

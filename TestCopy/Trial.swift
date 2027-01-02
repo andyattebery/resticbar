@@ -118,7 +118,7 @@ final class Trial {
 
     private func says(_ menu: MenuState) -> String {
         ([menu.icon.rawValue] + menu.problems.map { "⚠ \($0.text) (\(([$0.detail.title, $0.detail.text] + $0.detail.list).joined(separator: " / ").prefix(140)))" } + [menu.headline].compactMap { $0 } + menu.setLines.map(\.text) + [menu.restoreLine?.title].compactMap { $0 } + menu.notes
-            + menu.applesOwnLines.map(\.text)).joined(separator: " | ")
+            + menu.applesOwnLines.map(\.text) + menu.failedPings.sorted { $0.key < $1.key }.map(\.value)).joined(separator: " | ")
     }
 
     private func hasEnded(_ set: String, since: Date) -> Bool { last(set).map { $0.started > since.addingTimeInterval(-1) } ?? false }
@@ -131,7 +131,7 @@ final class Trial {
         for state in MadeUpState.all {
             await begin(state)
             // What a person can see, not only what the app knows.
-            if state.title != MadeUpState.normal.title, !state.showsInSettings {
+            if state.title != MadeUpState.normal.title, state.showsInSettings.isEmpty {
                 let lines = iconMenu?.allLines ?? []
                 check(lines != usual, "\(state.title) can be seen in the menu: \(lines.filter { !usual.contains($0) })")
             }
@@ -154,16 +154,17 @@ final class Trial {
         menu.performActionForItem(at: locked)
         await until(12, "the state that was clicked") { self.state("Repository Locked").shows(self.status.menu) }
         check(menu.items.filter { $0.state == .on }.map(\.title) == ["Repository Locked"], "a click puts the checkmark there")
-        for state in MadeUpState.all where state.showsInSettings {
+        for state in MadeUpState.all where !state.showsInSettings.isEmpty {
             menu.performActionForItem(at: menu.indexOfItem(withTitle: state.title))
             await untilSettingsIsOpen()
             await until(12, "the state \(state.title)") { state.shows(self.status.menu) }
+            func areRead(_ words: [String]) -> Bool { state.showsInSettings.allSatisfy { text in words.contains { $0.contains(text) } } }
             var words: [String] = []
-            await until(10, "the row “Skipped” in Settings") {
+            await until(10, "the words of \(state.title) in Settings") {
                 words = self.settingsScene.map { OffScreen.words(in: $0) } ?? []
-                return words.contains("Skipped")
+                return areRead(words)
             }
-            check(words.contains("Skipped") && words.contains { $0.contains("2 protected macOS files") }, "\(state.title) can be seen in Settings: \(words)")
+            check(areRead(words), "\(state.title) can be seen in Settings: \(words)")
             await picture("settings-" + state.title.lowercased().replacingOccurrences(of: " ", with: "-"))
             settingsScene?.performClose(nil)
         }

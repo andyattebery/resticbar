@@ -15,10 +15,6 @@ final class StatusModel: ObservableObject {
     @Published var wantsBackups = false
     /// The owner switched the app off in System Settings' list of what opens at login.
     @Published private(set) var loginSwitchedOff = false
-    /// Why Healthchecks gives no answer, for the settings window.
-    @Published private(set) var serverTrouble: String?
-    /// Healthchecks is being asked.
-    @Published private(set) var askingServer = false
     let settings = SettingsModel()
     /// The window with the backups, and the one restore that can run. It is here so that a restore goes on when the window is closed.
     let backups = BackupsModel()
@@ -34,15 +30,12 @@ final class StatusModel: ObservableObject {
 
     /// Everything that starts a program or asks macOS runs here, one thing at a time, off the main thread.
     private let work = DispatchQueue(label: "status")
-    /// Whatever has the helper talk to a service runs here, so that nothing on `work` waits for a network.
-    private let web = DispatchQueue(label: "web")
+    /// The pause script's calls, one after the other, so that nothing on `work` waits for one.
+    private let pauseScript = DispatchQueue(label: "pause-script")
     /// What was read last. Only touched on `work`.
     private var inputs = StatusInputs(settings: .wrong([]))
     private var loginNote: String?
     private var folderSource: DispatchSourceFileSystemObject?
-    /// A round of work on the pause's silence is on its way. Only touched on `work`.
-    private var tending = false
-
     /// The state files are read once more in a second. Only touched on `work`.
     private var looksAgain = false
 
@@ -50,19 +43,10 @@ final class StatusModel: ObservableObject {
     private static let startCheckDelay: TimeInterval = 5
     /// A click that did nothing, until it is over. Only touched on the main thread.
     private var actionNote: ActionNote?
-    /// The helper couldn't do a round of work on the pause's silence.
-    private var silenceNote: String?
     private var lastLogged = ""
     /// The sets whose schedule launchd doesn't have.
     private var behind: [String] = []
     private var timer: Timer?
-    /// What Healthchecks last said, the settings it was asked with, and when it was last asked.
-    private var server: ServerResults?
-    private var serverSettings: Settings.Healthchecks?
-    private var serverTried: Date?
-    /// The key or the address was changed while Healthchecks was being asked: that answer counts for nothing.
-    private var askAnew = false
-    private var menuOpened = false
     /// Which sets are overdue, by the time the Mac has been awake.
     private var overdueWatch = OverdueWatch()
     private var scheduleWatch = ScheduleWatch()
@@ -92,7 +76,6 @@ final class StatusModel: ObservableObject {
             guard let self else { return }
             self.work.async { self.refreshState() }
         }
-        settings.onServerKeyPutBack = { [weak self] in self?.askTheServerAnew() }
         refreshAll()
         // What changes with time alone: "today" turning into "yesterday", a job that was loaded or switched off,
         // a pause that runs out, a backup that is overdue. In the common modes, so that it also goes on while a
@@ -102,7 +85,7 @@ final class StatusModel: ObservableObject {
         self.timer = timer
         // SwiftUI doesn't say when the icon's menu opens. This is any menu of the app.
         let center = NotificationCenter.default
-        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.opened() }
+        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in self?.refreshAll() }
         center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
             self?.settings.quits()
             AppLog.note("quit")
@@ -113,12 +96,6 @@ final class StatusModel: ObservableObject {
     private var store: StateStore { StateStore(folder: locations.stateFolder) }
 
     // MARK: - reading
-
-    /// A menu was opened: read everything, and ask Healthchecks if its answer isn't fresh.
-    private func opened() {
-        menuOpened = true
-        refreshAll()
-    }
 
     /// Reads everything: the settings, the jobs, the state files. Called on the main thread.
     func refreshAll() {
@@ -131,25 +108,20 @@ final class StatusModel: ObservableObject {
             // From here on a new request for a read counts again: it may come from something this read misses.
             DispatchQueue.main.async { self.readQueued = false }
             var read = self.reader.read()
-            var healthchecks: Settings.Healthchecks?
-            var settingsRight = false
             if case .ok(let settings) = read.settings {
-                settingsRight = true
                 self.loginNote = self.loginItem.apply(openAtLogin: settings.openAtLogin)
                 let switchedOff = self.loginItem.isSwitchedOff
                 DispatchQueue.main.async { if self.loginSwitchedOff != switchedOff { self.loginSwitchedOff = switchedOff } }
-                healthchecks = settings.healthchecks
                 // A pause that has run out: whoever notices first starts the sets. With wrong settings nobody does.
                 if Pause.finishIfOver(store: self.store, now: Date()) {
                     self.startAll(read, saying: "the pause is over: every set is started", thenRefresh: false)
+                    self.runThePauseScript(.resumed)
                     read = self.reader.readState(into: read)
                 }
             }
             self.inputs = read
             self.watchStateFolder()
             self.publish(everythingRead: true, isFresh: true)
-            self.tendTheSilence()
-            DispatchQueue.main.async { self.askTheServer(healthchecks, settingsRight: settingsRight) }
         }
     }
 
@@ -172,12 +144,11 @@ final class StatusModel: ObservableObject {
         let loginNote = self.loginNote
         DispatchQueue.main.async {
             var shown = read
-            shown.server = self.server
             let now = Date()
             shown.restore = self.backups.status(now: now)
             let actionText = self.actionNote?.text(shown, now: now)
             if self.actionNote?.isOver(shown, now: now) == true { self.actionNote = nil }
-            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, actionText, self.silenceNote].compactMap { $0 }
+            shown.notes = [self.notifier.allowed == false ? MenuState.notificationsOffText : nil, loginNote, actionText].compactMap { $0 }
             // Only what was read just now is news for the window: an older read can have a record that is gone, or lack one.
             if isFresh { self.backups.stateChanged(repository: read.repository, unfinished: read.unfinishedRestore, unreadable: read.unreadableRestoreRecord) }
             // Only a full read looks at the jobs. Between two of them what was found stands.
@@ -212,6 +183,11 @@ final class StatusModel: ObservableObject {
     /// A notification was clicked: the window "Details" shows what it was about, as things are now. One of an older
     /// version carries no set; its message says it. Without either there is nothing to show. Main thread only.
     private func clicked(_ click: Notifier.Click) {
+        if let detail = click.detail {
+            detailID = detail
+            wantsDetails = true
+            return
+        }
         guard let set = click.set ?? OwnerMessages(store: store).message(ofNotification: click.identifier)?.set else { return }
         if hasRead {
             detailID = menu.detailID(set: set, overdue: click.overdue)
@@ -239,87 +215,6 @@ final class StatusModel: ObservableObject {
         source.setCancelHandler { close(descriptor) }
         folderSource = source
         source.resume()
-    }
-
-    // MARK: - the services
-
-    /// Has the helper do one round of work on the pause's silence, if the settings are right and there is something to do.
-    /// Called on `work`; the round itself runs on `web`.
-    private func tendTheSilence() {
-        guard !tending, case .ok(let settings) = inputs.settings else { return }
-        guard let tended = inputs.pause, Pause.needsTending(tended, grafana: settings.grafana, now: Date()) else {
-            setSilenceNote(nil)
-            return
-        }
-        tending = true
-        web.async {
-            // What Grafana refuses is in pause.json. This is about a helper that didn't get that far.
-            let answer = HelperProgram.run(["silence"])
-            self.setSilenceNote(answer.end == .exit(0) ? nil : answer.words)
-            self.work.async {
-                self.tending = false
-                self.refreshState()
-                // A click during the round, on a length of a pause or on "End Pause", is tended now, not at the next full read.
-                if let now = self.inputs.pause, now.started != tended.started || now.ended != tended.ended {
-                    self.tendTheSilence()
-                }
-            }
-        }
-    }
-
-    /// The menu's line about a round that couldn't be done, with the reason in the log, or none.
-    private func setSilenceNote(_ why: String?) {
-        DispatchQueue.main.async {
-            if let why, self.silenceNote == nil { AppLog.note("the pause's silence couldn't be looked after: \(why)") }
-            self.silenceNote = why == nil ? nil : MenuState.silenceNotTendedNote
-        }
-    }
-
-    /// Has the helper ask Healthchecks if its answer isn't fresh, or if its part of the settings has changed.
-    /// Called on the main thread; the asking itself runs on `web`.
-    private func askTheServer(_ healthchecks: Settings.Healthchecks?, settingsRight: Bool) {
-        let opened = menuOpened
-        menuOpened = false
-        // With wrong settings nothing is known about the services: what was read before stays as it is.
-        guard settingsRight else { return }
-        guard let healthchecks else {
-            if server != nil || serverSettings != nil {
-                server = nil
-                serverSettings = nil
-                serverTried = nil
-                serverTrouble = nil
-                work.async { self.publish() }
-            }
-            return
-        }
-        guard !askingServer, HealthchecksClient.isDue(settings: healthchecks, lastSettings: serverSettings, lastTried: serverTried,
-                                                      now: Date(), opened: opened) else { return }
-        askingServer = true
-        let before = serverSettings == healthchecks ? server : nil
-        web.async {
-            let answer = HelperProgram.run(["checks"])
-            let read = answer.end == .exit(0) ? ServerResults(json: answer.output) : nil
-            let results = (read ?? .failed(answer.words, now: Date())).following(before)
-            DispatchQueue.main.async {
-                if results.askFailed != nil, before?.askFailed == nil {
-                    AppLog.note("the server's checks couldn't be read: \(results.failedText ?? "no answer")")
-                }
-                self.server = results
-                self.serverSettings = healthchecks
-                self.serverTried = Date()
-                self.serverTrouble = results.askFailed == nil ? nil : results.failedText ?? "no answer"
-                self.askingServer = false
-                self.work.async { self.publish() }
-                if self.askAnew { self.askTheServerAnew() }
-            }
-        }
-    }
-
-    /// The address or the key of Healthchecks was changed: whatever it said before counts for nothing. Main thread only.
-    func askTheServerAnew() {
-        askAnew = askingServer
-        serverTried = nil
-        refreshAll()
     }
 
     // MARK: - the menu's actions
@@ -376,20 +271,21 @@ final class StatusModel: ObservableObject {
         }
     }
 
-    /// Starts a pause of that many days. The silence follows at the full read that comes right after.
+    /// Starts a pause of that many days, and has the pause script run.
     func startPause(days: Int) {
         work.async {
-            let started = Pause.start(days: days, store: self.store, now: Date())
-            AppLog.note("Pause for \(MenuState.daysText(days))" + (started ? "" : ": not started, a pause is on or its file couldn't be written"))
+            let pause = Pause.start(days: days, store: self.store, now: Date())
+            if let pause { self.runThePauseScript(.paused(until: pause.ends)) }
+            AppLog.note("Pause for \(MenuState.daysText(days))" + (pause != nil ? "" : ": not started, a pause is on or its file couldn't be written"))
             DispatchQueue.main.async {
                 self.actionNote = nil
-                if !started { self.didNothing(.pauseNotStarted, ActionNote.pauseNotStartedText, "") }
+                if pause == nil { self.didNothing(.pauseNotStarted, ActionNote.pauseNotStartedText, "") }
                 self.refreshAll()
             }
         }
     }
 
-    /// Ends the pause, and backs up every set right away. The silence is shortened at the full read that follows.
+    /// Ends the pause, backs up every set right away, and has the pause script run.
     func endPause() {
         work.async {
             let ended = Pause.end(store: self.store, now: Date())
@@ -405,6 +301,20 @@ final class StatusModel: ObservableObject {
                     self.refreshAll()
                 }
             }
+            if ended { self.runThePauseScript(.resumed) }
+        }
+    }
+
+    /// Has the helper run the pause script, if there is one: it starts it without the app's Full Disk Access, and notes how it went.
+    /// The menu follows the helper's file. The click has closed it, so a failure is also a notification. Called on `work`.
+    private func runThePauseScript(_ event: PauseScript.Event) {
+        guard SettingsReader.pauseScript(locations: locations) != nil else { return }
+        pauseScript.async {
+            let answer = HelperProgram.run(["pause-script"] + event.arguments)
+            guard answer.end != .exit(0) else { return }
+            let why = answer.lines.last { !$0.isEmpty } ?? answer.words
+            AppLog.note("the pause script failed: \(why)")
+            DispatchQueue.main.async { self.notifier.showPauseScriptFailed(text: why) }
         }
     }
 }

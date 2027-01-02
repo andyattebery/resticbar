@@ -13,7 +13,7 @@ final class PhoneMessagesTests: XCTestCase {
         web = FakeWeb()
         said = []
         try home.store.makeFolder()
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
     }
 
     override func tearDown() {
@@ -243,7 +243,7 @@ final class PhoneMessagesTests: XCTestCase {
         web.noAnswer("POST", path)
         XCTAssertEqual(send(client()), 0)
         XCTAssertNil(refused())
-        XCTAssertEqual(said, ["phone: not sent, Pushover wasn't reached: no answer in time"])
+        XCTAssertEqual(said, ["phone: not sent, Pushover wasn't reached: timed out"])
         // So the next round tries again at once.
         try web.answer("POST", path, fixture: "pushover-sent")
         XCTAssertEqual(send(client(), at: now.addingTimeInterval(60)), 1)

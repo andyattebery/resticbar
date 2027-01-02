@@ -59,8 +59,8 @@ enum HelperProgram {
         case ("secrets", "status"): code = Changing.secretsStatus(secrets: mac.keychain, say: say)
         case ("secrets", "show"): code = Changing.showSecrets(secrets: mac.keychain, toTheApp: true, say: say)
         case ("sizes", _): code = sizes(json, mac, say: say)
-        case ("checks", _): code = Commands.checks(locations: mac.locations, secrets: mac.keychain, web: NoNetwork(), say: say)
-        case ("silence", _): code = Commands.silence(locations: mac.locations, secrets: mac.keychain, web: NoNetwork(), say: say)
+        case ("pause-script", _):
+            code = Commands.pauseScript(arguments: Array(arguments.dropFirst()), locations: mac.locations, script: mac.pauseScript, say: say) ?? Outcome.exitUsage
         default:
             // The app calls something that this file doesn't know yet.
             complain("the test copy has no stand-in for “\(arguments.joined(separator: " "))”")

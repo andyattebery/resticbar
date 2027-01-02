@@ -12,7 +12,7 @@ final class LeftOutDraftTests: XCTestCase {
             Settings.BackupSet(name: "containers", title: "Containers", paths: [home + "/Library/Containers"], excludeFiles: [shared], skipCloudOnlyFiles: true, schedule: []),
         ]
         return SettingsValues(settings: settings, lists: [.init(file: shared, sets: ["home", "containers"], entries: entries), .init(file: own, sets: ["home"], entries: ownEntries)],
-                              kept: .init(), keysChangedHere: [])
+                              keysChangedHere: [])
     }
 
     private func draft(_ set: String = "home", _ values: SettingsValues? = nil) -> LeftOutDraft { LeftOutDraft(set: set, values: values ?? self.values(), home: home, ownList: "/lists/excluded-" + set) }

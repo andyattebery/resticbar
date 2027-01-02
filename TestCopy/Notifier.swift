@@ -7,6 +7,7 @@ final class Notifier {
         var identifier: String
         var set: String?
         var overdue: Bool
+        var detail: String?
     }
 
     var onClick: ((Click) -> Void)?
@@ -16,5 +17,6 @@ final class Notifier {
     func readPermission(onChange: @escaping () -> Void) {}
     func showNew(store: StateStore) {}
     func showOverdue(set: String, title: String, text: String) { Run.note("notification: \(title): \(text)") }
+    func showPauseScriptFailed(text: String) { Run.note("notification: \(MenuState.pauseScriptText): \(text)") }
     func showNothingDone(title: String, text: String) { Run.note("notification: \(title): \(text)") }
 }

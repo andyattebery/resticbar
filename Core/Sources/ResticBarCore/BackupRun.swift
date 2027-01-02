@@ -17,20 +17,24 @@ public struct RunEnvironment {
     public var timeZone: TimeZone
     /// The form of times in a message for the owner.
     public var locale: Locale
-    /// The network, for the phone's messages and the pause's silence.
+    /// The network, for the phone's messages and the ping.
     public var web: WebTransport
     /// launchd, which is asked to start the other sets when a pause is over.
     public var launchctl: Launchctl
     /// A file's data protection class, read without opening it.
     public var protectionClass: (String) -> Int?
+    /// The owner's script at a pause's end, by its path.
+    public var pauseScript: (String, Locations) -> PauseScript
 
     public init(locations: Locations, secrets: SecretStore, power: PowerSource = SystemPowerSource(),
                 keepAwake: KeepAwake = SystemKeepAwake(), clock: @escaping () -> Date = Date.init,
                 baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
                 setLockPatience: TimeInterval = 2, timeZone: TimeZone = .current, locale: Locale = .current,
                 web: WebTransport = SystemWebTransport(), launchctl: Launchctl = SystemLaunchctl(),
-                protectionClass: @escaping (String) -> Int? = FileProtection.protectionClass(ofFileAt:)) {
+                protectionClass: @escaping (String) -> Int? = FileProtection.protectionClass(ofFileAt:),
+                pauseScript: @escaping (String, Locations) -> PauseScript = { PauseScript(path: $0, locations: $1) }) {
         self.protectionClass = protectionClass
+        self.pauseScript = pauseScript
         self.web = web
         self.launchctl = launchctl
         self.locations = locations
@@ -107,28 +111,11 @@ public final class BackupRun {
 
         // The pause.
         let now = environment.clock()
-        _ = noticeAPauseThatIsOver(settings: settings, now: now)
-        if let pause = Pause.read(store: store) {
-            if pause.isOn(now) {
-                log.write(set: setName, "paused until \(TimeText.stamp(pause.ends, zone: environment.timeZone)): no backup")
-            }
-            tendTheSilence(settings: settings)
-            // Read again, with the time as it is now: the requests can take a while, and if the pause was
-            // ended meanwhile, whoever ended it found this set at work and left its backup to this run.
-            if let still = Pause.read(store: store), still.isOn(environment.clock()) {
-                if !pause.isOn(now) { log.write(set: setName, "a pause began meanwhile: no backup") }
-                return 0
-            }
-            if pause.isOn(now) {
-                log.write(set: setName, "the pause ended meanwhile: the backup goes on")
-                // It may have run out by itself during the requests. Then this run is who notices, or the next
-                // start of another set would, and would start this set a second time. And it tends once more:
-                // a pause that never had its silence gets one for the margin.
-                if noticeAPauseThatIsOver(settings: settings, now: environment.clock()) {
-                    tendTheSilence(settings: settings)
-                }
-            }
+        if let pause = Pause.read(store: store), pause.isOn(now) {
+            log.write(set: setName, "paused until \(TimeText.stamp(pause.ends, zone: environment.timeZone)): no backup")
+            return 0
         }
+        let pauseIsOver = noticeAPauseThatIsOver(settings: settings, now: now)
 
         // A run that died: its writer is gone, since this process holds the set's lock.
         if let leftOver = store.read(RunState.self, from: store.runFile(set: setName)) {
@@ -141,6 +128,10 @@ public final class BackupRun {
         // One at a time.
         let started = environment.clock()
         writeRun(RunState(set: setName, started: started, phase: .waiting, since: started, progress: nil))
+        // The other sets go on meanwhile, and this one waits for it: so the menu says.
+        if pauseIsOver, let script = settings.pauseScript {
+            _ = environment.pauseScript(script, environment.locations).run(.resumed, store: store, now: environment.clock()) { self.log.write(set: self.setName, $0) }
+        }
         guard let runLock = FileLock.lock(at: store.runLockFile, giveUp: { self.stop != nil }) else {
             log.write(set: setName, "cancelled while it waited for its turn")
             _ = finish(started: started, outcome: stop ?? .cancelled, resticExitCode: nil, message: "")
@@ -164,6 +155,9 @@ public final class BackupRun {
         var unreadable = LastResult.Unreadable(count: 0, items: [])
         var applesOwn = LastResult.Unreadable(count: 0, items: [])
         var summary: ResticSummary?
+        // On mains power until the run ends, the ping included.
+        var awake = false
+        defer { if awake { environment.keepAwake.end() } }
         // The repository's address and password. Only now: a run can wait for hours for its turn.
         var access: RepositoryAccess?
 
@@ -190,9 +184,8 @@ public final class BackupRun {
                 message = ProblemText.missingFolder(environment.locations.shorten(gone))
                 break
             }
-            let awake = environment.power.isOnMains()
+            awake = environment.power.isOnMains()
             if awake { environment.keepAwake.begin() }
-            defer { if awake { environment.keepAwake.end() } }
 
             removeStaleLocks(settings: settings, access: read)
 
@@ -247,6 +240,7 @@ public final class BackupRun {
         if outcome != .cancelled, outcome != .interrupted, let access {
             askRepository(settings: settings, access: access)
         }
+        if outcome == .ok { ping(set) }
         return outcome.helperExitCode(resticExitCode: exitCode)
     }
 
@@ -271,8 +265,8 @@ public final class BackupRun {
         }
     }
 
-    /// Marks a pause that has run out as ended, and asks launchd to start every other set. Only the one caller
-    /// that notices does that, and gets true.
+    /// Ends a pause that has run out, and asks launchd to start every other set. Only the one caller that notices does that, and
+    /// gets true: the pause script is its to run.
     private func noticeAPauseThatIsOver(settings: Settings, now: Date) -> Bool {
         guard Pause.finishIfOver(store: store, now: now) else { return false }
         log.write(set: setName, "the pause is over: starting the other sets")
@@ -282,6 +276,23 @@ public final class BackupRun {
             }
         }
         return true
+    }
+
+    /// Calls the set's ping URL, and notes how that went. Not while a pause is on, which can have begun during the run: a ping could
+    /// start a monitor again that the pause script has just paused.
+    /// The URL is the one that is saved by now: it can have been changed during the run.
+    private func ping(_ set: Settings.BackupSet) {
+        func saved() -> URL? {
+            guard case .ok(let now) = SettingsReader.read(locations: environment.locations) else { return set.pingURL }
+            return now.set(named: setName)?.pingURL
+        }
+        guard let url = saved() else { return store.remove(store.pingFile(set: setName)) }
+        let now = environment.clock()
+        if let pause = Pause.read(store: store), pause.isOn(now) { return log.write(set: setName, "ping: skipped, backups are paused") }
+        let failed = Ping.send(url, transport: environment.web)
+        log.write(set: setName, failed.map { "ping: failed, \($0)" } ?? "ping: sent")
+        // What is known of one URL says nothing about the next.
+        if saved() == url { try? store.write(PingState(time: now, failed: failed), to: store.pingFile(set: setName)) }
     }
 
     private func removeStaleLocks(settings: Settings, access: RepositoryAccess) {
@@ -376,11 +387,6 @@ public final class BackupRun {
         let client = settings.pushover ? PushoverClient(secrets: environment.secrets, transport: environment.web) : nil
         PhoneMessages.sendPending(client: client, store: store, now: environment.clock(),
                                   say: { self.log.write(set: self.setName, $0) })
-    }
-
-    private func tendTheSilence(settings: Settings) {
-        Pause.tend(grafana: settings.grafana, secrets: environment.secrets, host: settings.repository.host, store: store, transport: environment.web,
-                   now: environment.clock(), say: { self.log.write(set: self.setName, $0) })
     }
 
     private func askRepository(settings: Settings, access: RepositoryAccess) {

@@ -9,8 +9,9 @@ struct MadeUpState {
     let shows: (MenuState) -> Bool
     /// What "Back Up Now" has to end with in this state, where the state is about that.
     var backupEnds: Outcome?
-    /// The app's menu stays as it is: only Settings shows it, where the backup Home is. A click on such a state opens that.
-    var showsInSettings = false
+    /// The app's menu stays as it is: only Settings shows it, with these words, where the backup Home is. A click on such a
+    /// state opens that.
+    var showsInSettings: [String] = []
     let make: (MadeUpMac) -> Void
 
     /// One problem, and no other.
@@ -19,7 +20,7 @@ struct MadeUpState {
     }
 
     static let normal = MadeUpState(title: "Normal", shows: { menu in
-        menu.problems.isEmpty && menu.notes.isEmpty && menu.restoreLine == nil && menu.applesOwnLines.isEmpty && menu.setLines.count == 2 && hasBackups(menu)
+        menu.problems.isEmpty && menu.notes.isEmpty && menu.restoreLine == nil && menu.applesOwnLines.isEmpty && menu.failedPings.isEmpty && menu.setLines.count == 2 && hasBackups(menu)
             && menu.icon == .idle && menu.headline == nil && menu.action == .backUpNow(enabled: true)
     }, make: { _ in })
 
@@ -53,10 +54,13 @@ struct MadeUpState {
             problem("Background App Activity Turned Off", "switched-off") { $0.backgroundItems.switchedOff = [$0.locations.jobFile(forSet: "home").lastPathComponent] },
             problem("Settings Error", "settings") { $0.remember(); $0.preferences.values["restic"] = "/opt/homebrew/bin/no-such-restic" },
             problem("No Settings", "settings") { $0.neverHadResticBar() },
+            problem("Pause Script Failed", MenuState.pauseScriptID) { $0.pauseEndedWithoutTheScript() },
             MadeUpState(title: "Notifications Turned Off", shows: { $0.problems.isEmpty && $0.notes == [MenuState.notificationsOffText] }) { $0.notificationsAreOn = false },
         ],
         [
-            MadeUpState(title: "Protected macOS Files Skipped", shows: { $0.problems.isEmpty && $0.applesOwnLines.map(\.id) == ["apples-own-home"] }, showsInSettings: true) { $0.skippedProtectedFiles() },
+            MadeUpState(title: "Protected macOS Files Skipped", shows: { $0.problems.isEmpty && $0.applesOwnLines.map(\.id) == ["apples-own-home"] }, showsInSettings: ["Skipped", "2 protected macOS files"]) { $0.skippedProtectedFiles() },
+            MadeUpState(title: "Ping Failed", shows: { $0.problems.isEmpty && $0.failedPings.keys.sorted() == ["home"] },
+                        showsInSettings: ["Ping URL", "Last ping failed: server returned 404"]) { $0.pingFailed() },
             MadeUpState(title: "Unfinished Restore", shows: { $0.problems.isEmpty && $0.restoreLine == .unfinished }) { $0.stoppedARestore() },
             MadeUpState(title: "Repository Without Backups", shows: { $0.problems.isEmpty && !$0.setLines.isEmpty && !hasBackups($0) }) { $0.openAnEmptyRepository() },
         ],
@@ -79,7 +83,7 @@ struct MadeUpState {
 extension MadeUpMac {
     func beNormal() {
         mend()
-        for file in [store.alertsFile, store.restoreFile] { try? FileManager.default.removeItem(at: file) }
+        for file in [store.alertsFile, store.restoreFile, store.pauseScriptFile, store.pingFile(set: "home")] { try? FileManager.default.removeItem(at: file) }
         for set in ["home", "containers"] {
             try? store.write(result(.ok, of: set, code: 0), to: store.lastFile(set: set))
             // A schedule counts from its job file's date too: nothing is due.
@@ -131,6 +135,17 @@ extension MadeUpMac {
             _ = launchd.bootout(label: Locations.label(forSet: set))
             try? FileManager.default.removeItem(at: locations.jobFile(forSet: set))
         }
+    }
+
+    /// At the end of a pause, an hour ago. The next one fails too.
+    func pauseEndedWithoutTheScript() {
+        scriptFails = "curl: (6) Could not resolve host: grafana.example.com"
+        try? store.write(PauseScriptState(event: .resumed, time: Date().addingTimeInterval(-3600), failed: scriptFails!), to: store.pauseScriptFile)
+    }
+
+    func pingFailed() {
+        pingsFail = true
+        try? store.write(PingState(time: Date(), failed: "server returned 404"), to: store.pingFile(set: "home"))
     }
 
     func skippedProtectedFiles() {
@@ -198,7 +213,7 @@ final class StatesMenu: NSObject {
         guard let status, let state = line.representedObject as? MadeUpState else { return }
         line.menu?.items.forEach { $0.state = $0 === line ? .on : .off }
         state.begin(on: .shared, status: status)
-        guard state.showsInSettings else { return }
+        guard !state.showsInSettings.isEmpty else { return }
         // After this menu has closed.
         DispatchQueue.main.async {
             UserDefaults.standard.set(SettingsPane.backups.rawValue, forKey: SettingsPane.key)

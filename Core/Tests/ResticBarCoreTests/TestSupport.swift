@@ -172,7 +172,7 @@ func madeUpSettings(sets: [(name: String, title: String, paths: [String])] = [("
              sets: sets.map { Settings.BackupSet(name: $0.name, title: $0.title, paths: $0.paths, excludeFiles: [],
                                                  skipCloudOnlyFiles: false,
                                                  schedule: unscheduled.contains($0.name) ? [] : [Settings.ScheduleEntry(minute: 0)]) },
-             pauseChoicesDays: [1], openAtLogin: true, healthchecks: nil, grafana: nil, pushover: false)
+             pauseChoicesDays: [1], openAtLogin: true, pushover: false)
 }
 
 /// A stand-in for the app's preferences, in memory. No test reaches the real ones.
@@ -203,6 +203,8 @@ final class FakeSecrets: SecretStore {
     }
 
     var items: [Secret: Item] = [:]
+    /// The names of items that an older version left behind.
+    var left: Set<String> = []
     /// Which build of the app this is.
     var build = 1
     var isLocked = false
@@ -257,6 +259,14 @@ final class FakeSecrets: SecretStore {
         if silent.contains(secret) { return .failure(.noAnswer) }
         defer { items[secret] = nil }
         return .success(items[secret] != nil)
+    }
+
+    /// Of the names whose removal isn't answered.
+    var silentNames: Set<String> = []
+
+    func remove(named name: String) -> Result<Bool, SecretRefusal> {
+        calls.append("remove \(name)")
+        return silentNames.contains(name) ? .failure(.noAnswer) : .success(left.remove(name) != nil)
     }
 
     func written(_ secret: Secret) -> Date? { items[secret]?.written }
@@ -411,7 +421,7 @@ final class FakeWeb: WebTransport {
     }
 
     func noAnswer(_ method: String, _ path: String) {
-        queue(method, path, .failure(WebFailure("no answer in time")))
+        queue(method, path, .failure(WebFailure("timed out")))
     }
 
     private func queue(_ method: String, _ path: String, _ result: Result<WebAnswer, WebFailure>) {
@@ -452,18 +462,33 @@ final class FakeWeb: WebTransport {
 }
 
 extension TestHome {
-    /// Good settings with the three services in them, each with a made-up key in the keychain.
-    func settingsWithServices() throws -> [String: Any] {
-        secrets[.healthchecksKey] = "made-up-read-key"
-        secrets[.grafanaToken] = "made-up-grafana-token"
+    /// Good settings with Pushover in them, and its made-up keys in the keychain.
+    func settingsWithPushover() throws -> [String: Any] {
         secrets[.pushoverToken] = "made-up-token-123"
         secrets[.pushoverUser] = "made-up-user-456"
         var object = settingsObject()
-        object["healthchecks"] = ["url": "https://healthchecks.example.com", "checks": ["nightly-prune", "restore-test", "full-read"]]
-        object["grafana"] = ["url": "https://grafana.example.com",
-                             "matchers": [["name": "__alert_rule_uid__", "value": "no-new-backups", "isRegex": false, "isEqual": true]],
-                             "silenceMarginMinutes": 120]
         object["pushover"] = true
         return object
+    }
+}
+
+extension TestHome {
+    /// An executable file in a folder that nobody else can write to.
+    func script(_ lines: String, name: String = "pause", mode: Int = 0o755, folder: String = "bin", folderMode: Int = 0o755) throws -> String {
+        let manager = FileManager.default, place = root.appendingPathComponent(folder)
+        try manager.createDirectory(at: place, withIntermediateDirectories: true)
+        let file = place.appendingPathComponent(name)
+        try Data("#!/bin/sh\n\(lines)\n".utf8).write(to: file)
+        try manager.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+        try manager.setAttributes([.posixPermissions: folderMode], ofItemAtPath: place.path)
+        return file.path
+    }
+
+    /// One that notes each of its calls in the home's "calls".
+    func notingScript() throws -> String { try script(#"echo "$@" >> "\#(root.path)/calls""#) }
+
+    /// What that one was called with.
+    func scriptCalls() -> [String] {
+        ((try? String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 }

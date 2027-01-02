@@ -4,9 +4,10 @@ ResticBar is a menu bar app for macOS. It runs [restic](https://restic.net) back
 
 **The goal: ResticBar stands on its own.** Anyone who uses restic on a Mac should be able to use it. An installer, such as a playbook, is one way to configure it, and never needed.
 
+**The rule that keeps it so:** ResticBar knows this Mac and the restic repository. It sends reports out, and reads or controls no other system. What else should happen around a backup belongs to whoever gets the report, or to a script of the owner's.
+
 It isn't there yet. What is still missing:
 - A Mac without settings gets its first ones from an installer. From then on nearly everything can be changed in the app.
-- A pause knows only Grafana, and an installer names the alerts that it silences.
 - What the repository's side has to know of a backup, for its cleanup, its tests and its alerts, is set up elsewhere.
 - It is built from source and signed with the certificate of whoever builds it. It isn't notarized or sold.
 
@@ -20,9 +21,9 @@ How the code does this is in [ARCHITECTURE.md](ARCHITECTURE.md).
 | The command line | yes |
 | It shows the status | yes |
 | It shows errors from the Mac's side | yes |
-| It shows results from the server's side | yes |
+| It tells a URL of each successful backup | yes |
 | Cancel | yes |
-| Pause | yes |
+| Pause, with a script of the owner's | yes |
 | The window with the backups: every backup, its folders, a search by name, a look at a file, and a restore into a new folder | yes |
 | It reads a backup and restores from it, in the background program | yes |
 | It has a settings window | yes |
@@ -34,8 +35,10 @@ A change that builds a part changes its row.
 
 - **Repository:** the restic repository the backups go to. The app has one.
 - **Set:** paths that are backed up together, on a schedule of their own. Two sets are usual: the home folder every hour, and one folder that changes a lot once a day. All sets go to the same repository under the same host name, and are told apart by their paths.
-- **Settings:** everything that belongs to a particular Mac: the name its backups are stored under, the sets, and the addresses of other services. They are in the Mac's preferences, under the app's identifier. An installer saves them, and so does the settings window. Nothing about a particular Mac or network is in the app itself.
-- **Secrets:** the repository's address, which can hold a login, its password, and the keys of the other services. They are in the Mac's login keychain. An installer or the settings window hands them over, and only the background program saves and reads them. It hands them to the settings window, so that the owner can see them.
+- **Settings:** everything that belongs to a particular Mac: the name its backups are stored under, the sets, and the pause script. They are in the Mac's preferences, under the app's identifier. An installer saves them, and so does the settings window. Nothing about a particular Mac or network is in the app itself.
+- **Secrets:** the repository's address, which can hold a login, its password, and Pushover's two keys. They are in the Mac's login keychain. An installer or the settings window hands them over, and only the background program saves and reads them. It hands them to the settings window, so that the owner can see them.
+- **Ping URL:** an address that a set calls after each successful backup.
+- **Pause script:** a program of the owner's that is run when a pause starts and when it ends. It is no part of the app.
 - **Installer:** whatever puts the app in place and hands it settings and secrets, such as a playbook. There needn't be one.
 - **Background program:** what macOS's launchd starts when a set is due. It runs restic.
 - **Menu bar item:** what the owner sees and clicks.
@@ -43,7 +46,7 @@ A change that builds a part changes its row.
 ## It runs the backups
 
 - launchd starts the background program for each set on the set's schedule, for example at every full hour, or every day at 12:30. launchd keeps the schedule, so a run missed during sleep is made up at the next wake. The app has no timers of its own for this.
-- A set's schedule can be empty. launchd then never starts that set by itself: it is backed up when the owner clicks "Back Up Now", and when a pause is ended or noticed to be over. That is for an installer that puts the app in place before it takes the schedule over from another tool. While every schedule is empty and the menu bar item is quit, nothing starts the background program: a pause that runs out isn't noticed, its silence isn't looked after, and a message for the phone isn't tried again, until the menu bar item runs or a set is started. The menu has a plain line for each set without a schedule: `Home: backs up manually`.
+- A set's schedule can be empty. launchd then never starts that set by itself: it is backed up when the owner clicks "Back Up Now", and when a pause is ended or noticed to be over. That is for an installer that puts the app in place before it takes the schedule over from another tool. While every schedule is empty and the menu bar item is quit, nothing starts the background program: a pause that runs out isn't noticed, and a message for the phone isn't tried again, until the menu bar item runs or a set is started. The menu has a plain line for each set without a schedule: `Home: backs up manually`.
 - The background program starts restic for the set: with the set's paths, its lists of what is left out, and the host name from the settings. A set can say that files which are only in iCloud are skipped, since reading one would download it.
 - The app's own state folder isn't part of a backup: restic is told to leave it out, whatever the settings' lists say. That holds for a set that reaches the folder through the home folder's own path, as `~` does. The app rewrites a file there twice a second during a run, and a file that vanishes while restic reads it would fail the run.
 - One backup runs at a time. A set whose turn comes while another runs waits for it. When its turn comes it reads the settings again, so it never goes on with ones that were changed meanwhile.
@@ -92,7 +95,7 @@ A menu bar item with a menu, and windows behind it:
 
 - It is a Mac menu: a click on an item closes it, "Pause For" has a submenu, and a line that can't be clicked is grey. A line that can be clicked and ends in "…" has more behind it, in a window. In a grey line it says that something goes on, as `Preparing to back up Home…` does in Time Machine's menu. "Browse Backups" has none, since it needs nothing more: as Time Machine's own item for its window.
 - Its order: a problem first, when there is one; then what goes on now, with what stops or starts it; then the last backups, with the window for all of them, and directly below that the one line about a restore, with "Cancel Restore" while it runs; then what is no problem and still asks for a look.
-- **A line is there only when something follows from it.** That the server's checks passed isn't said in the menu, nor how a restore ended once the owner has seen it. On most days the menu has neither a problem nor one of the plain lines.
+- **A line is there only when something follows from it.** How a restore ended isn't said in the menu once the owner has seen it. On most days the menu has neither a problem nor one of the plain lines.
 - While a backup runs: which set, the percentage, up to 99, and the time left, as restic reports them. When files have grown since restic counted them, it has no time left to show. A set that waits for another says so on its own line.
 - For each set, under the heading "Latest Backup": when that was. The time is the repository's own: the newest backup it lists for the set. The app asks after every run. If the repository couldn't be asked then, and the Mac has had a good backup since the repository last answered, the line shows the time of that one, by the Mac's own record.
 - Times and dates follow the Mac's own format: `today at 3:00 PM`, or `today at 15:00` where 24-Hour Time is turned on in System Settings, and `Dec 31, 2025 at 8:34 AM` or `31 Dec 2025 at 08:34` for a day more than six days away. The words around them are English. That holds for the menu, the windows and the messages. Only the name of a folder that a restore makes has a fixed form, `2026-01-05 15-04`.
@@ -100,7 +103,7 @@ A menu bar item with a menu, and windows behind it:
   - It can't be clicked while the settings are wrong, while launchd has no job for any set, or while the background program is still finishing its last run: launchd would start nothing then.
   - A few seconds after a click, the menu says so if a set shows no sign of having started. macOS can accept a start and still refuse to launch the background program. The click has closed the menu, so a click that did nothing, on "Back Up Now", on a duration of a pause or on "End Pause", is also said in a notification. The menu's line goes once that backup shows a sign of having started after all, or once the pause is on, or over; or with the next such click.
 - The icon shows one state: backing up, else paused, else a problem, else idle. Each has a shape of its own. VoiceOver says it too: "ResticBar, backing up". What the problem is, is in the menu, and a click on it opens the window "Details" with the whole of it.
-- **Details** has what a line of the menu has no room for: since when a backup fails and when it was last tried, the files by reason, each with its name and its folder, whole however long they are, since when a check of the server has been down. The window is as big as what it shows, and its title says what it is about, such as "Home Backup". It stays current while it is open, and says so when the problem is over. Where the fix is in System Settings, it has a button that opens the page: for Full Disk Access, for notifications and for background activity.
+- **Details** has what a line of the menu has no room for: since when a backup fails and when it was last tried, the files by reason, each with its name and its folder, whole however long they are. The window is as big as what it shows, and its title says what it is about, such as "Home Backup". It stays current while it is open, and says so when the problem is over. Where the fix is in System Settings, it has a button that opens the page: for Full Disk Access, for notifications and for background activity.
 - **A backup that is overdue is a problem:** `Home: backup overdue`. A set's next backup is due at the first start of its schedule after its last run ended, and not before the schedule's longest gap has passed since that end: an hour for a set that runs every hour, a day for one that runs daily. When that time has passed, no run has ended since, and the Mac has been awake for 90 minutes since the menu bar item first saw it, the set is overdue. A shorter wait could be wrong just after the Mac wakes: launchd makes up for a missed start then.
   - A run that is cut off, by a restart or a crash, or that finds wrong settings, is no end of a backup. A cancelled one is. A new or changed schedule counts from the time its job was written.
   - It isn't said during a pause, of a set without a schedule, or where the menu already says why nothing starts: wrong settings, a set that isn't scheduled, background activity that is turned off. After any of these the 90 minutes begin again, as they do when the menu bar item is opened.
@@ -152,16 +155,17 @@ A menu bar item with a menu, and windows behind it:
 - A cancelled run isn't a failure. Neither is a run that a restart of the Mac cut off. But the gap that such a run leaves is noticed: while no other run ends after it, the set becomes overdue.
 - If notifications aren't allowed for the app, the menu says so in a plain line, and Details has a button that opens the page in System Settings.
 
-**What it can't report:** that it isn't running at all. An overdue backup is only noticed while the menu bar item runs. Something outside the Mac should watch that new backups keep arriving, such as an alert on the repository's side. Nor that a program keeps real data in a file that macOS keeps closed: no backup can read it, and only the settings window and the log name it.
+**What it can't report:** that it isn't running at all. An overdue backup is only noticed while the menu bar item runs. Something outside the Mac should notice when successful backups stop: the ping URL is for that. Nor that a program keeps real data in a file that macOS keeps closed: no backup can read it, and only the settings window and the log name it.
 
-## It shows results from the server's side
+## It tells a URL of each successful backup
 
-- Jobs on the repository's side, such as a cleanup, a test restore and a full read, can each report to a check on a [Healthchecks](https://healthchecks.io) server. The settings name the checks. The app reads their results from Healthchecks with a read-only key, and says which of them failed, and since when. It never logs in to the server.
-- **The menu has nothing of them while they pass.** The settings window has one line: "Checks passed", with the time of the newest report, or how many of them passed.
-- A check that Healthchecks calls down is a problem, with a line of its own that says since when: its job reported a failure, or its report is overdue past its grace time. `Server: restore-test has been down since Sunday 9:00 AM`. The time is that of the first failure, not of the newest report: Healthchecks keeps when a check changed. Where it can't say so, the line has no time. Details has the time of the last report too.
-- A check the settings name that Healthchecks doesn't list is a problem as well. A check inside its grace time, one that never reported and a paused one aren't: they only count as not passed in the settings window's line.
-- The app sends no notification for any of this: Healthchecks sends its own.
-- The background program asks Healthchecks, since only it can read the key. The menu bar item has it ask at its own start, every 15 minutes, when the menu opens, and when that part of the settings changes. When it can't be asked, the last answer stays. The settings window says so at once, and the menu in a plain line after a day without an answer, since a Mac without a network is no news. That is no problem for the icon.
+- Each set can have a **ping URL**. After each successful backup the background program sends one request to it, and at no other time: not when a backup starts, fails or is cancelled, and not while a pause is on.
+- That is what a monitor needs that raises the alarm when the pings stop, such as [Healthchecks](https://healthchecks.io), Uptime Kuma or Dead Man's Snitch. So the owner hears of it also when the Mac is off, or when ResticBar is gone.
+- Each set has a URL of its own. With one for two sets, the one that runs every hour would hide that the other has stopped.
+- The request is a `GET`, and the address is `https`. It can have a query. A redirect isn't followed, and counts as a failure.
+- It is the last thing that a run does, and takes 20 seconds at most. Whether it works changes nothing about the backup. A ping that failed isn't tried again: the next successful backup sends the next one.
+- **When the last ping failed,** the settings window says so below the field, with the reason: `Last ping failed: server returned 404`. The menu doesn't say it: whoever waits for the ping does. Healthchecks answers an address without a check with 200 and the words "OK (not found)". That counts as a failure too: `check not found`.
+- Whoever knows a ping URL can send pings to it. So it is in no log, no state file, no error and no notification. It is in the settings, and `settings changes` prints it with them.
 
 ## Cancel
 
@@ -174,14 +178,15 @@ A menu bar item with a menu, and windows behind it:
 - A pause ends by itself, and can be ended early by hand. While a pause is on, "End Pause" stands in place of "Pause For", "Back Up Now" isn't offered, and the menu says when the pause ends.
 - A pause lasts through a restart of the Mac.
 - When a pause ends, every set is backed up right away. If it ends by itself while the menu bar item isn't running, that happens at the next scheduled start of any set. While the settings are wrong, "End Pause" ends the pause and nothing is started.
-- A pause also sets a silence in [Grafana](https://grafana.com), for the alerts the settings name. That is for an alert that fires when no new backup has arrived for a while. The silence ends a little after the pause, by a margin from the settings, so the first backups have arrived before the alert looks again.
-- Ending the pause early shortens the silence to the same margin. It doesn't remove it at once.
-- After any end of a pause the alert stays silent for the margin: also when the pause never had a silence, because Grafana wasn't reached while it was on.
-- If Grafana can't be reached when a pause starts, the menu says "The alert isn't silenced", and the app keeps trying. After a request whose answer never came it first asks Grafana for two minutes whether the silence was made after all. If a silence can't be shortened, ended or found again, it says "The alert's silence isn't as it should be", and keeps trying until that silence's own end. Both are problems, with the reason in Details. While the pause is on, the icon still shows the pause.
-- No silence stands without the app knowing of it. Before it asks Grafana for one, it notes that; if the answer never comes, it later asks Grafana for a silence with that comment, and makes no other until it knows. That needs a token that may list silences.
-- The silence's comment names the Mac by the settings' host name, and says until when.
-- A silence is made for the alerts and the Grafana that the settings name at that time. If those change during a pause, the pause has to be ended and started again.
-- Without Grafana in the settings, a pause only stops the backups.
+- **A pause can run a script of the owner's.** That is for whatever else should know of a pause, such as an alert that fires when no new backup arrives. It can be any program. The settings name it, and ResticBar runs it twice:
+  - when a pause starts, as `<script> paused 2026-01-08T15:00:00Z`, with the time at which the pause will end, in UTC;
+  - when a pause ends, by itself or by hand, as `<script> resumed`. The other backups are started first.
+- It is run once for each start and once for each end, and not again when it fails. One end isn't told: that of a pause which ran out and was replaced by a new one before anybody had noticed.
+- It has 60 seconds. Then it is stopped, with whatever it has started. An exit code of 0 means that it worked. One that was cut off, as by a restart of the Mac, counts as failed: `The script was interrupted.`
+- **When it didn't work** the menu says `Pause script failed`. That is a problem, and Details has the last line that the script printed, or why it couldn't be run. After a pause's start it stands while that pause is on, and after a pause's end for a day. The next time the script works it goes. While the pause is on, the icon still shows the pause. When the menu bar item had the script run, there is a notification too.
+- **The script doesn't get ResticBar's Full Disk Access,** and it is run only if nobody but the owner can change it: the file and its folder belong to the owner or to the system, and nobody else may write to them.
+- A script that is gone stops no backup. The next pause says that it can't be found.
+- When the menu bar item isn't running, the background program notices a pause's end at the next scheduled start, and runs the script then.
 
 ## The window with the backups
 
@@ -432,22 +437,24 @@ The background program does what the window with the backups needs. Each of thes
 
 | Pane | What can be changed |
 |---|---|
-| General | whether the app opens at login; the durations that a pause offers; how long a backup waits for a locked repository; the repository's address and password, and the name the backups are stored under. The path to restic is only shown |
-| Backups | the sets, in a list: one can be added or removed, and for each its name, its folders, its schedule, what is excluded, and whether files that are only in iCloud are skipped. Apple's own files that its last run couldn't read are only shown |
-| Services | for Healthchecks, Grafana and Pushover: on or off, the address, the checks' names, how long the alert stays silent after a pause, and the keys. Which alerts a pause silences, and whether the server's checks passed, is only shown |
+| General | whether the app opens at login; the durations that a pause offers, and its script; how long a backup waits for a locked repository; the repository's address and password, and the name the backups are stored under. The path to restic is only shown |
+| Backups | the sets, in a list: one can be added or removed, and for each its name, its folders, its schedule, what is excluded, whether files that are only in iCloud are skipped, and its ping URL. Apple's own files that its last run couldn't read are only shown |
+| Notifications | the messages for the phone: whether Pushover is on, and its two keys |
 
-- **When a change counts.** A switch and a pop-up count at once, a text field when it is left, or when the window closes or the app quits. The repository's fields count together, with "Save" below them, since they are tried together first. A schedule, folders and what is excluded are in sheets of their own. A service that isn't set up yet is filled in first and saved when it is turned on. A few values of one kind, such as the durations of a pause or the names of checks, are a list with + and −. The list of folders and the two of what is excluded also take what is dragged into them from Finder, as Time Machine's list does.
+- **When a change counts.** A switch and a pop-up count at once, a text field when it is left, or when the window closes or the app quits. The repository's fields count together, with "Save" below them, since they are tried together first. A schedule, folders and what is excluded are in sheets of their own. Pushover's keys are filled in first and saved when it is turned on. The durations of a pause are a list with + and −. The list of folders and the two of what is excluded also take what is dragged into them from Finder, as Time Machine's list does.
+- **What can be typed into has a border,** and all these fields of a pane begin and end at the same place. An address that doesn't fit is cut in the middle, and the whole of it is in the tooltip.
 - **Nothing is saved that the app would refuse.** The reason stands beside the field.
 - **While a backup runs or waits,** folders, schedules, the repository, adding and removing are dimmed. A changed schedule is loaded into launchd at once, and only that set's job.
 - **Schedules:** every hour, every 2, 3, 4, 6, 8 or 12 hours, or every day. Another one that an installer saved is shown and stays until one of these is picked.
 - **A new address or password is tried first:** restic opens the repository with it. If it has no backups under this Mac's name, the window says so, and "Save Anyway" saves it. Closing the window with changes that aren't saved asks first. 
 - **The saved address, password and keys are shown,** in the fields where they are changed, each password and key as dots until the eye beside it is clicked. The login that is in the address of a REST server has fields of its own. They are read from the keychain while the window is open, and the background program gives them to ResticBar alone: any other program that asks gets nothing.
 - **Another folder or another name starts a history of its own.** The next backup reads every file again. Earlier backups stay in the repository, under their old folders or name. The window says so before it saves.
+- **The pause script** is chosen with "Choose…", and "Remove" takes it away. The button beside them shows how the script is called, as the help of a command-line tool would: its two calls, and what each argument means. A file that can't be run is refused, and so is one that somebody else can change.
 - **What is excluded** stands in two lists, each with its own + and −: "All Backups", which every set uses, and one for the set itself, also when nothing is in it yet. A list that only some sets use has their names. A new set gets what is excluded from all, and an empty list of its own. An item is a file or folder that was chosen, or a pattern in restic's form. Beside each stands how much space it takes, measured while the list is open. A click on a column's heading sorts by the name or by the size, and a second one turns it around. That is for reading only: the lists keep the order they have.
   - An item that restic can't read is refused, and so is one that would leave a backup empty.
   - After an item was taken off, the window says how much more the next backup gets, and whether there are files that can't be read, or can't be while the Mac is locked, which make a backup fail.
 - **Removing a set** needs another one to be left. Its backups stay in the repository. If another set leaves that folder out, the window says that nothing backs it up any more.
-- **A service that is turned off keeps its values and its key,** so it can be turned on again, until an installer that has it off runs. While a pause's silence is still being looked after, Grafana can't be changed: the app would lose the silence it has there.
+- **Pushover that is turned off keeps its keys,** so it can be turned on again, until an installer that has it off runs.
 - With wrong settings, or none, the window shows what is wrong and nothing can be changed.
 
 ## Permissions
@@ -455,19 +462,19 @@ The background program does what the window with the backups needs. Each of thes
 - **Full Disk Access** is granted to the app, once, by the owner in System Settings. macOS has no way to grant it from a script. The background program has the app's access, and restic inherits it from the background program. So a new version of restic changes nothing, and nothing has to sign restic.
 - Nothing may rest on a permission that an older macOS carried over. After a macOS update, the owner can remove the grant and give it again, and that has to be enough.
 - **Notifications** are allowed once by the owner, when macOS asks at the menu bar item's first start. That works for an app signed with a self-signed certificate.
-- **Local Network** isn't needed as long as every address in the settings is reached through a VPN or is on the internet: the repository, Healthchecks, Grafana and Pushover. An address on the local network is in "After the first version".
+- **Local Network** isn't needed as long as every address in the settings is reached through a VPN or is on the internet: the repository, the ping URLs and Pushover. An address on the local network is in "After the first version".
 
 ## Settings
 
-- The settings are in the Mac's preferences, under the app's identifier: where restic is, the name the backups are stored under, the sets with their paths, schedules and what is left out, the folders that count as Apple's own besides those the app knows by name, the durations a pause offers, and the addresses of Healthchecks and Grafana.
+- The settings are in the Mac's preferences, under the app's identifier: where restic is, the name the backups are stored under, the sets with their paths, schedules and what is left out, the folders that count as Apple's own besides those the app knows by name, the durations a pause offers, the pause script, and each set's ping URL.
 - Only the background program saves them. An installer hands it all of them, the settings window one change at a time. It checks them first and saves only when nothing is wrong. So wrong settings never replace right ones.
-- The addresses of Healthchecks and Grafana are `https`. A key never follows a redirect to another address.
+- A ping URL is `https`. Neither a ping nor a key ever follows a redirect to another address.
 - A value is the one that was saved last, by an installer or in the window. So each run of an installer puts its own values back, says which, and takes away a set that was added in the window. What was changed since the last install can be printed, so that it can be taken over there. No secret is in that.
 - Passwords and keys are in the Mac's login keychain. The settings hold none of them.
   - Only the background program reads them. macOS ties each to the exact build that saved it. So an installer has the new build save them again after every install, and an app that was replaced any other way can't back up.
   - What that is good for: no program can read a key by opening a file, and a copy of the home folder holds the keys only inside the keychain's own encrypted file.
   - What it doesn't do: it doesn't stop a program that already runs as the Mac's user. That can call the background program itself, put another restic in the place the settings name, or change an address in the settings.
-- A service that is left out of the settings turns its feature off: no Pushover messages, no results from the server's side, no silence with a pause.
+- What is left out of the settings is off: no Pushover messages, no pings, no script with a pause.
 
 ## What it doesn't do
 
@@ -494,8 +501,11 @@ Each gets a specification of its own first. Their order isn't decided.
 - The first start asks for what is needed: where restic is, the repository, the first set. It can make a new repository.
 - What the repository's side has to know of a set, for its cleanup, its test restore and its alerts, is set up in one go with the set. Today a set that is added or moved in the app isn't known there.
 
-### Alerts that aren't tied to Grafana
-- What a pause silences, and where a failure is reported, can be something else than Grafana and Pushover.
+### Cleanup and checks from the Mac
+- Today the repository's side clears out old backups and tests them. Where there is no such side, as with a repository in a cloud, ResticBar could run restic's `forget`, `prune` and `check` on a schedule of their own.
+
+### Keys for repositories in a cloud
+- restic takes the keys for S3, Backblaze B2 and others from its environment. ResticBar has no place for them yet, so such a repository can't be used.
 
 ### The backups over the local network
 - Before a run the app checks whether the repository's direct address answers. If so it uses that, and otherwise the address through the VPN. The app knows nothing about travel or locations.

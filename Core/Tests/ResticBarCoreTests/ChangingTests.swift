@@ -18,7 +18,7 @@ final class ChangingTests: XCTestCase {
         said = []
         began = []
         try FileManager.default.createDirectory(at: home.root.appendingPathComponent("photos"), withIntermediateDirectories: true)
-        var object = try home.settingsWithServices()
+        var object = try home.settingsWithPushover()
         object["sets"] = object["sets"] as! [[String: Any]] + [["name": "photos", "title": "Photos", "paths": ["~/photos"], "excludeFiles": ["~/excludes"],
                                                                 "skipCloudOnlyFiles": false, "schedule": [["hour": 12, "minute": 30]]]]
         try home.writeSettings(object)
@@ -169,10 +169,10 @@ final class ChangingTests: XCTestCase {
         XCTAssertEqual(said, ["another program is changing ResticBar’s settings"])
         XCTAssertTrue(try home.settings().openAtLogin)
         XCTAssertNil(Changing.alone(locations: home.locations, patience: 0.3) { 1 })
-        let keys = Data(#"{"grafana-token": "x"}"#.utf8), host = Data(#"{"host": "other-mac"}"#.utf8)
+        let keys = Data(#"{"pushover-token": "x"}"#.utf8), host = Data(#"{"host": "other-mac"}"#.utf8)
         XCTAssertEqual(Changing.setSecrets(json: keys, locations: home.locations, secrets: home.secrets, lockPatience: 0.3) { _ in }, 1)
         XCTAssertEqual(Changing.setRepository(json: host, locations: home.locations, secrets: home.secrets, lockPatience: 0.3) { _ in }, 1)
-        XCTAssertNotEqual(home.secrets[.grafanaToken], "x")
+        XCTAssertNotEqual(home.secrets[.pushoverToken], "x")
         XCTAssertEqual(home.calls(), [])
         lock.unlock()
         XCTAssertEqual(try change(.openAtLogin(false)), 0)
@@ -380,7 +380,7 @@ final class ChangingTests: XCTestCase {
         XCTAssertEqual(try repository(.init(address: "x")), 41)
     }
 
-    // MARK: - the services' keys
+    // MARK: - Pushover's keys
 
     private func keys(_ object: Any) throws -> Int32 {
         said = []
@@ -388,17 +388,17 @@ final class ChangingTests: XCTestCase {
     }
 
     func testAKeyIsSavedAndTheOthersStay() throws {
-        XCTAssertEqual(try keys(["grafana-token": " new-token\n"]), 0)
-        XCTAssertEqual(said, ["saved: grafana-token"])
-        XCTAssertEqual(home.secrets[.grafanaToken], "new-token")
+        XCTAssertEqual(try keys(["pushover-token": " new-token\n"]), 0)
+        XCTAssertEqual(said, ["saved: pushover-token"])
+        XCTAssertEqual(home.secrets[.pushoverToken], "new-token")
         XCTAssertEqual(home.secrets[.pushoverUser], "made-up-user-456")
-        XCTAssertEqual(marks, ["grafana-token"])
+        XCTAssertEqual(marks, ["pushover-token"])
         // The same key once more is no change.
-        XCTAssertEqual(try keys(["healthchecks-key": home.secrets[.healthchecksKey]!]), 0)
-        XCTAssertEqual(said, ["unchanged: healthchecks-key"])
-        XCTAssertEqual(marks, ["grafana-token"])
+        XCTAssertEqual(try keys(["pushover-user": home.secrets[.pushoverUser]!]), 0)
+        XCTAssertEqual(said, ["unchanged: pushover-user"])
+        XCTAssertEqual(marks, ["pushover-token"])
         XCTAssertEqual(try keys(["pushover-token": "a", "pushover-user": "b"]), 0)
-        XCTAssertEqual(marks, ["grafana-token", "pushover-token", "pushover-user"])
+        XCTAssertEqual(marks, ["pushover-token", "pushover-user"])
         // An installer's are its own again.
         let all = Dictionary(uniqueKeysWithValues: Secret.allCases.map { ($0.rawValue, "x") })
         XCTAssertEqual(Installing.writeSecrets(json: try home.json(all), locations: home.locations, secrets: home.secrets) { _ in }, 0)
@@ -407,7 +407,7 @@ final class ChangingTests: XCTestCase {
 
     func testKeysThatAreNotTaken() throws {
         let cases: [([String: String], String)] = [(["colour": "x"], "unknown key: colour"), (["password": "x"], "password is the repository's"),
-                                                   (["grafana-token": " "], "grafana-token is empty")]
+                                                   (["pushover-token": " "], "pushover-token is empty"), (["grafana-token": "x"], "unknown key: grafana-token")]
         for (given, words) in cases {
             XCTAssertEqual(try keys(given), 64)
             XCTAssertEqual(said, [words])
@@ -434,12 +434,11 @@ final class ChangingTests: XCTestCase {
         XCTAssertEqual(refused.0, 43)
         XCTAssertEqual(refused.1, ["only ResticBar itself is shown the passwords and keys"])
         XCTAssertTrue(home.secrets.calls.isEmpty)
-        home.secrets[.grafanaToken] = nil
+        home.secrets[.pushoverToken] = nil
         let shown = show(true)
         XCTAssertEqual(shown.0, 0)
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(shown.1[0].utf8)), [
-            "repository": "made-up-address-0", "password": "made-up-password-0", "healthchecks-key": home.secrets[.healthchecksKey]!,
-            "pushover-token": "made-up-token-123", "pushover-user": "made-up-user-456"])
+            "repository": "made-up-address-0", "password": "made-up-password-0", "pushover-user": "made-up-user-456"])
         home.secrets.silent = [.password]
         XCTAssertEqual(show(true).0, 42)
         XCTAssertEqual(said, [])
@@ -454,10 +453,9 @@ final class ChangingTests: XCTestCase {
             XCTAssertEqual(Changing.secretsStatus(secrets: home.secrets) { self.said.append($0) }, 0)
             return said
         }
-        home.secrets[.grafanaToken] = nil
+        home.secrets[.pushoverToken] = nil
         home.secrets.unreadable = [.password]
-        XCTAssertEqual(status(), ["repository: saved", "password: the keychain refused it (error -25293)", "healthchecks-key: saved", "grafana-token: missing",
-                                  "pushover-token: saved", "pushover-user: saved"])
+        XCTAssertEqual(status(), ["repository: saved", "password: the keychain refused it (error -25293)", "pushover-token: missing", "pushover-user: saved"])
         home.secrets.silent = [.password]
         XCTAssertEqual(status().count, 2)
     }
@@ -478,11 +476,11 @@ final class ChangingTests: XCTestCase {
         XCTAssertEqual(said, ["no changes"])
 
         _ = try change(.pauseChoices([2]))
-        _ = try change(.service(.pushover, on: false))
+        _ = try change(.pushover(false))
         _ = try change(.excluded(set: "home", list: home.root.path + "/excludes", removing: ["x"], adding: ["*.tmp"]))
         _ = try change(.add(title: "Music", folders: ["~/data", "~/photos"], entries: nine))
         _ = try change(.excluded(set: "music", list: home.locations.listFile(forSet: "music").path, removing: [], adding: ["*.bak"]))
-        XCTAssertEqual(try keys(["grafana-token": "secret-x9"]), 0)
+        XCTAssertEqual(try keys(["pushover-token": "secret-x9"]), 0)
         let found = try XCTUnwrap(try changes())
         XCTAssertEqual((found["settings"] as? [String: Any])?.keys.sorted(), ["pauseChoicesDays", "pushover", "sets"])
         let settings = try XCTUnwrap(found["settings"] as? [String: [String: Any]])
@@ -492,20 +490,19 @@ final class ChangingTests: XCTestCase {
         XCTAssertNil(settings["pushover"]?["now"])
         XCTAssertEqual((settings["sets"]?["now"] as? [Any])?.count, 3)
         XCTAssertEqual(found["lists"] as? [String: [String: [String]]], ["excludes": ["added": ["*.tmp"], "removed": ["x"]], "excluded-music": ["added": ["*.bak"], "removed": []]])
-        XCTAssertEqual(found["keys"] as? [String], ["grafana-token"])
-        XCTAssertEqual((found["saved"] as? [String: Any])?.keys.sorted(), ["grafana", "healthchecks", "pauseChoicesDays", "repository", "restic", "sets", "version"])
+        XCTAssertEqual(found["keys"] as? [String], ["pushover-token"])
+        XCTAssertEqual((found["saved"] as? [String: Any])?.keys.sorted(), ["pauseChoicesDays", "repository", "restic", "sets", "version"])
         XCTAssertFalse(said.joined().contains("secret-x9"))
     }
 
-    /// An installer's run forgets everything that was changed here, also what is only kept.
+    /// An installer's run forgets everything that was changed here.
     func testAnInstallerStartsAnew() throws {
         let object = home.preferences.values
         XCTAssertEqual(Installing.writeSettings(json: try home.json(object), locations: home.locations) { _ in }, 0)
-        _ = try change(.service(.grafana, on: false))
+        _ = try change(.pushover(false))
         said = []
         XCTAssertEqual(Installing.writeSettings(json: try home.json(object), locations: home.locations) { self.said.append($0) }, 0)
-        XCTAssertEqual(said, ["changed: grafana"])
-        XCTAssertNil(home.preferences.values[SettingsEditor.Extra.switchedOff])
+        XCTAssertEqual(said, ["changed: pushover"])
         _ = try changes()
         XCTAssertEqual(said, ["no changes"])
         // A list that the installer wrote itself meanwhile is its own, and its run says that no setting changed.
@@ -525,7 +522,7 @@ final class ChangingTests: XCTestCase {
             home.secrets.refusesOnce = refused
             _ = try repository(.init(address: "address-x1", password: "password-x2"))
             everything += said
-            _ = try keys(["grafana-token": "token-x3", "pushover-token": "token-x4"])
+            _ = try keys(["pushover-user": "token-x3", "pushover-token": "token-x4"])
             everything += said
         }
         _ = Changing.secretsStatus(secrets: home.secrets) { everything.append($0) }
@@ -544,5 +541,28 @@ final class ChangingTests: XCTestCase {
             (1, [], "The change couldn’t be saved."), (41, [], "resticbar-helper exited with code 41."), (9, ["x"], "resticbar-helper exited with code 9."),
         ]
         for (code, lines, words) in cases { XCTAssertEqual(Changing.problem(exit: code, lines: lines), words) }
+    }
+
+    /// What the window says of the last ping is about the URL that was called then.
+    func testAnotherPingURLForgetsHowTheLastPingWent() throws {
+        try home.store.makeFolder()
+        func failed() throws { for set in ["home", "photos"] { try home.store.write(PingState(time: Date(), failed: "server returned 404"), to: home.store.pingFile(set: set)) } }
+        func known() -> [Bool] { ["home", "photos"].map { FileManager.default.fileExists(atPath: home.store.pingFile(set: $0).path) } }
+        try failed()
+        XCTAssertEqual(try change(.title(set: "home", title: "Another")), 0)
+        XCTAssertEqual(known(), [true, true])
+        XCTAssertEqual(try change(.pingURL(set: "home", url: "https://ping.example.com/abc-x7")), 0)
+        XCTAssertEqual(said, ["changed: sets"])
+        XCTAssertEqual(known(), [false, true])
+        // The same for an installer.
+        try failed()
+        var object = home.preferences.values
+        XCTAssertEqual(Installing.writeSettings(json: try home.json(object), locations: home.locations) { _ in }, 0)
+        XCTAssertEqual(known(), [true, true])
+        var sets = object["sets"] as! [[String: Any]]
+        sets[0]["pingURL"] = nil
+        object["sets"] = sets
+        XCTAssertEqual(Installing.writeSettings(json: try home.json(object), locations: home.locations) { _ in }, 0)
+        XCTAssertEqual(known(), [false, true])
     }
 }

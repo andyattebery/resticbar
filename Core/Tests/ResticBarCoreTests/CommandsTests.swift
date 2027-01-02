@@ -72,16 +72,16 @@ final class CommandsTests: XCTestCase {
     }
 
     func testCheckSettingsReadsEverySecretTheSettingsNeed() throws {
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
         XCTAssertEqual(Commands.checkSettings(locations: home.locations, secrets: home.secrets) { self.printed.append($0) }, 0)
         XCTAssertEqual(home.secrets.calls, Secret.allCases.map { "read \($0.rawValue)" })
         printed = []
-        home.secrets[.grafanaToken] = nil
+        home.secrets[.pushoverToken] = nil
         home.secrets.unreadable = [.password]
         XCTAssertEqual(Commands.checkSettings(locations: home.locations, secrets: home.secrets) { self.printed.append($0) }, 42)
         XCTAssertEqual(printed, ["the keychain doesn't give password: the keychain refused it (error -25293)",
-                                 "the keychain doesn't give grafana-token: it isn't in the keychain"])
-        // Of a service that isn't in the settings nothing is needed.
+                                 "the keychain doesn't give pushover-token: it isn't in the keychain"])
+        // Without Pushover in the settings its keys aren't needed.
         printed = []
         home.secrets.unreadable = []
         try home.writeSettings(home.settingsObject())
@@ -103,50 +103,31 @@ final class CommandsTests: XCTestCase {
 
     // MARK: - what the menu bar item has the helper ask
 
-    func testChecksPrintsHealthchecksAnswerOnOneLine() throws {
-        try home.writeSettings(try home.settingsWithServices())
-        let web = FakeWeb(), now = at("2026-01-05T16:00:00Z")
-        try web.answer("GET", "/api/v3/checks/", fixture: "healthchecks-checks")
-        XCTAssertEqual(Commands.checks(locations: home.locations, secrets: home.secrets, web: web, clock: { now }) { self.printed.append($0) }, 0)
-        XCTAssertEqual(printed.count, 1)
-        let results = try XCTUnwrap(ServerResults(json: Data(printed[0].utf8)))
-        XCTAssertEqual(results.asked, now)
-        XCTAssertEqual(results.checks.map { $0.name }, ["nightly-prune", "restore-test", "full-read"])
-
-        // An asking that fails is an answer for the menu bar item too: exit code 0, with the reason.
-        printed = []
-        web.answer("GET", "/api/v3/checks/", status: 401)
-        XCTAssertEqual(Commands.checks(locations: home.locations, secrets: home.secrets, web: web, clock: { now }) { self.printed.append($0) }, 0)
-        XCTAssertEqual(ServerResults(json: Data(printed[0].utf8)), .failed("Healthchecks answered 401", now: now))
-
-        printed = []
-        try home.writeSettings(home.settingsObject())
-        XCTAssertEqual(Commands.checks(locations: home.locations, secrets: home.secrets, web: web, clock: { now }) { self.printed.append($0) }, 0)
-        XCTAssertTrue(printed.isEmpty)
+    func testThePauseScriptsCommand() throws {
+        func run(_ arguments: [String]) -> Int32? {
+            printed = []
+            return Commands.pauseScript(arguments: arguments, locations: home.locations, clock: { at("2026-01-05T15:00:00Z") }) { self.printed.append($0) }
+        }
+        // Without one in the settings there is nothing to do.
+        XCTAssertEqual(run(["resumed"]), 0)
+        XCTAssertEqual(home.log(), "")
+        home.preferences.values["pauseScript"] = try home.notingScript()
+        XCTAssertEqual(run(["paused", "2026-01-08T15:00:00Z"]), 0)
+        // Also while the settings are wrong: a pause can be ended then.
         try breakSettings()
-        XCTAssertEqual(Commands.checks(locations: home.locations, secrets: home.secrets, web: web, clock: { now }) { self.printed.append($0) }, 41)
-    }
-
-    func testSilenceDoesOneRoundAndSaysItInTheLog() throws {
-        try home.writeSettings(try home.settingsWithServices())
-        let web = FakeWeb(), now = at("2026-01-05T15:00:00Z")
-        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: now))
-        web.answer("POST", "/api/alertmanager/grafana/api/v2/silences", status: 202, body: #"{"silenceID": "made-1"}"#)
-        XCTAssertEqual(Commands.silence(locations: home.locations, secrets: home.secrets, web: web, clock: { now }) { self.printed.append($0) }, 0)
-        XCTAssertEqual(Pause.read(store: home.store)?.silence?.id, "made-1")
-        XCTAssertTrue(home.log().contains("- silence made: made-1, until 2026-01-06 17:00 UTC"))
-        XCTAssertTrue(printed.isEmpty)
-
-        // Without its token the trouble is on file, where the menu finds it.
-        home.store.remove(home.store.pauseFile)
-        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: now))
-        home.secrets[.grafanaToken] = nil
-        XCTAssertEqual(Commands.silence(locations: home.locations, secrets: home.secrets, web: web, clock: { now }) { self.printed.append($0) }, 0)
-        XCTAssertEqual(Pause.read(store: home.store)?.trouble?.text, "Making the silence: no token for Grafana: it isn't in the keychain")
-        XCTAssertEqual(web.requests.count, 1)
+        home.preferences.values["pauseScript"] = "~/bin/pause"
+        XCTAssertEqual(run(["resumed"]), 0)
+        XCTAssertEqual(home.scriptCalls(), ["paused 2026-01-08T15:00:00Z", "resumed"])
+        XCTAssertEqual(printed, [])
+        XCTAssertEqual(home.log(), "2026-01-05T15:00:00Z - pause script (start): ok\n2026-01-05T15:00:00Z - pause script (end): ok\n")
+        // What the menu bar item puts into its notification.
+        _ = try home.script("echo no network; exit 1")
+        XCTAssertEqual(run(["resumed"]), 1)
+        XCTAssertEqual(printed, ["no network"])
+        for wrong in [[], ["paused"], ["paused", "soon"], ["ended"]] { XCTAssertNil(run(wrong)) }
     }
 
     func testVersion() {
-        XCTAssertEqual(Commands.version(), "resticbar-helper 0.6.4")
+        XCTAssertEqual(Commands.version(), "resticbar-helper 0.7.0")
     }
 }

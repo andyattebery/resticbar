@@ -1,23 +1,5 @@
 import Foundation
 
-/// A service that the settings can name or leave out.
-public enum Service: String, Codable, CaseIterable, Identifiable {
-    case healthchecks
-    case grafana
-    case pushover
-
-    public var id: String { rawValue }
-
-    /// The keys it needs, in the order the window asks for them.
-    public var secrets: [Secret] {
-        switch self {
-        case .healthchecks: return [.healthchecksKey]
-        case .grafana: return [.grafanaToken]
-        case .pushover: return [.pushoverToken, .pushoverUser]
-        }
-    }
-}
-
 /// One change to the settings, as the settings window hands it to the background program.
 public enum SettingsChange: Codable, Equatable {
     case openAtLogin(Bool)
@@ -31,11 +13,11 @@ public enum SettingsChange: Codable, Equatable {
     case remove(set: String)
     /// `list` is the file's full path. The lines are in restic's form. A set's own list is made when the first entry goes into it.
     case excluded(set: String, list: String, removing: [String], adding: [String])
-    /// What is nil stays as it is. A service that is switched off keeps its new values and stays off. One that was never set up
-    /// needs both, and is on then.
-    case healthchecks(url: String? = nil, checks: [String]? = nil)
-    case grafana(url: String? = nil, marginMinutes: Int? = nil)
-    case service(Service, on: Bool)
+    /// What is called after each successful backup of the set. An empty one takes it away.
+    case pingURL(set: String, url: String)
+    /// The program that is run when a pause starts and when it ends. nil takes it away.
+    case pauseScript(String?)
+    case pushover(Bool)
 
     /// Whether launchd's jobs have to follow.
     var touchesJobs: Bool {
@@ -66,36 +48,17 @@ public struct SettingsValues: Equatable {
 
     /// Something that can be changed, for why it couldn't be saved.
     public enum Item: Hashable {
-        case openAtLogin, pauseChoices, lockWait, margin
-        case title(String), schedule(String), skip(String), removed(String)
-        case service(Service), key(Secret)
-        /// The fields of a service, for why one couldn't be saved.
-        case address(Service), checks
+        case openAtLogin, pauseChoices, pauseScript, lockWait, pushover
+        case title(String), schedule(String), skip(String), pingURL(String), removed(String)
+        case key(Secret)
     }
 
     public var settings: Settings
     public var lists: [List]
-    /// The values of services that are switched off, kept so that they can be switched on again.
-    public var kept: Settings.Services
     /// The passwords and keys that were saved in the window since an installer handed over its own.
     public var keysChangedHere: Set<Secret>
 
     public func lists(of set: String) -> [List] { lists.filter { $0.sets.contains(set) } }
-}
-
-extension Settings {
-    /// The three services by themselves.
-    public struct Services: Equatable {
-        public var healthchecks: Healthchecks?
-        public var grafana: Grafana?
-        public var pushover = false
-
-        public init(healthchecks: Healthchecks? = nil, grafana: Grafana? = nil, pushover: Bool = false) {
-            self.healthchecks = healthchecks
-            self.grafana = grafana
-            self.pushover = pushover
-        }
-    }
 }
 
 public enum SettingsState: Equatable {
@@ -123,9 +86,9 @@ public struct SettingsEditor {
         static let installerLists = "installerLists"
         /// The names of the secrets that were saved in the window since.
         static let keysChangedHere = "keysChangedHere"
-        /// The values of services that were switched off in the window.
-        static let switchedOff = "switchedOffServices"
-        static let all = [installerSettings, installerLists, keysChangedHere, switchedOff]
+        static let all = [installerSettings, installerLists, keysChangedHere]
+        /// Of versions before 0.7.0: the values of services that were switched off. `settings write` removes it.
+        static let retired = ["switchedOffServices"]
     }
 
     let locations: Locations
@@ -141,7 +104,7 @@ public struct SettingsEditor {
         case .wrong(let problems): return .wrong(problems)
         case .ok(let settings):
             let extra = locations.preferences.read(Extra.all)
-            return .right(SettingsValues(settings: settings, lists: SettingsEditor.lists(of: settings), kept: kept(extra),
+            return .right(SettingsValues(settings: settings, lists: SettingsEditor.lists(of: settings),
                                          keysChangedHere: Set((extra[Extra.keysChangedHere] as? [String] ?? []).compactMap(Secret.init(rawValue:)))))
         }
     }
@@ -160,18 +123,6 @@ public struct SettingsEditor {
         FileManager.default.contents(atPath: list).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
-    private func kept(_ extra: [String: Any]) -> Settings.Services {
-        services(extra[Extra.switchedOff] as? [String: Any] ?? [:])
-    }
-
-    /// The services out of a dictionary that has nothing else of the settings.
-    private func services(_ raw: [String: Any]) -> Settings.Services {
-        var whole: [String: Any] = ["restic": "/", "repository": ["host": "-", "lockWaitMinutes": 0]]
-        for service in Service.allCases { whole[service.rawValue] = raw[service.rawValue] }
-        guard let read = SettingsReader.asFarAsReadable(whole, locations: locations) else { return Settings.Services() }
-        return Settings.Services(healthchecks: read.healthchecks, grafana: read.grafana, pushover: read.pushover)
-    }
-
     /// How long a backup waits for a locked repository: "6 hours".
     public static func wait(_ minutes: Int) -> String {
         if minutes == 0 { return "no wait" }
@@ -184,7 +135,6 @@ public struct SettingsEditor {
     /// Settings as they would be, with what has to be written besides.
     struct Next {
         var settings: [String: Any]
-        var switchedOff: [String: Any]
         /// A list's file with its new text.
         var list: (file: URL, text: String)?
     }
@@ -210,7 +160,7 @@ public struct SettingsEditor {
         guard !saved.isEmpty, case .ok(let now) = SettingsReader.check(saved, locations: locations, folders: .none) else {
             return .failure(Refused("Settings error. Run the installer again."))
         }
-        var next = Next(settings: saved, switchedOff: locations.preferences.read([Extra.switchedOff])[Extra.switchedOff] as? [String: Any] ?? [:])
+        var next = Next(settings: saved)
         do {
             try apply(change, to: &next, now: now)
         } catch let refused as Refused {
@@ -221,7 +171,7 @@ public struct SettingsEditor {
         // A new list is only written when the settings are right.
         var checked = next.settings
         if let file = next.list?.file.path, !FileManager.default.fileExists(atPath: file) { checked["sets"] = SettingsEditor.without(list: file, in: checked["sets"]) }
-        let before = Set(now.sets.flatMap { $0.paths })
+        let before = Set(now.sets.flatMap { $0.paths } + [now.pauseScript].compactMap { $0 })
         switch SettingsReader.check(checked, locations: locations, folders: .new(besides: before)) {
         case .ok: return .success(next)
         case .wrong(let problems): return .failure(Refused(problems))
@@ -243,15 +193,6 @@ public struct SettingsEditor {
             }
             body(&sets[index])
             next.settings["sets"] = sets
-        }
-        /// A service's values, and whether they are only kept because it is switched off.
-        func saved(_ service: Service) -> (values: [String: Any], isOff: Bool) {
-            if let values = next.settings[service.rawValue] as? [String: Any] { return (values, false) }
-            let kept = next.switchedOff[service.rawValue] as? [String: Any]
-            return (kept ?? [:], kept != nil)
-        }
-        func keep(_ values: [String: Any], as service: Service, isOff: Bool) {
-            if isOff { next.switchedOff[service.rawValue] = values } else { next.settings[service.rawValue] = values }
         }
         switch change {
         case .openAtLogin(let on):
@@ -311,39 +252,15 @@ public struct SettingsEditor {
                 throw Refused("The list “\(locations.shorten(file))” can’t be read.")
             }
             next.list = (URL(fileURLWithPath: file), LeftOut.changed(text, removing: removing, adding: adding))
-        case .healthchecks(let url, let checks):
-            var (values, isOff) = saved(.healthchecks)
-            if let url { values["url"] = try checked(address: url) }
-            if let checks {
-                var names: [String] = []
-                for name in checks.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !name.isEmpty && !names.contains(name) { names.append(name) }
-                guard !names.isEmpty else { throw Refused("Name at least one check, as Healthchecks shows it.") }
-                values["checks"] = names
-            }
-            keep(values, as: .healthchecks, isOff: isOff)
-        case .grafana(let url, let margin):
-            try checkNoSilenceIsOpen()
-            var (values, isOff) = saved(.grafana)
-            guard !values.isEmpty else { throw Refused("An installer has to name the alerts that a pause silences first.") }
-            if let url { values["url"] = try checked(address: url) }
-            if let margin {
-                guard margin >= 0 else { throw Refused("The time after a pause can't be below 0.") }
-                values["silenceMarginMinutes"] = margin
-            }
-            keep(values, as: .grafana, isOff: isOff)
-        case .service(let service, let on):
-            let key = service.rawValue
-            if service == .grafana { try checkNoSilenceIsOpen() }
-            if on {
-                guard let value = next.settings[key].flatMap({ ($0 as? Bool) == false ? nil : $0 }) ?? next.switchedOff[key] ?? (service == .pushover ? true : nil) else {
-                    throw Refused("It isn’t set up yet.")
-                }
-                next.settings[key] = value
-                next.switchedOff[key] = nil
-            } else if let value = next.settings[key], (value as? Bool) != false {
-                next.switchedOff[key] = value
-                next.settings[key] = nil
-            }
+        case .pingURL(let set, let text):
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard text.isEmpty || Ping.url(text) != nil else { throw Refused("Enter a URL that starts with https:// and has no #.") }
+            try changeSet(set) { $0["pingURL"] = text.isEmpty ? nil : text }
+        case .pauseScript(let path):
+            if let problem = path.flatMap({ PauseScript.problem(at: locations.expand($0)) }) { throw Refused(problem.advice) }
+            next.settings["pauseScript"] = path.map { locations.shorten(locations.expand($0)) }
+        case .pushover(let on):
+            next.settings["pushover"] = on ? true : nil
         }
     }
 
@@ -353,13 +270,6 @@ public struct SettingsEditor {
             if let value { raw[key] = value }
         }
         return raw
-    }
-
-    /// While there is a pause file Grafana has a silence, or may have one, that only its settings of now can end.
-    private func checkNoSilenceIsOpen() throws {
-        if FileManager.default.fileExists(atPath: StateStore(folder: locations.stateFolder).pauseFile.path) {
-            throw Refused("A pause's silence is still being looked after. Grafana can be changed when it is over.")
-        }
     }
 
     // MARK: - what was typed or chosen
@@ -411,14 +321,6 @@ public struct SettingsEditor {
         return found == home || found.hasPrefix(home + "/") ? locations.home.path + found.dropFirst(home.count) : found
     }
 
-    private func checked(address: String) throws -> String {
-        let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: address), url.scheme == "https", url.host != nil, url.query == nil, url.fragment == nil else {
-            throw Refused("Enter an address that starts with https:// and has no ? or #.")
-        }
-        return address
-    }
-
     /// A name for a new set, made from its title: part of a launchd label and of file names. None that was ever used, or the
     /// new set would take over what an old one left behind.
     func freeName(for title: String, now: Settings) -> String {
@@ -450,7 +352,7 @@ public struct SettingsEditor {
 
     /// Saves what differs, in one call. nil when macOS didn't take it.
     func save(_ next: Next) -> [String]? {
-        let saved = locations.preferences.read(SettingsReader.keys + Extra.all)
+        let saved = locations.preferences.read(SettingsReader.keys)
         var values: [String: Any] = [:], gone: [String] = []
         for key in SettingsReader.keys {
             switch (saved[key], next.settings[key]) {
@@ -461,12 +363,7 @@ public struct SettingsEditor {
             }
         }
         let changed = (Array(values.keys) + gone).sorted()
-        if next.switchedOff.isEmpty {
-            if saved[Extra.switchedOff] != nil { gone.append(Extra.switchedOff) }
-        } else if saved[Extra.switchedOff].map({ SettingsEditor.differ($0, next.switchedOff) }) ?? true {
-            values[Extra.switchedOff] = next.switchedOff
-        }
-        guard !values.isEmpty || !gone.isEmpty else { return [] }
+        guard !changed.isEmpty else { return [] }
         return locations.preferences.write(values, removing: gone) ? changed : nil
     }
 

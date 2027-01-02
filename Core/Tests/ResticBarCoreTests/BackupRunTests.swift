@@ -419,7 +419,7 @@ final class BackupRunTests: XCTestCase {
 
     /// Pushover's keys are in the same keychain: the message waits, and the next run that gets them sends it.
     func testAKeychainThatRefusesEverythingIsToldToThePhoneLater() throws {
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
         try goodBackup()
         home.secrets.build = 2
         XCTAssertEqual(makeRun().run(), 42)
@@ -709,7 +709,7 @@ final class BackupRunTests: XCTestCase {
     }
 
     func testAFailureGoesToThePhoneOnceAndTheGoodRunAfterItOnce() throws {
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
         try home.fake("backup.stderr", fixture: "backup-locked.stderr")
         try home.fake("backup.exit", "11")
         try web.answer("POST", pushover, fixture: "pushover-sent")
@@ -733,7 +733,7 @@ final class BackupRunTests: XCTestCase {
     }
 
     func testAMessageThatWasRefusedIsSentAtTheNextStartOfTheOtherSet() throws {
-        var object = try home.settingsWithServices()
+        var object = try home.settingsWithPushover()
         var sets = object["sets"] as! [[String: Any]]
         var second = sets[0]
         second["name"] = "containers"
@@ -779,7 +779,7 @@ final class BackupRunTests: XCTestCase {
     }
 
     func testWrongSettingsDoNotReachThePhone() throws {
-        var object = try home.settingsWithServices()
+        var object = try home.settingsWithPushover()
         object["version"] = 1
         try home.writeSettings(object)
         XCTAssertEqual(makeRun().run(), Outcome.exitBadSettings)
@@ -789,21 +789,16 @@ final class BackupRunTests: XCTestCase {
     }
 
     func testNoSecretIsInAnyFile() throws {
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
         try home.fake("backup.stderr", fixture: "backup-locked.stderr")
         try home.fake("backup.exit", "11")
         // Refused, with both keys in the answer, as a careless service might send them back.
         web.answer("POST", pushover, status: 400, body: #"{"errors": ["token made-up-token-123 of made-up-user-456 is invalid"], "status": 0}"#)
-        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: Date()))
-        web.answer("POST", "/api/alertmanager/grafana/api/v2/silences", status: 401, body: #"{"message": "Invalid API key made-up-grafana-token"}"#)
-        XCTAssertEqual(makeRun().run(), 0)
-        XCTAssertEqual(Pause.read(store: home.store)?.trouble?.text, "Making the silence: Grafana answered 401: Invalid API key <key>")
-        XCTAssertTrue(Pause.end(store: home.store, now: Date()))
         XCTAssertEqual(makeRun().run(), 11)
         XCTAssertEqual(unsent(), ["Backup failed: Home"])
 
         let keys = Secret.allCases.compactMap { home.secrets[$0] }
-        XCTAssertEqual(keys.count, 6)
+        XCTAssertEqual(keys.count, 4)
         // restic was given its two. The stand-in's own record of that is the one file they are in.
         XCTAssertEqual(Set(home.given()), ["made-up-address-0 made-up-password-0"])
         var searched = 0
@@ -819,20 +814,18 @@ final class BackupRunTests: XCTestCase {
         // The search had something to read: the log and the state files among them.
         XCTAssertGreaterThan(searched, 6)
         XCTAssertTrue(home.log().contains("phone: not sent, Pushover answered 400: token <key> of <key> is invalid"))
-        XCTAssertTrue(home.log().contains("the silence in Grafana"))
     }
 
     // MARK: - the pause
 
-    private let silences = "/api/alertmanager/grafana/api/v2/silences"
-
-    func testAStartDuringAPauseBacksUpNothingAndSeesToTheSilence() throws {
-        try home.writeSettings(try home.settingsWithServices())
+    func testAStartDuringAPauseBacksUpNothing() throws {
+        var object = home.settingsObject()
+        object["pauseScript"] = try home.notingScript()
+        try home.writeSettings(object)
         try goodBackup()
         let now = at("2026-01-05T15:00:00Z")
         clock = now.addingTimeInterval(3600)
-        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: now))
-        web.answer("POST", silences, status: 202, body: #"{"silenceID": "made-1"}"#)
+        XCTAssertNotNil(Pause.start(days: 1, store: home.store, now: now))
 
         XCTAssertEqual(makeRun().run(), 0)
         XCTAssertEqual(commands(), [])
@@ -840,27 +833,20 @@ final class BackupRunTests: XCTestCase {
         XCTAssertNil(runState())
         XCTAssertNil(repository())
         XCTAssertTrue(home.log().contains("home paused until 2026-01-06 15:00: no backup"))
-        XCTAssertTrue(home.log().contains("home silence made: made-1, until 2026-01-06 17:00 UTC"))
-        XCTAssertEqual(Pause.read(store: home.store)?.silence?.id, "made-1")
+        XCTAssertNotNil(Pause.read(store: home.store))
         XCTAssertEqual(awake.begun, 0)
         XCTAssertTrue(launchctl.calls.isEmpty)
+        XCTAssertEqual(home.scriptCalls(), [])
         // The set's lock was let go of: the next start isn't taken for a second helper.
         XCTAssertFalse(FileLock.isHeld(at: home.store.setLockFile(set: "home")))
-
-        // The next paused start has nothing to ask.
-        XCTAssertEqual(web.asked, ["POST \(silences)"])
-        XCTAssertEqual(makeRun().run(), 0)
-        XCTAssertEqual(web.requests.count, 1)
     }
 
     func testAnUnsentMessageIsSentAtAPausedStart() throws {
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
         try home.store.makeFolder()
         let waiting = OwnerMessage(number: 1, time: Date().addingTimeInterval(-600), set: "home", kind: .failure, title: "Backup failed: Home", text: "x")
         try home.store.write(AlertsState(unsent: [waiting]), to: home.store.alertsFile)
-        try home.store.write(PauseState(started: Date(), ends: Date().addingTimeInterval(86400),
-                                        silence: GrafanaClient.Silence(id: "made-1", endsAt: Date().addingTimeInterval(93600))),
-                             to: home.store.pauseFile)
+        try home.store.write(PauseState(started: Date(), ends: Date().addingTimeInterval(86400)), to: home.store.pauseFile)
         try web.answer("POST", pushover, fixture: "pushover-sent")
         XCTAssertEqual(makeRun().run(), 0)
         XCTAssertEqual(titlesSent(), ["Backup failed: Home"])
@@ -886,9 +872,7 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(launchctl.calls, ["kickstart io.github.andyattebery.resticbar.backup.containers"])
         XCTAssertEqual(last()?.outcome, .ok)
         XCTAssertTrue(home.log().contains("home the pause is over: starting the other sets"))
-        // Without Grafana in the settings nothing was asked, and nothing is left to do with the file.
-        XCTAssertTrue(web.requests.isEmpty)
-        XCTAssertNil(Pause.read(store: home.store))
+        XCTAssertFalse(exists(home.store.pauseFile))
 
         // The next start finds no pause and starts nobody.
         XCTAssertEqual(makeRun().run(), 0)
@@ -912,7 +896,7 @@ final class BackupRunTests: XCTestCase {
     }
 
     func testResticsWordsAboutTheDestinationDoNotGoToThePhone() throws {
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
         try home.fake("backup.stderr", fixture: "backup-unreachable.stderr")
         try home.fake("backup.exit", "1")
         try web.answer("POST", pushover, fixture: "pushover-sent")
@@ -926,23 +910,6 @@ final class BackupRunTests: XCTestCase {
         for part in ["config", "dial", "127.0.0.1", "http"] {
             XCTAssertFalse(body.contains(part), part)
         }
-    }
-
-    func testAPauseThatIsEndedWhileAPausedStartIsAtWorkLetsThatStartBackUp() throws {
-        try home.writeSettings(try home.settingsWithServices())
-        try goodBackup()
-        XCTAssertTrue(Pause.start(days: 1, store: home.store, now: Date()))
-        web.answer("POST", silences, status: 202, body: #"{"silenceID": "made-1"}"#)
-        web.onRequest = { request in
-            // "End Pause" is clicked while this start is still asking Grafana. Whoever ended the pause
-            // finds this set at work and doesn't start it: so it has to back up itself.
-            if request.method == "POST", request.url.path.hasSuffix("/silences") {
-                XCTAssertTrue(Pause.end(store: self.home.store, now: Date()))
-            }
-        }
-        XCTAssertEqual(makeRun().run(), 0)
-        XCTAssertEqual(last()?.outcome, .ok)
-        XCTAssertTrue(home.log().contains("home the pause ended meanwhile: the backup goes on"))
     }
 
     // MARK: - Apple's own files that macOS keeps closed
@@ -1037,7 +1004,7 @@ final class BackupRunTests: XCTestCase {
     }
 
     func testAfterAFailureARunWithApplesOwnFilesAloneIsGoodAgain() throws {
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
         fileClass = { _ in 1 }
         try home.fake("backup.stderr", fixture: "backup-locked.stderr")
         try home.fake("backup.exit", "11")
@@ -1100,35 +1067,159 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(last()?.outcome, .unreadable)
     }
 
-    /// A pause runs out while a paused start is still asking Grafana, with the menu bar item not running: that
-    /// start is who notices. It starts the other sets and backs up, and no later start backs this set up again.
-    func testAPauseThatRunsOutDuringAPausedStartIsNoticedByThatStart() throws {
-        var object = try home.settingsWithServices()
-        var sets = object["sets"] as! [[String: Any]]
-        var second = sets[0]
-        second["name"] = "containers"
-        second["title"] = "Containers"
-        sets.append(second)
-        object["sets"] = sets
+    /// The menu bar item isn't running, and both sets start at the same minute. One of them notices that the pause is over: it
+    /// starts the other, and the script hears of the end once, before the backup.
+    func testThePauseScriptHearsOnceThatAPauseIsOver() throws {
+        var object = try twoSets()
+        object["pauseScript"] = try home.notingScript()
+        try home.writeSettings(object)
+        try FileManager.default.createDirectory(at: home.root.appendingPathComponent("photos"), withIntermediateDirectories: true)
+        try goodBackup()
+        try home.store.makeFolder()
+        try home.store.write(PauseState(started: Date().addingTimeInterval(-90000), ends: Date().addingTimeInterval(-60)), to: home.store.pauseFile)
+        let runs = [makeRun("home"), makeRun("photos")], done = DispatchGroup()
+        for run in runs { done.enter(); Thread.detachNewThread { _ = run.run(); done.leave() } }
+        done.wait()
+        XCTAssertEqual([last("home")?.outcome, last("photos")?.outcome], [.ok, .ok])
+        XCTAssertEqual(home.scriptCalls(), ["resumed"])
+        XCTAssertEqual(launchctl.calls.count, 1)
+        XCTAssertEqual(home.log().components(separatedBy: "pause script (end): ok").count, 2)
+        XCTAssertFalse(exists(home.store.pauseScriptFile))
+    }
+
+    /// It can take a minute, and the menu goes by the run's file: this backup waits, and isn't finishing.
+    func testTheRunWaitsWhileThePauseScriptRuns() throws {
+        var object = home.settingsObject()
+        object["pauseScript"] = try home.script(#"cp "\#(home.store.runFile(set: "home").path)" "\#(home.root.path)/calls""#)
         try home.writeSettings(object)
         try goodBackup()
-        launchctl.loaded = ["io.github.andyattebery.resticbar.backup.containers", "io.github.andyattebery.resticbar.backup.home"]
         try home.store.makeFolder()
-        try home.store.write(PauseState(started: Date().addingTimeInterval(-86400), ends: Date().addingTimeInterval(1.5)), to: home.store.pauseFile)
-        web.answer("POST", "/api/alertmanager/grafana/api/v2/silences", status: 202, body: #"{"silenceID": "made-1"}"#)
-        web.onRequest = { request in
-            if request.method == "POST", request.url.path.hasSuffix("/silences") { Thread.sleep(forTimeInterval: 2.5) }
-        }
+        try home.store.write(PauseState(started: Date().addingTimeInterval(-90000), ends: Date().addingTimeInterval(-60)), to: home.store.pauseFile)
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(home.store.read(RunState.self, from: home.root.appendingPathComponent("calls"))?.phase, .waiting)
+        XCTAssertEqual(last()?.outcome, .ok)
+    }
+
+    func testAPauseScriptThatFailsStopsNoBackup() throws {
+        var object = home.settingsObject()
+        object["pauseScript"] = try home.script("echo no network; exit 1")
+        try home.writeSettings(object)
+        try goodBackup()
+        try home.store.makeFolder()
+        func pauseIsOver() throws { try home.store.write(PauseState(started: Date().addingTimeInterval(-90000), ends: Date().addingTimeInterval(-60)), to: home.store.pauseFile) }
+        try pauseIsOver()
         XCTAssertEqual(makeRun().run(), 0)
         XCTAssertEqual(last()?.outcome, .ok)
-        XCTAssertTrue(home.log().contains("home the pause ended meanwhile: the backup goes on"))
-        XCTAssertTrue(home.log().contains("home the pause is over: starting the other sets"))
-        // It tended once more after it noticed: the pause's silence stands and ends by itself, so its file is gone.
-        XCTAssertNil(Pause.read(store: home.store))
-        XCTAssertEqual(launchctl.calls, ["kickstart io.github.andyattebery.resticbar.backup.containers"])
-        // The other set's start finds the pause noticed, and starts nobody.
+        // Before this set's own backup.
+        let log = home.log()
+        XCTAssertLessThan(try XCTUnwrap(log.range(of: "home pause script (end): failed, no network")).lowerBound,
+                          try XCTUnwrap(log.range(of: "home restic backup starts")).lowerBound)
+        XCTAssertEqual(home.store.read(PauseScriptState.self, from: home.store.pauseScriptFile)?.failed, "no network")
+        // Gone: the settings are right all the same, and the backup runs.
+        try FileManager.default.removeItem(atPath: home.root.path + "/bin/pause")
+        try pauseIsOver()
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertTrue(home.log().contains("home pause script (end): failed, The script “~/bin/pause” can’t be found."))
+    }
+
+    // MARK: - the ping
+
+    private func pingURL(_ url: String?) throws {
+        var object = home.settingsObject()
+        var sets = object["sets"] as! [[String: Any]]
+        sets[0]["pingURL"] = url
+        object["sets"] = sets
+        try home.writeSettings(object)
+    }
+
+    private func pingState() -> PingState? { home.store.read(PingState.self, from: home.store.pingFile(set: "home")) }
+
+    func testAPingAfterASuccessfulBackupIsTheLastThingARunDoes() throws {
+        try pingURL("https://ping.example.com/abc-123?rid=7")
+        try goodBackup()
+        web.answer("GET", "/abc-123", status: 200, body: "OK")
+        web.onRequest = { _ in
+            // Until then the Mac is kept awake: nobody sends a ping again that was lost in its sleep.
+            XCTAssertEqual([self.awake.begun, self.awake.ended], [1, 0])
+            XCTAssertEqual(self.commands(), ["unlock", "backup", "snapshots"])
+            XCTAssertNotNil(self.repository())
+            XCTAssertEqual(self.last()?.outcome, .ok)
+        }
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(web.requests, [WebRequest(method: "GET", url: URL(string: "https://ping.example.com/abc-123?rid=7")!)])
+        XCTAssertTrue(home.log().contains("home ping: sent"))
+        XCTAssertNotNil(pingState())
+        XCTAssertNil(pingState()?.failed)
+
+        // One that fails changes nothing about the backup, and its URL is said nowhere.
         web.onRequest = nil
-        XCTAssertEqual(makeRun("containers").run(), 0)
-        XCTAssertEqual(launchctl.calls, ["kickstart io.github.andyattebery.resticbar.backup.containers"])
+        web.answer("GET", "/abc-123", status: 404, body: "no abc-123 here")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertEqual(pingState()?.failed, "server returned 404")
+        XCTAssertTrue(home.log().contains("home ping: failed, server returned 404"))
+        for file in try FileManager.default.contentsOfDirectory(at: home.store.folder, includingPropertiesForKeys: nil) + [home.locations.logFile] {
+            XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("abc-123"), file.lastPathComponent)
+        }
+        XCTAssertEqual([awake.begun, awake.ended], [2, 2])
+        // Without a URL nothing is called, and what the last ping came to is forgotten.
+        try pingURL(nil)
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(web.requests.count, 2)
+        XCTAssertFalse(exists(home.store.pingFile(set: "home")))
+    }
+
+    /// Changed in the window while the backup runs, or during the ping itself.
+    func testAPingURLThatIsChangedDuringTheRun() throws {
+        try pingURL("https://ping.example.com/old")
+        try goodBackup()
+        home.secrets.onRead = { try? self.pingURL("https://ping.example.com/new") }
+        web.answer("GET", "/new", status: 200)
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(web.asked, ["GET /new"])
+        home.secrets.onRead = nil
+        home.store.remove(home.store.pingFile(set: "home"))
+        // What came of this one is about a URL that is saved no longer.
+        web.onRequest = { _ in try? self.pingURL("https://ping.example.com/newer") }
+        web.answer("GET", "/new", status: 404)
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(web.asked, ["GET /new", "GET /new"])
+        XCTAssertNil(pingState())
+    }
+
+    func testNoOtherOutcomeIsPinged() throws {
+        try pingURL("https://ping.example.com/abc")
+        for (code, fixture) in [("3", "backup-unreadable"), ("11", "backup-locked"), ("12", "backup-wrong-password"), ("1", "backup-unreachable"), ("130", "backup-cancelled")] {
+            try home.fake("backup.stdout", fixture: fixture + ".stdout")
+            try home.fake("backup.stderr", fixture: fixture + ".stderr")
+            try home.fake("backup.exit", code)
+            _ = makeRun().run()
+            XCTAssertNotEqual(last()?.outcome, .ok, fixture)
+        }
+        // An empty backup, which restic calls a good one.
+        try home.fake("backup.stderr", "")
+        try home.fake("backup.exit", "0")
+        try home.fake("backup.stdout", #"{"message_type":"summary","total_files_processed":0,"snapshot_id":"0123abcd0123abcd"}"# + "\n")
+        _ = makeRun().run()
+        XCTAssertEqual(last()?.outcome, .noFiles)
+        // The keychain, the access and a folder that is gone.
+        home.secrets.isLocked = true
+        _ = makeRun().run()
+        XCTAssertEqual(last()?.outcome, .keychainRefused)
+        XCTAssertEqual(web.requests, [])
+        XCTAssertFalse(exists(home.store.pingFile(set: "home")))
+    }
+
+    /// A monitor that the pause script has paused would start again with the ping of a backup that was still running.
+    func testARunThatEndsDuringAPauseIsNotPinged() throws {
+        try pingURL("https://ping.example.com/abc")
+        try goodBackup()
+        try home.fake("backup.run", "#!/bin/sh\nprintf '{\"started\":\"2026-01-05T15:00:00Z\",\"ends\":\"2099-01-05T15:00:00Z\"}' > '\(home.store.pauseFile.path)'\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.resticFolder.path + "/backup.run")
+        XCTAssertEqual(makeRun().run(), 0)
+        XCTAssertEqual(last()?.outcome, .ok)
+        XCTAssertNotNil(Pause.read(store: home.store))
+        XCTAssertEqual(web.requests, [])
+        XCTAssertTrue(home.log().contains("home ping: skipped, backups are paused"))
     }
 }

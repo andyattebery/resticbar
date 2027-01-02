@@ -1,7 +1,7 @@
 import Foundation
 
 /// A program the helper starts and waits for. The helper never replaces itself with it:
-/// macOS keeps checking the helper, and the child inherits its access.
+/// macOS keeps checking the helper, and the child inherits its access, unless it is started without.
 ///
 /// It is started with posix_spawn: Foundation's `Process` can hand over no descriptors beside input and output, and restic
 /// gets the repository's address and password in two more.
@@ -18,11 +18,15 @@ public final class ChildProcess {
     private let arguments: [String]
     private let environment: [String: String]
     private let access: RepositoryAccess?
+    /// The call of macOS that makes the child responsible for itself, so that it has no Full Disk Access of the app's.
+    private let disclaim: String?
+    private let ownGroup: Bool
 
     private let lock = NSLock()
     /// 0 before the start, and again once the end was collected: macOS may give the number to another program then.
     private var pid: pid_t = 0
     private var interruptWanted = false
+    private var wasTerminated = false
     private var peak = 0
 
     /// The most memory that the program took, in bytes. 0 until its end was collected.
@@ -34,16 +38,24 @@ public final class ChildProcess {
     }
 
     /// Any program with its arguments. The menu bar item starts the helper this way.
-    public convenience init(executable: String, arguments: [String], environment: [String: String]? = nil) {
-        self.init(executable: executable, arguments: arguments, environment: environment, access: nil)
+    /// Without `inheritsAccess` it doesn't get the app's Full Disk Access, and isn't started where macOS has no way to do that.
+    /// With `ownGroup` a signal reaches whatever it has started too.
+    public convenience init(executable: String, arguments: [String], environment: [String: String]? = nil, inheritsAccess: Bool = true, ownGroup: Bool = false) {
+        self.init(executable: executable, arguments: arguments, environment: environment, access: nil,
+                  disclaim: inheritsAccess ? nil : ChildProcess.disclaimCall, ownGroup: ownGroup)
     }
 
-    private init(executable: String, arguments: [String], environment: [String: String]?, access: RepositoryAccess?) {
+    init(executable: String, arguments: [String], environment: [String: String]?, access: RepositoryAccess?, disclaim: String? = nil, ownGroup: Bool = false) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment ?? ProcessInfo.processInfo.environment
         self.access = access
+        self.disclaim = disclaim
+        self.ownGroup = ownGroup
     }
+
+    /// In no header of macOS's. Chromium uses it for the same.
+    static let disclaimCall = "responsibility_spawnattrs_setdisclaim"
 
     /// Runs the program to its end, and hands each line of its stdout and stderr to the caller as it comes.
     /// The two handlers are called from two threads, never at the same time as each other.
@@ -52,13 +64,21 @@ public final class ChildProcess {
         run(input: input, readStdout: { descriptor, lock in ChildProcess.readLines(from: descriptor) { line in lock.withLock { onStdout(line) } } }, onStderr: onStderr)
     }
 
+    /// The same with stdout and stderr in one, so that the lines come in the order in which it wrote them.
+    /// `patience` is how long that is read on after its end: something that it has left running can keep it open.
+    public func run(onLine: @escaping (String) -> Void, patience: TimeInterval) -> End {
+        run(input: nil, readStdout: { descriptor, lock in ChildProcess.readLines(from: descriptor) { line in lock.withLock { onLine(line) } } }, onStderr: { _ in },
+            joined: true, patience: patience)
+    }
+
     /// The same for a program whose stdout isn't lines: its bytes come in pieces, as they are read.
     public func run(onStdoutBytes: @escaping (UnsafeRawBufferPointer) -> Void, onStderr: @escaping (String) -> Void) -> End {
         run(input: nil, readStdout: { descriptor, lock in ChildProcess.readPieces(from: descriptor) { piece in lock.withLock { onStdoutBytes(piece) } } },
             onStderr: onStderr)
     }
 
-    private func run(input: String?, readStdout: @escaping (Int32, NSLock) -> Void, onStderr: @escaping (String) -> Void) -> End {
+    private func run(input: String?, readStdout: @escaping (Int32, NSLock) -> Void, onStderr: @escaping (String) -> Void,
+                     joined: Bool = false, patience: TimeInterval? = nil) -> End {
         var given: Channel?
         if input != nil {
             guard let channel = Channel() else { return .notStarted(ChildProcess.words(errno)) }
@@ -82,7 +102,7 @@ public final class ChildProcess {
                 posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
             }
             posix_spawn_file_actions_adddup2(&actions, out.writeEnd, STDOUT_FILENO)
-            posix_spawn_file_actions_adddup2(&actions, err.writeEnd, STDERR_FILENO)
+            posix_spawn_file_actions_adddup2(&actions, joined ? out.writeEnd : err.writeEnd, STDERR_FILENO)
         }
         // The helper's own ends for writing have to be closed, or the readers never see the end.
         close(out.writeEnd)
@@ -110,7 +130,7 @@ public final class ChildProcess {
             }
         }
         let end = failure ?? collect()
-        readers.wait()
+        _ = readers.wait(timeout: patience.map { .now() + $0 } ?? .distantFuture)
         return end
     }
 
@@ -128,14 +148,23 @@ public final class ChildProcess {
         lock.lock()
         defer { lock.unlock() }
         interruptWanted = true
-        if pid > 0 { kill(pid, SIGINT) }
+        send(SIGINT)
+    }
+
+    /// Sends SIGTERM, the usual way to ask a program to end. What is left of its own group is ended once it has.
+    public func terminate() {
+        lock.withLock {
+            wasTerminated = true
+            send(SIGTERM)
+        }
     }
 
     /// Sends SIGKILL, which no program can ignore. For one that doesn't stop when it is asked to.
-    public func endAtOnce() {
-        lock.lock()
-        defer { lock.unlock() }
-        if pid > 0 { kill(pid, SIGKILL) }
+    public func endAtOnce() { lock.withLock { send(SIGKILL) } }
+
+    /// Under the lock.
+    private func send(_ signal: Int32) {
+        if pid > 0 { kill(ownGroup ? -pid : pid, signal) }
     }
 
     // MARK: - the start
@@ -166,7 +195,8 @@ public final class ChildProcess {
         // The child has the descriptors named above and no others. It also starts without what its starter does with
         // signals: the helper ignores SIGINT, and a dispatch queue's threads block nearly all of them, and a child that
         // inherits either can't be cancelled.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | (ownGroup ? POSIX_SPAWN_SETPGROUP : 0)))
+        if let disclaim, !ChildProcess.makeResponsible(&attributes, call: disclaim) { return .notStarted("macOS would give it ResticBar’s Full Disk Access") }
         var signals = sigset_t()
         sigemptyset(&signals)
         posix_spawnattr_setsigmask(&attributes, &signals)
@@ -183,8 +213,16 @@ public final class ChildProcess {
         let error = posix_spawn(&started, executable, &actions, &attributes, argv, envp)
         guard error == 0 else { return .notStarted(ChildProcess.words(error)) }
         pid = started
-        if interruptWanted { kill(pid, SIGINT) }
+        if interruptWanted { send(SIGINT) }
         return nil
+    }
+
+    /// Has macOS hold the child responsible for itself. False where macOS doesn't have that call, or refuses it.
+    private static func makeResponsible(_ attributes: inout posix_spawnattr_t?, call: String) -> Bool {
+        // RTLD_DEFAULT, which Swift doesn't know.
+        guard let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), call) else { return false }
+        typealias Call = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+        return unsafeBitCast(found, to: Call.self)(&attributes, 1) == 0
     }
 
     /// A pipe that holds the text and is closed for writing: whoever reads it finds the text and then the end.
@@ -238,6 +276,8 @@ public final class ChildProcess {
         lock.lock()
         defer { lock.unlock() }
         defer { pid = 0 }
+        // Before its end is collected: until then the group's number can't be another one's.
+        if ownGroup, wasTerminated { send(SIGKILL) }
         var status: Int32 = 0
         var usage = rusage()
         while wait4(child, &status, 0, &usage) == -1 {

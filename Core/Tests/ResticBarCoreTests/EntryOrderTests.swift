@@ -4,7 +4,7 @@ import XCTest
 final class EntryOrderTests: XCTestCase {
     private func draft(_ entries: [String]) -> LeftOutDraft {
         let settings = madeUpSettings()
-        return LeftOutDraft(set: "home", values: SettingsValues(settings: settings, lists: [.init(file: "/lists/own", sets: ["home"], entries: entries)], kept: .init(), keysChangedHere: []),
+        return LeftOutDraft(set: "home", values: SettingsValues(settings: settings, lists: [.init(file: "/lists/own", sets: ["home"], entries: entries)], keysChangedHere: []),
                             home: "/data/alex", ownList: "/lists/own")
     }
 

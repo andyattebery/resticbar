@@ -79,7 +79,7 @@ public enum Changing {
         case .success(let read): next = read
         }
         let before = locations.preferences.read(SettingsReader.keys)
-        let foldersBefore = SettingsReader.asFarAsReadable(before, locations: locations)?.sets ?? []
+        let setsBefore = SettingsReader.asFarAsReadable(before, locations: locations)?.sets ?? []
         beforeSaving()
         // First the list: settings that name one which isn't there would stop every backup.
         if let list = next.list {
@@ -99,9 +99,10 @@ public enum Changing {
 
         // Another folder: the backups there are belong to the old one.
         let moved = settings.sets.filter { set in
-            foldersBefore.contains { $0.name == set.name && Snapshots.normalised($0.paths) != Snapshots.normalised(set.paths) }
+            setsBefore.contains { $0.name == set.name && Snapshots.normalised($0.paths) != Snapshots.normalised(set.paths) }
         }.map { $0.name }
         Snapshots.forget(sets: moved, store: StateStore(folder: locations.stateFolder))
+        Ping.forget(before: setsBefore, after: settings.sets, store: StateStore(folder: locations.stateFolder))
         guard change.touchesJobs else { return 0 }
         let code = load(jobs, settings, say: say)
         if code == 1 {
@@ -235,7 +236,7 @@ public enum Changing {
         return 0
     }
 
-    /// `resticbar-helper secrets set`: one or more of the services' keys, as JSON. The others stay.
+    /// `resticbar-helper secrets set`: one or both of Pushover's keys, as JSON. The others stay.
     public static func setSecrets(json: Data, locations: Locations, secrets: SecretStore, lockPatience: TimeInterval = Changing.lockPatience,
                                   beforeSaving: () -> Void = {}, say: (String) -> Void) -> Int32 {
         guard let given = (try? JSONSerialization.jsonObject(with: json)) as? [String: String], !given.isEmpty else {

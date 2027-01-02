@@ -29,8 +29,6 @@ final class SettingsModel: ObservableObject {
 
     /// Something was saved: the menu reads everything again.
     var onSaved: () -> Void = {}
-    /// An installer put back a key of Healthchecks that was changed here.
-    var onServerKeyPutBack: () -> Void = {}
 
     private let editor = SettingsEditor(locations: Surroundings.locations)
     /// Saving waits here, one thing after the other. It can take a while: a job is loaded, a repository is tried.
@@ -82,9 +80,7 @@ final class SettingsModel: ObservableObject {
     private func take(_ state: SettingsState) {
         // It is read again when the window opens.
         guard state.replaces(self.state, isOpen: isOpen) else { return }
-        let keyWasOurs = values?.keysChangedHere.contains(.healthchecksKey) == true
         if state != self.state { self.state = state }
-        if keyWasOurs, let values, !values.keysChangedHere.contains(.healthchecksKey) { onServerKeyPutBack() }
         guard let sets = values?.settings.sets else { return }
         if !sets.contains(where: { $0.name == selected }) { selected = sets.first?.name }
         fillTheRepository()
@@ -142,20 +138,6 @@ final class SettingsModel: ObservableObject {
         self.change(change, at: item) { answer($0 == nil) }
     }
 
-    /// Saves one key of a service, and nothing else: one that is switched off stays off.
-    func save(_ key: String, as secret: Secret, of service: Service, answer: @escaping (Bool) -> Void) {
-        // While a pause's silence is open in Grafana, its token has to stay.
-        if let problem = problem(with: .service(service, on: true)) {
-            refuse(at: .key(secret), problem)
-            return answer(false)
-        }
-        refused[.key(secret)] = nil
-        save(service, nil, keys: [secret: key]) { problem in
-            self.refuse(at: .key(secret), problem)
-            answer(problem == nil)
-        }
-    }
-
     /// Saves changes, one after the other, until one can't be. `done` gets why, or nil.
     func save(_ changes: [SettingsChange], done: @escaping (String?) -> Void) {
         work.async {
@@ -166,17 +148,13 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    /// Saves a service: its new keys first, and the rest only when they are in the keychain.
-    func save(_ service: Service, _ change: SettingsChange?, keys: [Secret: String], done: @escaping (String?) -> Void) {
-        if let problem = change.flatMap(problem(with:)) { return done(problem) }
+    /// Saves Pushover's keys, and turns it on only when they are in the keychain. By themselves they leave it on or off.
+    func savePushover(_ keys: [Secret: String], turnsOn: Bool, done: @escaping (String?) -> Void) {
         work.async {
-            var problem: String?
-            if !keys.isEmpty {
-                let input = SettingsModel.json(Dictionary(uniqueKeysWithValues: keys.map { ($0.key.rawValue, $0.value) }))
-                problem = SettingsModel.problem(HelperProgram.run(["secrets", "set"], input: input), saying: "the keys of \(service.rawValue)")
-            }
+            let input = SettingsModel.json(Dictionary(uniqueKeysWithValues: keys.map { ($0.key.rawValue, $0.value) }))
+            var problem = SettingsModel.problem(HelperProgram.run(["secrets", "set"], input: input), saying: "Pushover's keys")
             let keysAreSaved = problem == nil
-            if keysAreSaved, let change { problem = SettingsModel.send(change) }
+            if keysAreSaved, turnsOn { problem = SettingsModel.send(.pushover(true)) }
             self.finish(problem) { problem in
                 // Its field shows the new one at once, not only when the keychain was read again.
                 if keysAreSaved, self.isOpen {
@@ -187,7 +165,7 @@ final class SettingsModel: ObservableObject {
                 }
                 done(problem)
             }
-            if !keys.isEmpty { self.readSecrets() }
+            self.readSecrets()
         }
     }
 

@@ -31,15 +31,16 @@ extension Trial {
         func toolbar(_ window: NSWindow?) -> [String] { window?.toolbar?.items.map(\.label).filter { !$0.isEmpty } ?? [] }
 
         var window = await open("backups", click)
-        await until(20, "its first folder") { model.flow.picked != nil && !model.isAsking && !model.flow.browser.rows.isEmpty }
+        // SwiftUI hands the window its title a moment after the rows are there.
+        await until(20, "its first folder") { model.flow.picked != nil && !model.isAsking && !model.flow.browser.rows.isEmpty && window?.title == model.title }
         let first = toolbar(window), rows = model.flow.browser.rows.map(\.item.name), title = window?.title
         check(first.contains("Restore…") && rows.contains("Documents"), "Backups opens with \(rows.count) rows and \(first)")
         await close(window)
         check(!model.flow.isOpen, "the closed window counts as closed")
 
         window = await open("backups", click)
-        await until(20, "the folder again") { !model.isAsking && !model.flow.browser.rows.isEmpty }
-        check(toolbar(window) == first && window?.title == title && model.flow.browser.rows.map(\.item.name) == rows, "opened again it is the same: \(window?.title ?? "no title"), \(toolbar(window))")
+        await until(20, "the folder again") { !model.isAsking && !model.flow.browser.rows.isEmpty && window?.title == model.title }
+        check(toolbar(window) == first && window?.title == title && model.flow.browser.rows.map(\.item.name) == rows, "opened again it is the same: \(window?.title ?? "no title"), \(toolbar(window)), \(model.flow.browser.rows.map(\.item.name)) after \(title ?? "no title"), \(first), \(rows)")
         await close(window)
 
         // The repository goes away and comes back while it is closed.

@@ -194,7 +194,7 @@ final class OverdueTests: XCTestCase {
         state.pause = PauseState(started: at("2026-01-04T12:40:00Z"), ends: at("2026-01-07T12:40:00Z"))
         XCTAssertEqual(look(state, "2026-01-05T12:40:00Z", awake: 0), [])
         XCTAssertEqual(look(state, "2026-01-07T12:39:00Z", awake: 4000), [])
-        state.pause?.ended = at("2026-01-07T12:40:00Z")
+        state.pause = nil
         XCTAssertEqual(look(state, "2026-01-07T12:41:00Z", awake: 4001), [])
         XCTAssertEqual(look(state, "2026-01-07T14:10:00Z", awake: 4090), [])
         XCTAssertEqual(look(state, "2026-01-07T14:11:00Z", awake: 4091), ["home", "containers"])

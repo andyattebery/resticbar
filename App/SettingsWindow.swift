@@ -5,7 +5,8 @@ import SwiftUI
 enum SettingsPane: String {
     case general
     case backups
-    case services
+    /// It was called "Services" before 0.7.0, and the name that is remembered stays.
+    case notifications = "services"
 
     static let key = "settingsWindowPane"
 }
@@ -34,8 +35,8 @@ struct SettingsWindow: View {
                     Tab("Backups", systemImage: Symbols.backups, value: SettingsPane.backups) {
                         BackupsPane(status: status, model: model, values: values)
                     }
-                    Tab("Services", systemImage: Symbols.services, value: SettingsPane.services) {
-                        ServicesPane(status: status, model: model, values: values)
+                    Tab("Notifications", systemImage: Symbols.notifications, value: SettingsPane.notifications) {
+                        NotificationsPane(model: model, values: values)
                     }
                 }
             }
@@ -262,6 +263,8 @@ struct SavedField: View {
     var prompt = ""
     /// What a password or a key is called, for its eye: "the key". nil: it is none.
     var secret: String?
+    /// For a text that may not fit: the whole of it is in the tooltip.
+    var isLong = false
     /// Whether what was typed is put back when it can't be saved.
     var putsBack = false
     /// It says whether that worked.
@@ -276,7 +279,7 @@ struct SavedField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Input(title: title, text: Binding(get: { draft ?? value }, set: { draft = $0 }), prompt: prompt, secret: secret, isSwapping: $isSwapping)
+        Input(title: title, text: Binding(get: { draft ?? value }, set: { draft = $0 }), prompt: prompt, secret: secret, isLong: isLong, isSwapping: $isSwapping)
             .focused($isFocused)
             .onSubmit(commit)
             .onAppear { if draft == nil { onSame() } }
@@ -332,7 +335,7 @@ struct SavedPicker: View {
 /// A list of values that are saved when a row is left, and when one is removed.
 struct SavedList<Field: View>: View {
     let title: String
-    /// "a check", for VoiceOver and the buttons.
+    /// "a duration", for VoiceOver and the buttons.
     let one: String
     let saved: [String]
     /// What a new row starts with, beside these.
@@ -449,12 +452,13 @@ struct PlusLabel: View {
 
 /// A field, with an eye beside it when a password or a key is in it.
 struct Input: View {
+    static let width: CGFloat = 320
     let title: String
     @Binding var text: String
     var prompt = ""
     /// "the password". nil: it is none.
     var secret: String?
-    /// For a long text, which goes on in the next line.
+    /// For a text that may not fit: the whole of it is in the tooltip.
     var isLong = false
     /// Whether the eye is just putting the other field in the place of the one that is typed into.
     var isSwapping: Binding<Bool> = .constant(false)
@@ -467,11 +471,15 @@ struct Input: View {
                 if secret != nil, !isShown {
                     SecureField(title, text: $text, prompt: Text(prompt))
                 } else {
-                    TextField(title, text: $text, prompt: Text(prompt), axis: isLong ? .vertical : .horizontal)
+                    TextField(title, text: $text, prompt: Text(prompt))
                 }
             }
             .labelsHidden()
-            .multilineTextAlignment(.trailing)
+            // The row's name and its value look the same in macOS's form. The border says which one is typed into.
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.leading)
+            .lineLimit(1)
+            .truncationMode(.middle)
             .focused($isTypedInto)
             if let secret {
                 let what = (isShown ? "Hide " : "Show ") + secret
@@ -483,6 +491,9 @@ struct Input: View {
                     .disabled(text.isEmpty)
             }
         }
+        // All of them begin and end at the same place, those with an eye too.
+        .frame(width: Input.width)
+        .help(isLong ? text : "")
         .onReceive(NotificationCenter.default.publisher(for: SettingsWindow.isClosing)) { _ in isShown = false }
     }
 
@@ -512,7 +523,7 @@ extension ListRow {
 /// A list whose rows are typed into, with + and − below it.
 struct ValueList<Field: View>: View {
     let title: String
-    /// "a check", for VoiceOver and the buttons.
+    /// "a duration", for VoiceOver and the buttons.
     let one: String
     @Binding var rows: [ListRow]
     var isEditing: Binding<Bool> = .constant(false)

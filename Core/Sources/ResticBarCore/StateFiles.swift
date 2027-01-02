@@ -102,14 +102,18 @@ public struct StateStore {
 
     public func runFile(set: String) -> URL { folder.appendingPathComponent("run-\(set).json") }
     public func lastFile(set: String) -> URL { folder.appendingPathComponent("last-\(set).json") }
+    /// How the set's last ping went.
+    public func pingFile(set: String) -> URL { folder.appendingPathComponent("ping-\(set).json") }
     public var repositoryFile: URL { folder.appendingPathComponent("repository.json") }
     public var jobsFile: URL { folder.appendingPathComponent("jobs.json") }
     public var alertsFile: URL { folder.appendingPathComponent("alerts.json") }
     public var notificationsFile: URL { folder.appendingPathComponent("notifications.json") }
     public var postedFile: URL { folder.appendingPathComponent("posted.json") }
     public var pauseFile: URL { folder.appendingPathComponent("pause.json") }
-    /// Held by the one process that is talking to Grafana about the pause's silences.
-    public var silenceLockFile: URL { folder.appendingPathComponent("silence.lock") }
+    /// How the last call of the pause script went, when it failed.
+    public var pauseScriptFile: URL { folder.appendingPathComponent("pause-script.json") }
+    /// Held by the one helper that is running the pause script.
+    public var pauseScriptLockFile: URL { folder.appendingPathComponent("pause-script.lock") }
     /// Held by the one helper that is sending to the phone.
     public var phoneLockFile: URL { folder.appendingPathComponent("phone.lock") }
     public func setLockFile(set: String) -> URL { folder.appendingPathComponent("run-\(set).lock") }

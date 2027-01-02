@@ -47,9 +47,11 @@ public struct Keychain: SecretStore {
         return refusal ?? .noAnswer
     }
 
-    public func remove(_ secret: Secret) -> Result<Bool, SecretRefusal> {
+    public func remove(_ secret: Secret) -> Result<Bool, SecretRefusal> { remove(named: secret.rawValue) }
+
+    public func remove(named name: String) -> Result<Bool, SecretRefusal> {
         limited { () -> Result<Bool, SecretRefusal> in
-            switch SecItemDelete(Keychain.item(secret) as CFDictionary) {
+            switch SecItemDelete(Keychain.item(named: name) as CFDictionary) {
             case errSecSuccess: return .success(true)
             case errSecItemNotFound: return .success(false)
             case let status: return .failure(Keychain.refusal(status))
@@ -68,9 +70,11 @@ public struct Keychain: SecretStore {
         return date ?? nil
     }
 
-    private static func item(_ secret: Secret) -> [String: Any] {
+    private static func item(_ secret: Secret) -> [String: Any] { item(named: secret.rawValue) }
+
+    private static func item(named name: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Locations.bundleIdentifier,
-         kSecAttrAccount as String: secret.rawValue, kSecUseDataProtectionKeychain as String: false]
+         kSecAttrAccount as String: name, kSecUseDataProtectionKeychain as String: false]
     }
 
     /// macOS gives the same number for a locked keychain and for another build's item.

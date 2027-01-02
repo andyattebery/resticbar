@@ -33,8 +33,10 @@ public struct StatusInputs: Equatable {
     public var alerts: AlertsState
     /// pause.json, if there is one.
     public var pause: PauseState?
-    /// What Healthchecks last said about the server's jobs. The menu bar item keeps it in memory and puts it here.
-    public var server: ServerResults?
+    /// pause-script.json: the last call of the pause script, when it failed or was cut off.
+    public var pauseScript: PauseScriptState?
+    /// The last ping of each of the settings' sets that has a ping URL.
+    public var pings: [String: PingState]
     /// The sets whose next backup was due and hasn't come. The menu bar item keeps count of the time and puts them here.
     public var late: [LateBackup]
     /// The sets whose schedule launchd doesn't have, and hasn't had for a while. `ScheduleWatch` finds them.
@@ -50,7 +52,7 @@ public struct StatusInputs: Equatable {
 
     public init(settings: SettingsResult, liveRuns: [RunState] = [], finishing: [String] = [],
                 lastResults: [String: LastResult] = [:], jobs: [JobState] = [], repository: RepositoryState? = nil,
-                alerts: AlertsState = AlertsState(), pause: PauseState? = nil, server: ServerResults? = nil,
+                alerts: AlertsState = AlertsState(), pause: PauseState? = nil, pauseScript: PauseScriptState? = nil, pings: [String: PingState] = [:],
                 late: [LateBackup] = [], behind: [String] = [], notes: [String] = [], restore: RestoreStatus = RestoreStatus(),
                 unfinishedRestore: RestoreRecord? = nil) {
         self.restore = restore
@@ -58,7 +60,8 @@ public struct StatusInputs: Equatable {
         self.behind = behind
         self.late = late
         self.pause = pause
-        self.server = server
+        self.pauseScript = pauseScript
+        self.pings = pings
         self.settings = settings
         self.liveRuns = liveRuns
         self.finishing = finishing
@@ -115,9 +118,26 @@ public struct StatusReader {
         next.repository = store.read(RepositoryState.self, from: store.repositoryFile)
         next.alerts = store.read(AlertsState.self, from: store.alertsFile) ?? AlertsState()
         next.pause = Pause.read(store: store)
+        next.pauseScript = failedScript()
+        next.pings = [:]
+        for set in inputs.sets where set.pingURL != nil {
+            next.pings[set.name] = store.read(PingState.self, from: store.pingFile(set: set.name))
+        }
         next.unfinishedRestore = RestoreRecord.unfinished(store: store)
         next.unreadableRestoreRecord = RestoreRecord.unreadable(store: store)
         return next
+    }
+
+    /// A call of the pause script without an end is none while somebody still makes it. Else it was cut off.
+    private func failedScript() -> PauseScriptState? {
+        guard var state = store.read(PauseScriptState.self, from: store.pauseScriptFile) else { return nil }
+        if state.failed == nil {
+            guard !FileLock.isHeld(at: store.pauseScriptLockFile) else { return nil }
+            // It can have ended since the file was read.
+            guard store.read(PauseScriptState.self, from: store.pauseScriptFile) == state else { return failedScript() }
+            state.failed = PauseScriptState.interruptedText
+        }
+        return state
     }
 
     /// The runs a helper is working on. They come from the state folder's own files, so a run is found

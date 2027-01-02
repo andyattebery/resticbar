@@ -23,33 +23,17 @@ public struct Settings: Equatable {
         public var excludeFiles: [String]
         public var skipCloudOnlyFiles: Bool
         public var schedule: [ScheduleEntry]
-    }
-
-    public struct Healthchecks: Equatable {
-        public var url: URL
-        public var checks: [String]
-    }
-
-    public struct Matcher: Equatable {
-        public var name: String
-        public var value: String
-        public var isRegex: Bool
-        public var isEqual: Bool
-    }
-
-    public struct Grafana: Equatable {
-        public var url: URL
-        public var matchers: [Matcher]
-        public var silenceMarginMinutes: Int
+        /// What is called after each successful backup.
+        public var pingURL: URL?
     }
 
     public var restic: String
     public var repository: Repository
     public var sets: [BackupSet]
     public var pauseChoicesDays: [Int]
+    /// The owner's program that is run when a pause starts and when it ends. Its full path.
+    public var pauseScript: String?
     public var openAtLogin: Bool
-    public var healthchecks: Healthchecks?
-    public var grafana: Grafana?
     /// Whether failures go to the phone. There is nothing to set for it but its two keys.
     public var pushover: Bool = false
     /// Folders below the home folder's Library whose files count as Apple's own, besides those that are told by
@@ -77,12 +61,13 @@ public enum SettingsReader {
     static let version = 2
 
     /// The app's own keys. In the preferences AppKit keeps keys of its own beside them.
-    static let keys = ["version", "restic", "repository", "sets", "pauseChoicesDays", "openAtLogin", "applesOwnFolders",
-                       "healthchecks", "grafana", "pushover"]
+    static let keys = ["version", "restic", "repository", "sets", "pauseChoicesDays", "pauseScript", "openAtLogin", "applesOwnFolders", "pushover"]
+    /// Keys of versions before 0.7.0. Nothing reads them, and `settings write` removes them.
+    static let retiredKeys = ["healthchecks", "grafana"]
 
-    /// Which of the sets' folders have to be there.
+    /// Which of the sets' folders have to be there, and the pause script with them.
     enum Folders {
-        /// None: a folder that is gone fails its own set's next run, and no other set's.
+        /// None: a folder that is gone fails its own set's next run, and no other set's. A script that is gone fails no backup.
         case none
         /// Every one: these settings are to be saved.
         case all
@@ -95,6 +80,11 @@ public enum SettingsReader {
         let saved = locations.preferences.read(keys)
         guard !saved.isEmpty else { return .wrong(["no settings found: run the installer"]) }
         return check(saved, locations: locations, folders: .none)
+    }
+
+    /// The pause script's full path, whatever is wrong with the other settings: a pause can be ended with wrong ones too.
+    public static func pauseScript(locations: Locations) -> String? {
+        (locations.preferences.read(["pauseScript"])["pauseScript"] as? String).flatMap { $0.isEmpty ? nil : locations.expand($0) }
     }
 
     /// Settings that aren't saved yet, or a list of what is wrong with them.
@@ -157,6 +147,7 @@ private struct Checker {
                 problems.append("\"pauseChoicesDays\" must be a list of whole numbers from 1 to \(Pause.maxDays)")
             }
         }
+        let pauseScript = top["pauseScript"] == nil ? nil : self.pauseScript(top)
         var openAtLogin = true
         if top["openAtLogin"] != nil {
             if let value = bool(top, "openAtLogin", in: "the settings") { openAtLogin = value }
@@ -175,8 +166,6 @@ private struct Checker {
                 problems.append("\"applesOwnFolders\" must be a list of folders")
             }
         }
-        let healthchecks = optionalObject(top, "healthchecks").flatMap { self.healthchecks($0) }
-        let grafana = optionalObject(top, "grafana").flatMap { self.grafana($0) }
         var pushover = false
         if top["pushover"] != nil {
             if let value = bool(top, "pushover", in: "the settings") { pushover = value }
@@ -184,8 +173,7 @@ private struct Checker {
 
         guard let restic, let repository else { return nil }
         return Settings(restic: restic, repository: repository, sets: sets, pauseChoicesDays: pauseChoices,
-                        openAtLogin: openAtLogin, healthchecks: healthchecks, grafana: grafana, pushover: pushover,
-                        applesOwnFolders: applesOwnFolders)
+                        pauseScript: pauseScript, openAtLogin: openAtLogin, pushover: pushover, applesOwnFolders: applesOwnFolders)
     }
 
     /// A folder below the home folder's Library, as a full path without a slash at its end. nil for anything else:
@@ -215,7 +203,7 @@ private struct Checker {
     private mutating func backupSet(_ dict: [String: Any], index: Int) -> Settings.BackupSet? {
         let name = string(dict, "name", in: "set \(index + 1)")
         let place = name.map { "the set \"\($0)\"" } ?? "set \(index + 1)"
-        unknownKeys(dict, known: ["name", "title", "paths", "excludeFiles", "skipCloudOnlyFiles", "schedule"], in: place)
+        unknownKeys(dict, known: ["name", "title", "paths", "excludeFiles", "skipCloudOnlyFiles", "schedule", "pingURL"], in: place)
         if let name, !Settings.isValidSetName(name) {
             problems.append("the name of \(place) can have only lowercase letters, digits and hyphens")
         }
@@ -235,9 +223,29 @@ private struct Checker {
                 schedule.append(scheduleEntry(entryDict, in: place))
             }
         }
+        var pingURL: URL?
+        if dict["pingURL"] != nil, let text = string(dict, "pingURL", in: place) {
+            pingURL = Ping.url(text)
+            // Without the value: whoever has it can send pings to it.
+            if pingURL == nil { problems.append("\"pingURL\" in \(place) must be an https URL without a fragment") }
+        }
         guard let name, let title, let paths, let excludeFiles, let skip else { return nil }
         return Settings.BackupSet(name: name, title: title, paths: paths, excludeFiles: excludeFiles,
-                                  skipCloudOnlyFiles: skip, schedule: schedule)
+                                  skipCloudOnlyFiles: skip, schedule: schedule, pingURL: pingURL)
+    }
+
+    private mutating func pauseScript(_ dict: [String: Any]) -> String? {
+        guard let text = string(dict, "pauseScript", in: "the settings") else { return nil }
+        let path = locations.expand(text)
+        if !mayBeGone(text), let problem = PauseScript.problem(at: path) {
+            switch problem {
+            case .missing: problems.append("\"pauseScript\" names a path that can’t be found: \(text)")
+            case .notExecutable: problems.append("\"pauseScript\" must be an executable file: \(text)")
+            case .othersCanChangeIt: problems.append("\"pauseScript\" must be a file that only its owner can change: \(text)")
+            case .othersCanChangeItsFolder: problems.append("\"pauseScript\" must be in a folder that only its owner can change: \(text)")
+            }
+        }
+        return path
     }
 
     private mutating func scheduleEntry(_ dict: [String: Any], in place: String) -> Settings.ScheduleEntry {
@@ -257,52 +265,6 @@ private struct Checker {
         }
         return Settings.ScheduleEntry(minute: values["minute"], hour: values["hour"], day: values["day"],
                                       weekday: values["weekday"], month: values["month"])
-    }
-
-    private mutating func healthchecks(_ dict: [String: Any]) -> Settings.Healthchecks? {
-        let place = "\"healthchecks\""
-        unknownKeys(dict, known: ["url", "checks"], in: place)
-        let url = address(dict, "url", in: place)
-        var checks: [String]?
-        if let list = array(dict, "checks", in: place) {
-            checks = list.compactMap { $0 as? String }.filter { !$0.isEmpty }
-            if checks?.count != list.count || list.isEmpty { problems.append("\"checks\" in \(place) must be a list of names") }
-        }
-        guard let url, let checks else { return nil }
-        return Settings.Healthchecks(url: url, checks: checks)
-    }
-
-    private mutating func grafana(_ dict: [String: Any]) -> Settings.Grafana? {
-        let place = "\"grafana\""
-        unknownKeys(dict, known: ["url", "matchers", "silenceMarginMinutes"], in: place)
-        let url = address(dict, "url", in: place)
-        let margin = int(dict, "silenceMarginMinutes", in: place)
-        if let margin, margin < 0 { problems.append("\"silenceMarginMinutes\" is below 0") }
-        var matchers: [Settings.Matcher] = []
-        var matchersRead = false
-        if let list = array(dict, "matchers", in: place) {
-            matchersRead = true
-            for entry in list {
-                guard let matcher = entry as? [String: Any] else {
-                    problems.append("a matcher in \(place) must be an object")
-                    continue
-                }
-                let where_ = "a matcher in \(place)"
-                unknownKeys(matcher, known: ["name", "value", "isRegex", "isEqual"], in: where_)
-                let name = string(matcher, "name", in: where_)
-                let value = string(matcher, "value", in: where_)
-                let isRegex = bool(matcher, "isRegex", in: where_)
-                let isEqual = bool(matcher, "isEqual", in: where_)
-                if let name, let value, let isRegex, let isEqual {
-                    matchers.append(Settings.Matcher(name: name, value: value, isRegex: isRegex, isEqual: isEqual))
-                }
-            }
-        }
-        if matchersRead, matchers.isEmpty, !problems.contains(where: { $0.contains("matcher in \(place)") }) {
-            problems.append("\"matchers\" in \(place) is empty: a silence has to say which alerts it silences")
-        }
-        guard let url, let margin, matchersRead else { return nil }
-        return Settings.Grafana(url: url, matchers: matchers, silenceMarginMinutes: margin)
     }
 
     // MARK: - one value at a time
@@ -362,15 +324,6 @@ private struct Checker {
         return object
     }
 
-    private mutating func optionalObject(_ dict: [String: Any], _ key: String) -> [String: Any]? {
-        guard let value = dict[key] else { return nil }
-        guard let object = value as? [String: Any] else {
-            problems.append("\"\(key)\" must be an object")
-            return nil
-        }
-        return object
-    }
-
     /// A path that has to exist. "~" is resolved.
     private mutating func path(_ dict: [String: Any], _ key: String, in place: String) -> String? {
         guard let text = string(dict, key, in: place) else { return nil }
@@ -390,7 +343,7 @@ private struct Checker {
         return result
     }
 
-    /// Whether a set's folder needn't be there.
+    /// Whether a set's folder, or the pause script, needn't be there.
     private func mayBeGone(_ text: String) -> Bool {
         switch folders {
         case .none: return true
@@ -405,16 +358,6 @@ private struct Checker {
             problems.append("\"\(key)\" in \(place) names a path that can’t be found: \(text)")
         }
         return expanded
-    }
-
-    /// A service's address. Only https: a key would cross the network unencrypted otherwise.
-    private mutating func address(_ dict: [String: Any], _ key: String, in place: String) -> URL? {
-        guard let text = string(dict, key, in: place) else { return nil }
-        guard let url = URL(string: text), url.scheme == "https", url.host != nil, url.query == nil, url.fragment == nil else {
-            problems.append("\"\(key)\" in \(place) must be an https address without a query or fragment")
-            return nil
-        }
-        return url
     }
 
     private func asInt(_ value: Any) -> Int? {

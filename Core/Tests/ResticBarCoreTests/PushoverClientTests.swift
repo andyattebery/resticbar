@@ -10,7 +10,7 @@ final class PushoverClientTests: XCTestCase {
     override func setUpWithError() throws {
         home = try TestHome()
         web = FakeWeb()
-        try home.writeSettings(try home.settingsWithServices())
+        try home.writeSettings(try home.settingsWithPushover())
     }
 
     override func tearDown() {
@@ -52,7 +52,7 @@ final class PushoverClientTests: XCTestCase {
         web.answer("POST", path, status: 500)
         XCTAssertEqual(client().send(title: "t", text: "m", time: time), .notNow("Pushover answered 500"))
         web.noAnswer("POST", path)
-        XCTAssertEqual(client().send(title: "t", text: "m", time: time), .notNow("Pushover wasn't reached: no answer in time"))
+        XCTAssertEqual(client().send(title: "t", text: "m", time: time), .notNow("Pushover wasn't reached: timed out"))
     }
 
     func testWithoutItsKeysNothingIsSent() {

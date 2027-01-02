@@ -5,7 +5,7 @@ final class ResticCommandTests: XCTestCase {
     private func settings(lockWait: Int = 360) -> Settings {
         Settings(restic: "/opt/restic",
                  repository: Settings.Repository(host: "example-mac", lockWaitMinutes: lockWait),
-                 sets: [], pauseChoicesDays: [1, 3, 7], openAtLogin: true, healthchecks: nil, grafana: nil, pushover: false)
+                 sets: [], pauseChoicesDays: [1, 3, 7], openAtLogin: true, pushover: false)
     }
 
     /// The app's own state folder, which every backup leaves out.

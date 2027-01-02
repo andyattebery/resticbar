@@ -4,15 +4,18 @@ import UserNotifications
 
 /// Shows the helper's messages for the owner as macOS notifications, and what the menu bar item itself has to say.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
-    /// What a notification was about: a set and whether it was overdue, or nothing but its identifier.
+    /// What a notification was about: a set and whether it was overdue, a problem that is about no set, by its identifier in the
+    /// menu, or nothing but the notification's own identifier.
     struct Click {
         var identifier: String
         var set: String?
         var overdue: Bool
+        var detail: String?
     }
 
     private static let setKey = "set"
     private static let overdueKey = "overdue"
+    private static let detailKey = "detail"
 
     /// Called on the main thread when the owner clicks a notification.
     var onClick: ((Click) -> Void)?
@@ -75,13 +78,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         show("resticbar-nothing-done", title: title, text: text, saying: "nothing done")
     }
 
-    private func show(_ identifier: String, title: String, text: String, set: String? = nil, overdue: Bool = false, saying what: String) {
+    /// Says that the pause script failed, which the menu bar item had run. Main thread only.
+    func showPauseScriptFailed(text: String) {
+        show("resticbar-pause-script", title: MenuState.pauseScriptText, text: text, detail: MenuState.pauseScriptID, saying: "pause script")
+    }
+
+    private func show(_ identifier: String, title: String, text: String, set: String? = nil, overdue: Bool = false, detail: String? = nil, saying what: String) {
         guard allowed == true else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = text
         content.sound = .default
         if let set { content.userInfo = [Notifier.setKey: set, Notifier.overdueKey: overdue] }
+        if let detail { content.userInfo[Notifier.detailKey] = detail }
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
             AppLog.note(error.map { "\(what) not shown: \($0.localizedDescription)" } ?? "\(what) shown: \(title)")
         }
@@ -90,9 +99,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// The owner clicked a notification. That it was only swept away isn't told here.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let request = response.notification.request
-        let click = Click(identifier: request.identifier, set: request.content.userInfo[Notifier.setKey] as? String,
-                          overdue: request.content.userInfo[Notifier.overdueKey] as? Bool ?? false)
+        let request = response.notification.request, about = request.content.userInfo
+        let click = Click(identifier: request.identifier, set: about[Notifier.setKey] as? String, overdue: about[Notifier.overdueKey] as? Bool ?? false,
+                          detail: about[Notifier.detailKey] as? String)
         DispatchQueue.main.async {
             AppLog.note("notification clicked: \(click.identifier)")
             self.onClick?(click)

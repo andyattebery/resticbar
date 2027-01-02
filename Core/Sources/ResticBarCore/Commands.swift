@@ -15,14 +15,15 @@ public enum Commands {
         resticbar-helper settings change      makes one change read from input, as JSON (for the settings window)
         resticbar-helper settings changes     prints, as JSON, what was changed since an installer saved the settings
         resticbar-helper secrets write        saves passwords and keys read from input, as JSON, in the keychain
-        resticbar-helper secrets set          saves services' keys read from input (for the settings window)
+        resticbar-helper secrets set          saves Pushover's keys read from input (for the settings window)
         resticbar-helper secrets status       lists which passwords and keys can be read
         resticbar-helper secrets show         prints the passwords and keys, as JSON (for the app alone)
         resticbar-helper repository set       tries and saves an address, password or host name read from input (for the settings window)
         resticbar-helper sizes                measures the items read from input, as a JSON list (for the settings window)
         resticbar-helper check-settings       checks the saved settings, and that their keys can be read
-        resticbar-helper checks               asks Healthchecks for the server's checks, and prints them as JSON
-        resticbar-helper silence              one round of work on the silence of a pause
+        resticbar-helper pause-script paused <time>
+                                              runs the pause script for a pause that started and ends at that time
+        resticbar-helper pause-script resumed runs the pause script for a pause that ended
         resticbar-helper list <backup> <path>…       lists these folders of a backup
         resticbar-helper search <text> <backup>…     finds files by name in one or more backups
         resticbar-helper fetch <backup> <file> <size> <target>
@@ -63,25 +64,16 @@ public enum Commands {
         return code(child.runInherited(), say: say)
     }
 
-    /// Asks Healthchecks once and prints its answer as one line of JSON. Only the helper can read the key, so the menu bar
-    /// item has it asked this way. Without Healthchecks in the settings there is nothing to ask, and nothing is printed.
-    public static func checks(locations: Locations, secrets: SecretStore, web: WebTransport, clock: () -> Date = Date.init,
-                              say: (String) -> Void) -> Int32 {
-        guard let settings = settings(locations: locations, say: say) else { return Outcome.exitBadSettings }
-        guard let healthchecks = settings.healthchecks else { return 0 }
-        let results = HealthchecksClient(settings: healthchecks, secrets: secrets, transport: web).ask(now: clock())
-        say(String(decoding: results.json(), as: UTF8.self))
-        return 0
-    }
-
-    /// One round of work on the silence of a pause, for the menu bar item. What it does is in the helper's log.
-    public static func silence(locations: Locations, secrets: SecretStore, web: WebTransport, clock: @escaping () -> Date = Date.init,
-                               say: (String) -> Void) -> Int32 {
-        guard let settings = settings(locations: locations, say: say) else { return Outcome.exitBadSettings }
+    /// Runs the pause script, for the menu bar item, which started or ended the pause. It says why that failed. Without a script
+    /// there is nothing to do. nil: a wrong call.
+    public static func pauseScript(arguments: [String], locations: Locations, clock: @escaping () -> Date = Date.init,
+                                   script: (String, Locations) -> PauseScript = { PauseScript(path: $0, locations: $1) }, say: (String) -> Void) -> Int32? {
+        guard let event = PauseScript.Event(arguments: arguments) else { return nil }
+        guard let path = SettingsReader.pauseScript(locations: locations) else { return 0 }
         let log = Log(file: locations.logFile, clock: clock)
-        Pause.tend(grafana: settings.grafana, secrets: secrets, host: settings.repository.host, store: StateStore(folder: locations.stateFolder),
-                   transport: web, now: clock(), say: { log.write(set: nil, $0) })
-        return 0
+        let failed = script(path, locations).run(event, store: StateStore(folder: locations.stateFolder), now: clock()) { log.write(set: nil, $0) }
+        failed.map(say)
+        return failed == nil ? 0 : 1
     }
 
     /// Prints every backup the repository has under the settings' host name, as restic's JSON,

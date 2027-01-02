@@ -6,7 +6,7 @@ public enum Symbols {
     /// The panes of the settings window.
     public static let general = "gearshape"
     public static let backups = "externaldrive"
-    public static let services = "bell"
+    public static let notifications = "bell"
     /// Beside a password: shows it, or hides it again.
     public static let show = "eye"
     public static let hide = "eye.slash"
@@ -24,5 +24,5 @@ public enum Symbols {
     public static let finish = "arrow.clockwise"
     /// A calendar's page with the day of the month on it, for a day in the sidebar: 1 to 31. Any other day gets the plain page.
     public static func calendar(day: Int) -> String { (1...31).contains(day) ? "\(day).calendar" : "calendar" }
-    public static let all = [warning, information, good, general, backups, services, show, hide, folder, back, forward, restore, dismiss, stop, stopInACircle, finish] + (0...31).map { calendar(day: $0) }
+    public static let all = [warning, information, good, general, backups, notifications, show, hide, folder, back, forward, restore, dismiss, stop, stopInACircle, finish] + (0...31).map { calendar(day: $0) }
 }

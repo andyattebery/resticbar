@@ -22,7 +22,7 @@ public struct MenuState: Equatable {
         public var title: String
         /// Whether this is a problem, and not only something to know.
         public var isProblem: Bool
-        /// Since when a set's failure is on, or a check of the server is down.
+        /// Since when a set's failure is on.
         public var since: Date?
         /// When the last run that failed ended.
         public var lastTried: Date?
@@ -65,10 +65,8 @@ public struct MenuState: Equatable {
             case failure
             /// A start of the set's schedule has passed, and no run has ended since.
             case overdue
-            /// The pause's silence in Grafana couldn't be set, shortened or ended.
-            case silence
-            /// A check of the server's own jobs is down, or isn't listed.
-            case server
+            /// The pause script didn't work at the last pause's start or end.
+            case pauseScript
         }
 
         public var id: String
@@ -144,9 +142,8 @@ public struct MenuState: Equatable {
     public var headline: String?
     public var setLines: [SetLine]
     public var problems: [Problem]
-    /// How many of the server's checks passed, and when the newest did, for the settings window alone. The menu has the
-    /// checks that are down, among the problems.
-    public var serverSummary: String?
+    /// Why a set's last ping failed, by the set's name. For the settings window alone: whoever waits for the ping says it too.
+    public var failedPings: [String: String] = [:]
     /// For the settings window alone.
     public var applesOwnLines: [FilesLine]
     public var notes: [String]
@@ -155,8 +152,6 @@ public struct MenuState: Equatable {
     public var pauseRow: PauseRow
     /// A backup runs or waits, or a helper is still at work on one: the settings that a run goes by can't be changed.
     public var isBusy = false
-    /// There is a pause file: Grafana has silences that the app has to end, so its settings can't be changed.
-    public var hasOpenSilence = false
     /// A restore that runs, else one that didn't finish, else the last one's end while nobody has seen it. It never changes the icon.
     public var restoreLine: RestoreLine?
     /// What stands behind the plain line about notifications, when that is one of `notes`.
@@ -165,7 +160,7 @@ public struct MenuState: Equatable {
     var instead: [String: Details] = [:]
 
     /// What the menu bar item shows before it has read anything.
-    public static let starting = MenuState(icon: .idle, headline: nil, setLines: [], problems: [], serverSummary: nil,
+    public static let starting = MenuState(icon: .idle, headline: nil, setLines: [], problems: [],
                                            applesOwnLines: [], notes: [],
                                            action: .backUpNow(enabled: false), pauseRow: .none)
 
@@ -173,12 +168,10 @@ public struct MenuState: Equatable {
     public static let switchedOffText = "Background App Activity is turned off"
     static let tryAgainText = "Click Try Again next to the schedule in Settings."
     public static let unfinishedRestoreText = "Unfinished restore"
-    public static let notSilencedText = "The alert isn't silenced"
-    public static let silenceNotRightText = "The alert's silence isn't as it should be"
+    public static let pauseScriptText = "Pause script failed"
     public static let phoneNote = "Pushover notification not sent yet"
     /// How long a message for the phone can wait before the menu says so.
     static let phonePatience: TimeInterval = 86400
-    public static let silenceNotTendedNote = "The alert's silence couldn't be looked after"
     public static let notificationsOffText = "Notifications are turned off"
 
     /// How much of macOS's own words a line of the menu has room for: a long line makes the whole menu wide.
@@ -292,27 +285,13 @@ public struct MenuState: Equatable {
                 problems.append(Problem(id: "overdue-\(set.name)", kind: .overdue, text: "\(set.title): \(ProblemText.overdueLine)",
                                         detail: overdueDetail(late), sets: [set.name]))
             }
-            if let pause = inputs.pause, let trouble = pause.trouble {
-                // With no silence that the file knows of, the alert isn't silenced. With one, the trouble
-                // is with setting it right: too long, or not known for sure.
-                let text = pause.mayHaveASilence(now) ? silenceNotRightText : notSilencedText
-                problems.append(Problem(id: "silence", kind: .silence, text: text, detail: Detail(
-                    title: text, since: trouble.since, lastTried: trouble.last,
-                    text: trouble.text + "\nResticBar keeps trying.")))
-            }
-            for check in inputs.server?.checks ?? [] where check.status == .down {
-                let down = "\(check.name) is down"
-                let line = check.downSince.map { "\(check.name) has been down since \(TimeText.time($0, now: now, calendar: calendar, locale: locale))" } ?? down
-                let last = check.lastPing.map { " Its last report was \(TimeText.time($0, now: now, calendar: calendar, locale: locale))." } ?? " It has never reported."
-                problems.append(Problem(id: "server-\(check.name)", kind: .server, text: "Server: \(line)", detail: Detail(
-                    title: down, since: check.downSince, text: "Healthchecks calls this check down: its job reported a failure, or its report is overdue." + last)))
-            }
-            for name in inputs.server?.missing ?? [] {
-                let line = "no check called \(name)"
-                problems.append(Problem(id: "server-\(name)", kind: .server, text: "Server: \(line)", detail: Detail(
-                    title: sentence(line), text: "The settings name this check, and Healthchecks lists none of that name.")))
+            if case .ok(let settings) = inputs.settings, settings.pauseScript != nil, let failed = inputs.pauseScript, failed.stands(pause: inputs.pause, now: now) {
+                problems.append(Problem(id: pauseScriptID, kind: .pauseScript, text: pauseScriptText, detail: Detail(
+                    title: pauseScriptText, since: nil, lastTried: failed.time, text: failed.failed ?? PauseScriptState.interruptedText)))
             }
         }
+
+        let failedPings = inputs.pings.compactMapValues { $0.failed.map { "Last ping failed: \($0)" } }
 
         // What isn't in the menu any more and isn't over either.
         var instead: [String: Details] = [:]
@@ -333,17 +312,6 @@ public struct MenuState: Equatable {
         // Switched on again, and launchd doesn't have the jobs yet.
         if let unscheduled = problems.first(where: { $0.kind == .notScheduled }) { instead["switched-off"] = .detail(unscheduled.detail) }
 
-        var serverSummary: String?
-        if settingsRight, let server = inputs.server, server.asked != nil {
-            let passed = server.checks.filter { $0.status == .up }
-            let named = server.checks.count + server.missing.count
-            var line = passed.count == named ? "Checks passed" : "\(passed.count) of \(named) checks passed"
-            if let newest = passed.compactMap({ $0.lastPing }).max() {
-                line += ", " + TimeText.time(newest, now: now, calendar: calendar, locale: locale)
-            }
-            serverSummary = line
-        }
-
         // The sets are the settings' own, so with wrong settings there is none.
         var applesOwnLines: [FilesLine] = []
         for set in sets {
@@ -360,9 +328,6 @@ public struct MenuState: Equatable {
         if case .ok(let settings) = inputs.settings, settings.pushover, phoneIsStuck(inputs.alerts, now: now) {
             notes.append(phoneNote)
         }
-        if settingsRight, let since = inputs.server?.askFailed, now.timeIntervalSince(since) >= HealthchecksClient.quietFor {
-            notes.append("Server: no answer from Healthchecks since \(TimeText.time(since, now: now, calendar: calendar, locale: locale))")
-        }
 
         let icon: Icon = !runs.isEmpty ? .backingUp : paused ? .paused : (problems.isEmpty ? .idle : .problem)
         var pauseRow = PauseRow.none
@@ -373,9 +338,9 @@ public struct MenuState: Equatable {
         }
         let notificationsDetail = !notes.contains(notificationsOffText) ? nil
             : Detail(title: notificationsOffText, isProblem: false, text: "Failed and overdue backups show only in the menu bar.", button: .notifications)
-        return MenuState(icon: icon, headline: headline, setLines: setLines, problems: problems, serverSummary: serverSummary,
+        return MenuState(icon: icon, headline: headline, setLines: setLines, problems: problems, failedPings: failedPings,
                          applesOwnLines: applesOwnLines, notes: notes, action: action, pauseRow: pauseRow,
-                         isBusy: !runs.isEmpty || !inputs.finishing.isEmpty, hasOpenSilence: inputs.pause != nil,
+                         isBusy: !runs.isEmpty || !inputs.finishing.isEmpty,
                          restoreLine: restoreLine(inputs),
                          notificationsDetail: notificationsDetail, instead: instead)
     }
@@ -401,6 +366,8 @@ public struct MenuState: Equatable {
 
     /// The identifier that the window goes by, beside the problems' own and those of Apple's files.
     public static let notificationsID = "notifications"
+    /// The problem that the notification about the pause script leads to.
+    public static let pauseScriptID = "pause-script"
 
     /// What the window shows for the line it was opened with. `read` is whether everything has been read once.
     public func details(for id: String?, read: Bool) -> Details {
@@ -412,11 +379,8 @@ public struct MenuState: Equatable {
         if id == MenuState.notificationsID, let notificationsDetail { return .detail(notificationsDetail) }
         if let line = applesOwnLines.first(where: { $0.id == id }) { return .detail(line.detail) }
 
-        // It is gone. Apple's own files never were a problem, and of a check nothing is known without an answer of
-        // Healthchecks.
-        if id.hasPrefix("apples-own-") || (id.hasPrefix("server-") && serverSummary == nil) {
-            return .gone(text: MenuState.nothingText, set: nil)
-        }
+        // It is gone. Apple's own files never were a problem.
+        if id.hasPrefix("apples-own-") { return .gone(text: MenuState.nothingText, set: nil) }
         // Something else is wrong with the same set: "no longer a problem" would be false.
         let set = setLines.first { MenuState.setIDs($0.id).contains(id) }
         if let set, let other = problems.first(where: { $0.sets.contains(set.id) }) { return .detail(other.detail) }
@@ -431,11 +395,10 @@ public struct MenuState: Equatable {
         switch id {
         case "settings": return "Settings"
         case "switched-off": return "Background App Activity"
-        case "silence": return "Alert Silence"
+        case MenuState.pauseScriptID: return "Pause Script"
         case MenuState.notificationsID: return "Notifications"
         default: break
         }
-        if id.hasPrefix("server-") { return "Server Checks" }
         let set = setLines.first { MenuState.setIDs($0.id).contains(id) || id == "apples-own-\($0.id)" }
         return set.map { "\($0.title) Backup" } ?? "Backup"
     }

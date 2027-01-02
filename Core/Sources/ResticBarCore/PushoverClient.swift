@@ -24,7 +24,7 @@ public struct PushoverClient {
 
     /// Whether one of the two keys was saved after that time: whoever fixes a refused key saves it anew.
     public func keysChanged(since time: Date) -> Bool {
-        [Secret.pushoverToken, .pushoverUser].contains { secrets.written($0).map { $0 > time } ?? false }
+        Secret.ofPushover.contains { secrets.written($0).map { $0 > time } ?? false }
     }
 
     /// `time` is when the event happened, which the phone shows also when the message is sent later.

@@ -6,16 +6,17 @@ What the app does is in [SPEC.md](SPEC.md). This document says how.
 
 | Part | Built |
 |---|---|
-| The helper's commands: `run`, `restic`, `snapshots`, `jobs`, `settings`, `secrets`, `repository`, `sizes`, `checks`, `silence`, `check-settings`, `version` | yes |
+| The helper's commands: `run`, `restic`, `snapshots`, `jobs`, `settings`, `secrets`, `repository`, `sizes`, `pause-script`, `check-settings`, `version` | yes |
 | The settings in the Mac's preferences, the secrets in the keychain | yes |
 | A run: every step | yes |
 | The launchd job files, and `jobs status` with what macOS says about each | yes |
 | The alerts: whether a result is news, the messages for the owner, and the Pushover message | yes |
-| The menu bar item: status, errors, Back Up Now, Cancel, notifications, the window with the backups, opening at login, the pause's row, the server's checks that are down | yes |
+| The menu bar item: status, errors, Back Up Now, Cancel, notifications, the window with the backups, opening at login, the pause's row | yes |
 | The menu bar item's menu, the windows "Details" and "Pause Backups", an overdue backup, the Dock icon and menu bar while a window is open, the app's icon | yes |
 | The settings window, and the helper's commands behind it | yes |
-| The pause, and the silence in Grafana | yes |
-| The three web clients: Pushover, Healthchecks, Grafana | yes |
+| The pause, and the owner's script at its start and its end | yes |
+| The ping of a set's URL after a successful backup | yes |
+| The two web clients: Pushover, and the ping | yes |
 | The helper's commands for a restore window: `list`, `search`, `fetch`, `restore` | yes |
 | The window with the backups: the sidebar, the table of folders, a search by name, a look at a file before it is restored, a restore into a new folder with its record, and the question before quitting | yes |
 
@@ -36,14 +37,15 @@ resticbar-helper settings write       checks settings read from input, as JSON, 
 resticbar-helper settings change      makes one change read from input, as JSON (for the settings window)
 resticbar-helper settings changes     prints, as JSON, what was changed since an installer saved the settings
 resticbar-helper secrets write        saves passwords and keys read from input, as JSON, in the keychain
-resticbar-helper secrets set          saves services' keys read from input (for the settings window)
+resticbar-helper secrets set          saves Pushover's keys read from input (for the settings window)
 resticbar-helper secrets status       lists which passwords and keys can be read
 resticbar-helper secrets show         prints the passwords and keys, as JSON (for the app alone)
 resticbar-helper repository set       tries and saves an address, password or host name read from input (for the settings window)
 resticbar-helper sizes                measures the items read from input, as a JSON list (for the settings window)
 resticbar-helper check-settings       checks the saved settings, and that their keys can be read
-resticbar-helper checks               asks Healthchecks for the server's checks, and prints them as JSON
-resticbar-helper silence              one round of work on the silence of a pause
+resticbar-helper pause-script paused <time>
+                                      runs the pause script for a pause that started and ends at that time
+resticbar-helper pause-script resumed runs the pause script for a pause that ended
 resticbar-helper list <backup> <path>…       lists these folders of a backup
 resticbar-helper search <text> <backup>…     finds files by name in one or more backups
 resticbar-helper fetch <backup> <file> <size> <target>
@@ -56,10 +58,10 @@ resticbar-helper version              prints the version
 
 - **Two programs in one app bundle.** `ResticBar` is the menu bar item. `resticbar-helper` is the background program, in the same bundle's `Contents/MacOS`.
 - **They share files, not a connection.** The helper writes small JSON files about what it does. The menu bar item reads them. Neither needs the other to run.
-- **Both read the settings from the Mac's preferences. Only the helper reads the keychain.** So whatever needs a key is the helper's work, and the menu bar item starts it for that: it asks Healthchecks and Grafana, and restic for the list of the backups.
+- **Both read the settings from the Mac's preferences. Only the helper reads the keychain.** So whatever needs a key is the helper's work, and the menu bar item starts it for that, as for the list of the backups.
 - **Only the helper saves settings and secrets,** for an installer and for the settings window alike.
 - **launchd is the only thing that starts a backup.** On the schedule, and when the menu bar item asks it to.
-- **One shared library,** `ResticBarCore`, holds everything that can be tested without macOS's permissions: the settings, restic's arguments and output, the state, the alerts, what the menu shows, the pause, and the three web clients. The keychain and the preferences are behind protocols, and no test reaches the real ones.
+- **One shared library,** `ResticBarCore`, holds everything that can be tested without macOS's permissions: the settings, restic's arguments and output, the state, the alerts, what the menu shows, the pause, and the two web clients. The keychain and the preferences are behind protocols, and no test reaches the real ones.
 
 ## Two programs
 
@@ -134,14 +136,12 @@ On macOS 27.2 with Xcode 27.3, XcodeGen 2.49.1, restic 0.20.0 and a self-signed 
 
 **The services**
 - The helper, started by launchd, and the menu bar item both reach a service over `https` by a name on a VPN, and Pushover over the internet, with `URLSession`. macOS asked for no Local Network permission.
-- Grafana 13.4.1: making a silence answers 202 with `silenceID`. Ending it answers 200, and so does ending it a second time. Ending or reading one that never was answers 404. A wrong token answers 401. Grafana keeps `comment` and `createdBy` as they were sent, so a silence is found again by its comment. Its times have a fraction of a second.
-- A token of a service account with the role `None` and `Edit` on the one folder that holds the alert rule can make, list, read and end a silence whose matchers name that rule by `__alert_rule_uid__`. A second matcher on a label that no alert has makes a silence that silences nothing: that is how this was tried.
 - Pushover accepts a message with a token, a user key, `title`, `message` and `timestamp`, and answers 400 with `application token is invalid` to a wrong token.
-- Healthchecks lists the named checks to its read-only key, each with `status`, `started` and `last_ping`. To the same key it gives a check's changes between up and down, by its `unique_key`: 200 with `flips`, the newest first, each with `timestamp` and `up`. Seen for three checks that were up.
-- A pause from the menu to its end: the silence is made within a round, a start during the pause backs up nothing, "End Pause" starts every set and shortens the silence, and a pause that runs out is noticed by the menu bar item within 30 seconds.
-- A silence is found again by its comment with that token's list, and taken over. A pause that ran out without ever having a silence gets one for the margin.
+- A pause from the menu to its end: a start during the pause backs up nothing, "End Pause" starts every set, and a pause that runs out is noticed by the menu bar item within 30 seconds.
 - **The helper, started by launchd, can ask launchd to start another job** (`launchctl kickstart`): with the menu bar item quit, the helper of one set noticed a pause's end and started the other set, and both backed up.
-- When the menu bar item is quit between "End Pause" and its next round, the helper that the click started shortens the silence.
+
+**A program without the app's access**
+- A child that is started with `responsibility_spawnattrs_setdisclaim(&attributes, 1)` is held responsible for itself by macOS, as `responsibility_get_pid_responsible_for_pid` says; without it the child shares its starter's responsible process. Both are in the system's library and in no header. Chromium starts programs this way.
 
 **Files that macOS keeps closed**
 - `getattrlist()` with `ATTR_CMN_DATA_PROTECT_FLAGS` gives a file's data protection class without opening it, also to a program without Full Disk Access. Ordinary files say 3.
@@ -198,15 +198,13 @@ Core/                       the Swift package ResticBarCore
   Sources/ResticBarCore/
   Sources/CProtectedFile/   one C function that makes a file of a data protection class. Only the tests use it
   Tests/ResticBarCoreTests/
-    Fixtures/               recorded output of restic, recorded answers of Grafana, and answers of Healthchecks
-                            and Pushover written after their documentation
+    Fixtures/               recorded output of restic, and answers of Pushover written after its documentation
     fake-restic             the stand-in for restic
 TestCopy/                   what the test copy has in the place of the files that reach the Mac, its made-up Mac, its states and its trial
 scripts/
   test-copy.sh              builds, opens, closes, removes and tries the test copy
   record-fixtures.sh        makes a folder of made-up files and records restic's output over it
   record-restore-fixtures.sh  makes a folder of made-up files and records what restic prints when it is read and restored
-  record-grafana-fixtures.sh  starts a throwaway Grafana in Docker and records its answers about silences
   record-protected-fixture.sh  makes a file that macOS keeps closed, in a made-up folder, and records restic's output over it
   record-locked-screen-fixture.sh  makes two files that macOS closes with the screen, waits for the screen to be locked,
                             and records restic's output over them
@@ -281,7 +279,8 @@ In the app's own preferences, each of the names below as a key of its own. An in
       "paths": ["~"],
       "excludeFiles": ["~/Library/Application Support/ResticBar/excludes"],
       "skipCloudOnlyFiles": true,
-      "schedule": [{"minute": 0}]
+      "schedule": [{"minute": 0}],
+      "pingURL": "https://healthchecks.example.com/ping/0f1e2d3c"
     },
     {
       "name": "containers",
@@ -293,17 +292,9 @@ In the app's own preferences, each of the names below as a key of its own. An in
     }
   ],
   "pauseChoicesDays": [1, 3, 7],
+  "pauseScript": "~/.local/bin/backup-pause",
   "openAtLogin": true,
   "applesOwnFolders": ["~/Library/Metadata/CoreSpotlight"],
-  "healthchecks": {
-    "url": "https://healthchecks.example.com",
-    "checks": ["nightly-prune", "restore-test", "full-read"]
-  },
-  "grafana": {
-    "url": "https://grafana.example.com",
-    "matchers": [{"name": "__alert_rule_uid__", "value": "no-new-backups", "isRegex": false, "isEqual": true}],
-    "silenceMarginMinutes": 120
-  },
   "pushover": true
 }
 ```
@@ -313,44 +304,40 @@ In the app's own preferences, each of the names below as a key of its own. An in
 - A path may start with `~/`.
 - A set's `name` is small letters, digits and hyphens. It is part of the launchd job's label and of file names. `title` is what the menu shows.
 - A set's `schedule` is a list of entries with any of `minute` (0 to 59), `hour` (0 to 23), `day` (1 to 31), `weekday` (0 to 7) and `month` (1 to 12). One that is left out means "every". They become launchd's `StartCalendarInterval`, whose keys are the same words with a capital letter. The list can be empty, and the key has to be there all the same: such a set has a job that nothing starts by itself.
-- `healthchecks.checks` are the names of the checks, as Healthchecks shows them.
-- The addresses of Healthchecks and Grafana are `https`. A key would cross the network unencrypted otherwise, and macOS refuses plain `http` from an app.
-- `grafana.matchers` say which alerts a pause silences, in Grafana's own form. All of them have to match, and there has to be one. `healthchecks.checks` names at least one check. An address is a base without a query or fragment: the app puts its own paths behind it. The example silences by the alert rule's identifier, `__alert_rule_uid__`: a token that is limited to one folder of rules may only make a silence that names a rule of that folder.
-- `grafana.silenceMarginMinutes` is how long after a pause's end its silence ends.
+- A set's `pingURL` is what is called after each of its successful backups: `https`, with a host and without a fragment. macOS refuses plain `http` from an app.
+- `pauseScript` is a program of the owner's ("The pause script"). In settings that are to be saved it has to be there, be executable, and be a file that nobody else can change. In saved settings nothing of that is looked at: a script that is gone must not stop a backup. The next pause finds it.
 - `pushover` says whether the phone gets messages. Pushover has nothing to set but its two keys.
 - `pauseChoicesDays` are the durations the menu offers: whole days from 1 to 365.
 - `applesOwnFolders` are folders below `~/Library` whose files count as Apple's own, besides those the app knows by name ("Apple's own files that macOS keeps closed", under "restic"). Each starts with `~/Library/` and names a folder below it, without `*`, `?` or `[`, and without `..`. It needn't exist: macOS makes and removes such folders.
-- **Every key the example shows has to be there,** with these exceptions: `healthchecks`, `grafana` and `pushover` can each be left out, which switches that feature off; `pauseChoicesDays` defaults to 1, 3 and 7, `openAtLogin` to true, `applesOwnFolders` to none. Inside a service that is named, every key is required too.
+- **Every key the example shows has to be there,** with these exceptions: a set's `pingURL`, `pauseScript` and `pushover` can each be left out, which switches that feature off; `pauseChoicesDays` defaults to 1, 3 and 7, `openAtLogin` to true, `applesOwnFolders` to none.
 - **A key the app doesn't know is a mistake.** So a misspelt `excludeFiles` is reported, and nothing is backed up without the list. At the top level that holds only for what is handed to `settings check` and `settings write`: in the preferences AppKit's own keys stand beside the app's, and only the app's are read.
 - `SettingsReader` checks all of it before anything is used: the keys and their kinds, the ranges above, that `version` is 2, that restic and each exclude file exist, that each path of a set exists (below), that restic can be run, that every set has a path, and that no two sets share a name. One mistake makes all of it wrong, and every mistake is listed.
 - **A set's folder that isn't there** is a mistake only in settings that are to be saved: in `settings check` and `settings write`, and in a change of the window for a folder that this change brings in. In saved settings it is none. The run of that set finds it (step 6b), and the other sets go on.
 - `PreferenceStore` is what the core knows of the preferences: read these keys, and save these values and remove those keys in one call. The real one is `AppPreferences`, over `CFPreferences`. `Locations()` has it, and a `Locations` for another home folder has to be given one, so that no test can reach the real preferences by leaving something out.
 - `settings write` compares each value with the saved one as property list text, in which 1 and true differ, and says each key that it changed or removed. So an installer can say what it put back.
+- **Retired keys:** `healthchecks`, `grafana` and `switchedOffServices` are of versions before 0.7.0. Nothing reads them. `settings write` removes those that are still there (`SettingsReader.retiredKeys`, `SettingsEditor.Extra.retired`), and says so of the first two. Handed to it, they are unknown keys like any other.
 
-**Beside the settings** the app keeps four keys of its own there. `SettingsReader` doesn't know them, so they are no part of the settings, and nothing goes wrong without them. `SettingsEditor` reads them:
+**Beside the settings** the app keeps three keys of its own there. `SettingsReader` doesn't know them, so they are no part of the settings, and nothing goes wrong without them. `SettingsEditor` reads them:
 
 | Key | What | Written by |
 |---|---|---|
 | `installerSettings` | the settings as an installer last handed them over | `settings write` |
 | `installerLists` | the text of each exclude file at that time, by its path | `settings write` |
 | `keysChangedHere` | the names of the secrets that were saved in the window since | `secrets set`, `repository set`. `secrets write` removes it |
-| `switchedOffServices` | the values of services that were switched off in the window | `settings change`. `settings write` removes it |
 
-`settings changes` compares the first three with what is saved now. The window says nothing about them.
+`settings changes` compares them with what is saved now. The window says nothing about them.
 
 ## The secrets
 
-Six items in the login keychain, each a generic password with the app's identifier as its service, one of these names as its account, and `ResticBar: <name>` as its label:
+Four items in the login keychain, each a generic password with the app's identifier as its service, one of these names as its account, and `ResticBar: <name>` as its label:
 
 | Name | What | Needed |
 |---|---|---|
 | `repository` | what restic takes as `--repository-file`. The address can hold a login | always |
 | `password` | the repository's password | always |
-| `healthchecks-key` | the read-only key | with `healthchecks` |
-| `grafana-token` | a service account's token | with `grafana` |
 | `pushover-token`, `pushover-user` | the application's token and the user key | with `pushover` |
 
-- An installer hands them to `secrets write` as one JSON object of names and texts. A name that isn't in it is removed from the keychain.
+- An installer hands them to `secrets write` as one JSON object of names and texts. A name that isn't in it is removed from the keychain. So are the two items of versions before 0.7.0, `healthchecks-key` and `grafana-token` (`Secret.retired`).
 - The settings window hands one or two of them to `secrets set` or `repository set`, and the others stay. A secret goes over the helper's stdin.
 - **The window shows them, and the helper gives them to nobody else.** `secrets show` prints them as JSON, but only when the process that started it is ResticBar: `Caller` asks macOS whether that process has the app's identifier and the very certificate that signed the helper, and whether its signature holds. Any other program gets exit code 43, and so does every caller of a build without a certificate. The app keeps them in memory while the window is open, and logs none. What stays open: a program of the owner's own account that starts the helper and then turns itself into ResticBar (`exec`) while another one reads the pipe. Such a program could also replace restic, which gets the address and the password anyway.
 - An item is deleted before it is saved anew. So these two read the old values first, and put them back when one can't be saved. If the keychain gives no answer to that read, nothing is saved. From the first save on the helper ignores the signals that would end it.
@@ -375,14 +362,15 @@ resticbar-helper settings write       checks the settings on its input, and save
 resticbar-helper settings change      makes one change to the saved settings, as JSON on its input. For the settings window
 resticbar-helper settings changes     what was changed since an installer saved the settings, as JSON
 resticbar-helper secrets write        saves the passwords and keys on its input in the keychain
-resticbar-helper secrets set          saves one or more of the services' keys on its input. For the settings window
+resticbar-helper secrets set          saves one or both of Pushover's keys on its input. For the settings window
 resticbar-helper secrets status       which of the passwords and keys the keychain gives
 resticbar-helper secrets show         the passwords and keys, as JSON. For the settings window: only the app gets an answer
 resticbar-helper repository set       tries an address, a password or a host name, and saves them. For the settings window
 resticbar-helper sizes                measures the entries on its input. For the settings window
 resticbar-helper check-settings       says what is wrong with the saved settings, and which key the keychain doesn't give
-resticbar-helper checks               asks Healthchecks, and prints its answer as JSON. For the menu bar item
-resticbar-helper silence              one round of work on a pause's silence in Grafana. For the menu bar item
+resticbar-helper pause-script paused <time>
+resticbar-helper pause-script resumed
+                                      runs the pause script. For the menu bar item
 resticbar-helper list <backup> <path>…    what is in these folders of a backup
 resticbar-helper search <text> <backup>…  what has the text in its name, several backups at once
 resticbar-helper fetch <backup> <file> <size> <target>
@@ -400,12 +388,13 @@ What the commands about settings and secrets print, one on a line. No line has a
 - `check-settings`: `settings: ok`, or each mistake, or `the keychain doesn't give <name>: <why>`.
 
 - `settings change`: `changed: <key>` and `removed: <key>`, or `settings: unchanged`, or `changed: <the list's name>`, then the lines of `jobs write` and `jobs load` where jobs have to follow. Or each mistake;
-- `settings changes`: a JSON object with `settings` (each key that differs, with `installer` and `now`), `lists` (each list's name, with `added` and `removed`), `keys` (names of secrets) and `saved` (all settings as they are now). Or `no changes`, or `no installer has saved settings`. This is the one command that prints values of settings; no secret is among them;
+- `settings changes`: a JSON object with `settings` (each key that differs, with `installer` and `now`), `lists` (each list's name, with `added` and `removed`), `keys` (names of secrets) and `saved` (all settings as they are now). Or `no changes`, or `no installer has saved settings`. This is the one command that prints values of settings, the ping URLs among them, which whoever reads its output should keep to themselves. No secret of the keychain is among them;
 - `secrets set`: as `secrets write`, for the names it was given;
-- `secrets status`: `<name>: saved`, `<name>: missing` or `<name>: <why>` for each of the six. After one without an answer it stops;
+- `secrets status`: `<name>: saved`, `<name>: missing` or `<name>: <why>` for each of the four. After one without an answer it stops;
 - `secrets show`: a JSON object of those that the keychain gives, for ResticBar alone. Else one line that says so;
 - `repository set`: `<n> backups under this name`, then `saved: <name>` for each secret and `saved`. Or one fixed sentence, also for a server that refuses the login (401 or 403, which restic names only in its text, with exit code 1);
-- `sizes`: a line of JSON for each entry, as it is measured.
+- `sizes`: a line of JSON for each entry, as it is measured;
+- `pause-script`: nothing, or why the script didn't work.
 
 The commands that read their input end with the usage when that is a keyboard: `settings check`, `settings write`, `settings change`, `secrets write`, `secrets set`, `repository set`, `sizes`, `restore check` and `restore write`, `restore look`.
 
@@ -434,8 +423,9 @@ Started in a terminal, the helper has the terminal's permissions, not the app's.
 
 | Exit code | When |
 |---|---|
-| 0 | the command did its work. For `run`: the backup ended `ok`, was cancelled, or its set was being worked on already |
+| 0 | the command did its work. For `pause-script` also: there is no script in the settings. For `run`: the backup ended `ok`, was cancelled, or its set was being worked on already |
 | restic's own | `run` when restic failed, `restic` and `snapshots` always, and the commands that read a backup or restore when restic failed. 1 if a signal ended restic or it couldn't be started, for a `fetch` whose content isn't of the size that was said or can't be written, and for a `restore write` in which a file failed though restic ended well |
+| 1 | `pause-script`, when the script didn't work |
 | 40 | `run` without Full Disk Access |
 | 41 | the settings are wrong, or have no set of the name `run` was given |
 | 42 | the keychain doesn't give a secret that the command needs, or `secrets write` couldn't save one |
@@ -479,12 +469,11 @@ How the commands treat them:
 1. **The set's lock.** Take a lock on `state/run-<set>.lock` (`flock`), trying for up to 2 seconds, and hold it to the end. If another process keeps it that long, the set is being worked on already: exit 0. The 2 seconds are for the menu bar item, which takes this lock for an instant to see whether a helper is alive: a start in that instant must not be skipped. The kernel drops a lock when its process ends, however it ends, so none can be left behind.
 2. **Settings.** Read and check them. If that fails, the outcome is `bad-settings`, with what is wrong as its message: go to steps 11 and 12, and step 13 is left out. If the settings are right and have no set of this name, the log says so, the set's lock file is deleted, and the helper exits 41: there is no set to write a result for.
    **2b. The phone.** Send the Pushover messages that are still to be sent (`PhoneMessages.sendPending`, under "Alerts"). This comes before the pause, so a paused start sends them too. While the keychain doesn't give Pushover's keys, they wait.
-3. **Pause.** By `pause.json` (under "Pause, and the silence in Grafana"):
-   - a pause is on: note `paused until <time>: no backup` in the log, tend the silence, and read the pause again. Still on: let go of the set's lock, and exit 0. No state file of the set is touched. Ended meanwhile: go on with the backup, and if it ran out by itself meanwhile, mark it as ended, start every other set and tend the silence once more, as in the next case;
-   - a pause is over and nobody has noticed yet: mark it as ended, ask launchd to start every other set (`launchctl kickstart`), tend the silence, and go on;
-   - a pause has ended and its file is still there: tend the silence, and go on.
+3. **Pause.** By `pause.json` (under "Pause"):
+   - a pause is on: note `paused until <time>: no backup` in the log, let go of the set's lock, and exit 0. No state file of the set is touched;
+   - a pause is over and nobody has noticed yet: delete the file, ask launchd to start every other set (`launchctl kickstart`), and go on. The pause script is this run's to run then, in step 5.
 4. **A run that died.** If `state/run-<set>.json` is there, its writer is gone, since this process holds the set's lock. Write it as the set's last result with the outcome `interrupted`, its start kept and its end the time it was found, note it in the log, and delete the file.
-5. **One at a time.** Write `state/run-<set>.json` with `waiting`. Take the lock on `state/run.lock`, trying five times a second for as long as another set holds it. Then write `running`: what comes before restic's backup is part of the run, and a set that is alone must not show as waiting.
+5. **One at a time.** Write `state/run-<set>.json` with `waiting`. If this run noticed a pause's end, run the pause script now (under "The pause script"): the menu says meanwhile that this set waits. Take the lock on `state/run.lock`, trying five times a second for as long as another set holds it. Then write `running`: what comes before restic's backup is part of the run, and a set that is alone must not show as waiting.
    **5b. The settings again.** Read them once more: a run can wait for hours, and they can have been changed meanwhile. From here on what would misdirect the run can't change, since the repository, the folders and the sets are changed under `run.lock`; the run keeps its copy of the rest. Wrong ones, or none for this set any more, end the run as in step 2.
    **5c. The secrets.** Read the repository's address and its password from the keychain. If one isn't given, the outcome is `keychain-refused`, with why as its message: go to step 11. restic isn't started, and step 13 is left out.
 6. **Full Disk Access.** Try to list `~/Library/Safari`, which macOS protects. If that is refused, the outcome is `no-full-disk-access`: go to step 11, and restic isn't started for the backup. If the folder doesn't exist, go on.
@@ -496,6 +485,7 @@ How the commands treat them:
 11. **The result.** Write `state/last-<set>.json`, delete `state/run-<set>.json`, and let go of the lock on `state/run.lock`.
 12. **Alerts.** `AlertPolicy` decides whether this result is news, and if so adds a message for the owner (below). Then the Pushover messages that are still to be sent are sent, as in step 2b.
 13. **The newest backups.** Ask the repository for its newest backup of each set (`restic snapshots --json --latest 1`), and write `state/repository.json`. If that fails, the file keeps what it had, and notes when the asking failed. This runs after every outcome but `bad-settings`, `keychain-refused`, `cancelled` and `interrupted`, so also without Full Disk Access: asking the repository reads no protected folder.
+14. **The ping.** After the outcome `ok`, and only then: if the set has a `pingURL`, call it (`Ping`, under "The two web clients") and write `state/ping-<set>.json`. The URL is read from the settings once more, since it can have been changed during the run, and nothing is written when another one is saved by the time of the answer. A pause can have begun during the run: while one is on nothing is called, since a ping could start a monitor again that the pause script has just paused, and the log says `ping: skipped, backups are paused`. A pause that begins while the request is on its way is too late for that. Without a `pingURL`, a `ping-<set>.json` that is still there is deleted.
 
 **How the helper takes a signal.** `run`, `repository set` and the commands that the window starts (`list`, `search`, `fetch`, `restore`) ignore SIGINT and SIGTERM and handle them through dispatch sources, on a queue of their own, since the command blocks the main thread. `Signals.handle` makes those sources and keeps them for as long as the process runs. That is its whole purpose: a source that is held in a local is let go after its last use by an optimised build, though not by a debug build, and the signal then does nothing at all, so a stop from the window would be ignored in the installed app while every test passes.
 
@@ -525,6 +515,7 @@ In the last six `…` stands for the two files of the repository. The very last 
 - `POSIX_SPAWN_CLOEXEC_DEFAULT`: the child has only the descriptors that are named. All pipes have numbers from 10 on, so none of them is one of those that the child gets.
 - `POSIX_SPAWN_SETSIGDEF` and an empty `POSIX_SPAWN_SETSIGMASK`: the helper ignores SIGINT, and a dispatch queue's threads block signals. A child would inherit both, and couldn't be cancelled.
 - No process group of its own: Ctrl-C in a terminal reaches restic.
+- **Whatever the helper starts has the app's Full Disk Access,** and restic needs it. A program that doesn't is started with `inheritsAccess: false`: macOS then holds it responsible for itself ("What has been shown to work"). Where macOS doesn't have the call for that, the program isn't started, and that is said.
 - The end is waited for with `waitid` and `WNOWAIT`, and collected under the lock that `interrupt()` takes. So no signal goes to a number that macOS has given to another program meanwhile.
 
 The backup and the commands under "Reading a backup" and "A restore" run with `RESTIC_PROGRESS_FPS=1` in their environment, which gives one status line a second.
@@ -661,7 +652,9 @@ All in `~/Library/Application Support/ResticBar/state/`, all JSON, with times as
 | `notifications.json` | the last 50 messages for the owner, each with a number, a time, its set, its kind, a title and a text | the helper | yes |
 | `posted.json` | the number of the last message the menu bar item showed as a notification | the menu bar item | yes |
 | `restore.json` | a restore into a new folder that runs, or that didn't finish: the backup, what was selected, the folder, and what that folder is on the disk | the helper | yes |
-| `pause.json` | a pause: its start, its end, when it was ended, the silence that should stand, the silences still to be ended, those that may have been made, and the last trouble with Grafana. It is there while a pause is on, and after one until its silences need nothing more | both programs | yes |
+| `pause.json` | a pause: its start and its end. It is there while a pause is on, and until somebody has noticed that it is over | both programs | yes |
+| `pause-script.json` | the last call of the pause script, while it runs and if it failed: which one, when, and why | the helper | yes |
+| `ping-<set>.json` | the set's last ping: when, and why it failed if it did | the helper | yes |
 
 `run-<set>.json`: `phase` is `waiting` or `running`, `since` is when that phase began, and `progress` is absent until restic's first status line.
 ```json
@@ -705,13 +698,20 @@ All in `~/Library/Application Support/ResticBar/state/`, all JSON, with times as
   "title": "Backing up again: Home", "text": "The last backup ended well. It had failed since Jan 5, 2026 at 3:04 PM."}]}
 ```
 
-`pause.json`: `ended`, `silence` and `trouble` can be absent. `silence` is the one that should stand, `old` are silences still to be ended, and `unsure` are silences that were asked for and may have been made, each with its `comment`, its `endsAt` and when it was `noted`. What the file means is under "Pause, and the silence in Grafana".
+`pause.json`:
 ```json
-{"started": "2026-01-05T15:00:00Z", "ends": "2026-01-08T15:00:00Z", "ended": "2026-01-06T09:00:00Z",
- "silence": {"id": "0f1e2d3c", "endsAt": "2026-01-06T11:00:00Z"},
- "old": [{"id": "9a8b7c6d", "endsAt": "2026-01-08T17:00:00Z"}],
- "unsure": [],
- "trouble": {"since": "2026-01-06T09:00:05Z", "last": "2026-01-06T09:03:35Z", "text": "Ending an old silence: Grafana answered 403"}}
+{"started": "2026-01-05T15:00:00Z", "ends": "2026-01-08T15:00:00Z"}
+```
+A file of a version before 0.7.0 can have more. `ended` in it means that the pause is over, also when `ends` is ahead, and that its sets were started: it is no pause, and `Pause.finishIfOver` deletes it. Everything else in it is passed over.
+
+`pause-script.json`: `event` is `paused` or `resumed`. It is written before the script is started, without `failed`, and deleted when the call worked. Without `failed` and with nobody holding `pause-script.lock` the call was cut off, as by a restart of the Mac: the menu takes that for a failure.
+```json
+{"event": "paused", "time": "2026-01-05T15:00:01Z", "failed": "curl: (6) Could not resolve host: grafana.example.com"}
+```
+
+`ping-<set>.json`: `failed` is absent when the ping was sent. The URL is never in it. When a set gets another `pingURL` the file is deleted: what it says is about the old one.
+```json
+{"time": "2026-01-05T15:04:13Z", "failed": "server returned 404"}
 ```
 
 `posted.json`: `{"number": 7}`. A number above the highest in `notifications.json` counts for nothing: that file was lost and its numbers began again.
@@ -726,7 +726,7 @@ Seven more files are empty and exist to be locked with `flock`:
 - `run-<set>.lock`: held by the helper for as long as it works on the set. The menu bar item asks whether it is held (`FileLock.isHeld`: it makes no file, and lets go at once if it gets the lock). Held with a `run-<set>.json`: the run is live. Not held: a `run-<set>.json` is left over from a killed run; it isn't shown, and the helper's next run records it as interrupted. Held without a `run-<set>.json`: the helper is at its very start, or has written its result and is still asking the repository.
 - `run.lock`: held by the one helper that may run restic now, and by one that changes what a run goes by.
 - `settings.lock`: held by the one helper that saves settings or changes launchd's jobs.
-- `silence.lock`: held by the one process that is talking to Grafana about the pause's silences. Another one skips its turn.
+- `pause-script.lock`: held by the one helper that is running the pause script. The menu bar item asks whether it is held when `pause-script.json` has no end. Another helper waits, for up to 70 seconds of the Mac's waking time, so that the call for a new pause doesn't overtake the one for the end of the last.
 - `phone.lock`: held by the one helper that is sending to Pushover. Another one skips its turn.
 - `restore.lock`: held by the one helper that restores. Another one waits for it for 2 seconds and is refused then. The menu bar item asks whether it is held when `restore.json` is there, and takes it for the instant in which it removes that file or puts aside one that can't be read.
 - `.lock`: held for a moment around every change to a file that more than one process writes: `repository.json`, `alerts.json` and `notifications.json`, which the helpers of two sets can write at the same time, and `pause.json`, which both programs write. It is never held during a request to a service. A process waits for it for 30 seconds at most and then goes on without it: a helper that never ends is never started again. `AlertPolicy` and `Snapshots` note that in the log. Nothing waits for it where there is no pause file, so not before the state folder exists either.
@@ -735,7 +735,7 @@ Seven more files are empty and exist to be locked with `flock`:
 
 SwiftUI's `MenuBarExtra` in its menu style, with windows behind it: "Details", "Pause Backups", "Backups" and the settings. Everything it decides is in `ResticBarCore` and has tests; `App/` reads, draws and asks macOS.
 
-**What it starts:** `launchctl`, and the helper: `snapshots`, `list`, `search`, `fetch`, `restore check`, `restore write` and `restore look` for the window with the backups, `checks` for what Healthchecks says, `silence` for a pause's silence, and the commands of the settings window. Never restic. It talks to no service itself, since it can't read a key.
+**What it starts:** `launchctl`, and the helper: `snapshots`, `list`, `search`, `fetch`, `restore check`, `restore write` and `restore look` for the window with the backups, `pause-script` at a pause's start and end, and the commands of the settings window. Never restic. It talks to no service itself, since it can't read a key.
 
 **Reading.** `StatusModel` keeps a `StatusInputs`, read by `StatusReader`:
 - everything, on a queue of its own: at its start, every 30 seconds, when the menu opens, and after an action. That is the settings (read and checked as the helper does), each set's job (`launchctl print` for loaded, `SMAppService.statusForLegacyPlist(at:)` for macOS's word), and the state files;
@@ -752,11 +752,11 @@ SwiftUI's `MenuBarExtra` in its menu style, with windows behind it: "Details", "
 | The first line | a run that says `running`, with a status from restic: `Backing up <Title>: 42%`, and `, about 3 minutes left` when restic gives a time left above 0. Without a status yet: `Preparing to back up <Title>…`. No run says `running` and at least one says `waiting`: `Waiting to back up <Title>`, for the first of them in the settings' order. No live run, and a pause on: `Paused until <time>`, the time as `today at 3:00 PM`, `tomorrow at 3:00 PM`, the weekday for two to six days ahead, else the locale's own date, as below. No live run, no pause, and a helper alive for a set: `Finishing backup of <Title>…`. Else no first line |
 | A set's line | `<Title>: <time>`. The time is the set's in `repository.json`. If `repository.json` has `askFailed`, and the set's `lastOk` in `last-<set>.json` is newer than `asked`: `lastOk`. No time: `no backup yet`. A set that waits while another runs gets ` · waiting` |
 | A time | the same day `today at 3:00 PM`, the day before `yesterday at 3:00 PM`, two to six days before the weekday, older `TimeText.full`: the locale's medium date with its short time, `Jan 5, 2026 at 3:00 PM` or `5 Jan 2026 at 15:00`. The words are English. The clock is the Mac's own: `TimeText.clock` makes it with the locale's own form for hour and minute, and the menu bar item passes the locale that follows System Settings, so 24-Hour Time gives `15:00` |
-| The problems, in this order | 1. The settings are wrong: `Settings error`. It is then the only problem, and there are no lines for sets. 2. A set's job has macOS's word `requiresApproval`: one line for the app, `Background App Activity is turned off`. Its detail has the button for that page. 3. For each set whose job isn't loaded or has no file, unless rule 2 holds for it: `<Title>: not scheduled`. For each other set whose schedule launchd doesn't have, and hasn't had for a while ("The launchd jobs"): `<Title>: new schedule not applied`. A click on either opens the settings window at that set. 4. For each set of the settings with a failure on in `alerts.json`, but not one whose record's outcome is `bad-settings`: `<Title>: <the words below>`, which count only the items that count. 5. For each set that is overdue (below): `<Title>: backup overdue`. 6. `pause.json` has `trouble`: `The alert isn't silenced` when the file knows of no silence, standing, to end or unsure; else `The alert's silence isn't as it should be`. A note that is less than 30 seconds old is a request on its way and doesn't count as unsure, so the line doesn't change at every try while Grafana refuses. Its detail: the trouble's words, since when, and that the app keeps trying. 7. For each check that Healthchecks calls `down`: `Server: <name> has been down since <time>`, or `Server: <name> is down` where Healthchecks didn't say since when. Its detail has since when, and the last report. For each check the settings name that Healthchecks doesn't list: `Server: no check called <name>` |
+| The problems, in this order | 1. The settings are wrong: `Settings error`. It is then the only problem, and there are no lines for sets. 2. A set's job has macOS's word `requiresApproval`: one line for the app, `Background App Activity is turned off`. Its detail has the button for that page. 3. For each set whose job isn't loaded or has no file, unless rule 2 holds for it: `<Title>: not scheduled`. For each other set whose schedule launchd doesn't have, and hasn't had for a while ("The launchd jobs"): `<Title>: new schedule not applied`. A click on either opens the settings window at that set. 4. For each set of the settings with a failure on in `alerts.json`, but not one whose record's outcome is `bad-settings`: `<Title>: <the words below>`, which count only the items that count. 5. For each set that is overdue (below): `<Title>: backup overdue`. 6. `pause-script.json` has a call that failed, while the settings have a pause script: `Pause script failed`. One for a pause's start counts while that pause is on, one for a pause's end for a day. Its detail: what the script printed last, or why it couldn't be run, and when |
 | A problem's detail | in the window "Details", which a click on the problem opens: the whole of what is wrong, since when, the last try, and the unreadable items with their reasons. For wrong settings each mistake is an entry of `list`. An item of class 1, 2 or 6 says so: `Data Protection class 6: only for the app that created it`, `Data Protection class 1: unavailable while the Mac is locked` |
-| The server's checks in a few words (`serverSummary`) | not in the menu: the settings window has them under the switch of Healthchecks. None without `healthchecks` in the settings, with wrong settings, or before the first answer. All named checks `up`: `Checks passed, <time>`. Else `<n> of <m> checks passed`, and `, <time>` if one passed. The time is the newest report among the `up` ones |
+| A ping that failed (`failedPings`) | not in the menu: the settings window has it below the set's field, as `Last ping failed: <why>`, for each set of the settings with a `pingURL` whose `ping-<set>.json` has `failed` |
 | Apple's own files | not in the menu: the settings window has them in the set's pane, as a row `Skipped` with `2 protected macOS files` and a button that opens Details. For each set of the settings whose last finished run has items in `applesOwn`, whatever its outcome. Never a problem for the icon. Its detail, under the title `2 protected macOS files skipped`: what these files are, when that run ended, and each item with restic's words and its class. None with wrong settings |
-| The plain lines | never a problem for the icon: `<Title>: backs up manually`, first, for each set of the settings whose `schedule` is empty (no clock starts its job. The line goes by the schedule alone: it is there during a pause too, and beside the problem `<Title>: not scheduled`, which is for a set that launchd has no job for); `Notifications are turned off`, the one plain line with a detail, for its button; `Open at Login couldn’t be turned on: <the error, cut at 80 characters>`; `The alert's silence couldn't be looked after`, when `resticbar-helper silence` didn't end well; `<Title> couldn’t be started`; `<Title> didn’t start. Try again.`; `Backups couldn’t be paused`; `The pause couldn’t be ended`; `Pushover notification not sent yet`, if the settings have `pushover`, `alerts.json` has something `unsent`, and either Pushover has refused a message less than a day ago (`refused`, by the same rule that holds the next try back) or none has got through for a day (`notSentSince`, or the oldest's own time); `Server: no answer from Healthchecks since <time>`, once there has been none for a day (`HealthchecksClient.quietFor`). The last answer stays in the menu meanwhile. The four lines about a click that did nothing are `ActionNote`s: a backup's goes once that set shows a sign of having started since (`Actions.silent`), and of two sets the one that did leaves the line. With wrong settings it doesn't show and is kept; the pause's two go once a pause is on, or none is |
+| The plain lines | never a problem for the icon: `<Title>: backs up manually`, first, for each set of the settings whose `schedule` is empty (no clock starts its job. The line goes by the schedule alone: it is there during a pause too, and beside the problem `<Title>: not scheduled`, which is for a set that launchd has no job for); `Notifications are turned off`, the one plain line with a detail, for its button; `Open at Login couldn’t be turned on: <the error, cut at 80 characters>`; `<Title> couldn’t be started`; `<Title> didn’t start. Try again.`; `Backups couldn’t be paused`; `The pause couldn’t be ended`; `Pushover notification not sent yet`, if the settings have `pushover`, `alerts.json` has something `unsent`, and either Pushover has refused a message less than a day ago (`refused`, by the same rule that holds the next try back) or none has got through for a day (`notSentSince`, or the oldest's own time). The four lines about a click that did nothing are `ActionNote`s: a backup's goes once that set shows a sign of having started since (`Actions.silent`), and of two sets the one that did leaves the line. With wrong settings it doesn't show and is kept; the pause's two go once a pause is on, or none is |
 | The action | a live run: `Cancel Backup`, also with wrong settings. Else, with a pause on: none. Else `Back Up Now`, which can be clicked when the settings are right, at least one job is loaded, and no helper is finishing |
 | The pause's row | a pause on: `End Pause`, also with wrong settings. Else, with right settings: the submenu `Pause For`, with the settings' durations as `1 Day` or `<n> Days`, and `Other…`, which opens the window "Pause Backups" with a field for any whole number of days from 1 to 365. With wrong settings and no pause: none |
 | The icon's name for VoiceOver | `ResticBar`, and `, backing up`, `, problem` or `, paused` |
@@ -774,14 +774,14 @@ SwiftUI's `MenuBarExtra` in its menu style, with windows behind it: "Details", "
 - One notification for as long as a set is late: a live run in between makes no second one.
 - Its detail: `The last attempt ended <time>. The next was due <the schedule's start>.`, or `The last attempt was interrupted. …`, `The last attempt failed with a settings error. …`, or `No backup has finished yet. The first was due <time>.`, and `Choose Back Up Now to run it.` while the menu has that item to click. The notification has the same words with whole dates, since it can be read days later.
 
-**Details goes by an identifier.** The window holds the identifier of what was clicked and reads the current state with it (`MenuState.details(for:read:)`), so it changes with the state: `settings`, `switched-off`, `not-scheduled-<set>`, `schedule-<set>`, `failure-<set>`, `overdue-<set>`, `silence`, `server-<check>` for a check that is down or missing, `apples-own-<set>`, `notifications`.
+**Details goes by an identifier.** The window holds the identifier of what was clicked and reads the current state with it (`MenuState.details(for:read:)`), so it changes with the state: `settings`, `switched-off`, `not-scheduled-<set>`, `schedule-<set>`, `failure-<set>`, `overdue-<set>`, `pause-script`, `apples-own-<set>`, `notifications`.
 
 | The window shows | When |
 |---|---|
 | `Loading…` | before the first full read |
 | the settings' problem | the settings are wrong, whatever was asked for |
 | the detail | the identifier is there |
-| `No details available` | `apples-own-<set>` is gone, which never was a problem, or a check's and Healthchecks hasn't answered |
+| `No details available` | `apples-own-<set>` is gone, which never was a problem |
 | the set's other problem | the identifier is one of a set and is gone, and the set has another problem. So a failure that takes an overdue backup's place isn't called over |
 | the detail of an overdue backup, under the title `Backup due` | `overdue-<set>` isn't in the menu, and the set is late: just after the app was opened, as by a click on the notification |
 | `A backup of <Title> is running now.`, `Waiting to back up <Title>.`, `Backups are paused.`, `The last backup was canceled.` | `overdue-<set>` is gone for one of these, in this order. No backup has been stored since |
@@ -791,11 +791,11 @@ SwiftUI's `MenuBarExtra` in its menu style, with windows behind it: "Details", "
 
 What is gone and was about a set also says when that set's last backup was.
 
-The window's title says what it is about (`MenuState.windowTitle`): `Home Backup`, `Server Checks`, `Settings`, `Background Activity`, `Alert Silence` or `Notifications`. The first line in it says what is the matter, without the subject that the menu's line has in front. The title stays when the matter is over.
+The window's title says what it is about (`MenuState.windowTitle`): `Home Backup`, `Settings`, `Background App Activity`, `Pause Script` or `Notifications`. The first line in it says what is the matter, without the subject that the menu's line has in front. The title stays when the matter is over.
 
-Its text can be selected. Its facts, such as since when a backup fails or a check has been down, or that a list has only the first 500 files, are labeled values of a `Form` below the first line; nothing stands below a list. What has rows is one `List` of SwiftUI's, the Mac's own table: a row can be selected, with the arrow keys too, and copied. The files (`UnreadableFiles.groups`) stand in a section for each reason, which is its heading, each with its name in one line and its folder in the next, with `~` for the home folder; "Copy" takes the whole path. The reason is restic's words without the file's path (`ProblemText.reasonBesideTheFile`). The settings' mistakes have one line. Nothing is cut and there are no columns: what is too long goes on in the next line, so nothing has to be made wider. The list tells its own height (`onScrollGeometryChange`), and the window follows it. `Detail.button` names a page of System Settings, which `App/SystemSettingsPage.swift` opens: background activity with `SMAppService.openSystemSettingsLoginItems()`, Full Disk Access and notifications by their addresses. Apple documents neither address.
+Its text can be selected. Its facts, such as since when a backup fails, or that a list has only the first 500 files, are labeled values of a `Form` below the first line; nothing stands below a list. What has rows is one `List` of SwiftUI's, the Mac's own table: a row can be selected, with the arrow keys too, and copied. The files (`UnreadableFiles.groups`) stand in a section for each reason, which is its heading, each with its name in one line and its folder in the next, with `~` for the home folder; "Copy" takes the whole path. The reason is restic's words without the file's path (`ProblemText.reasonBesideTheFile`). The settings' mistakes have one line. Nothing is cut and there are no columns: what is too long goes on in the next line, so nothing has to be made wider. The list tells its own height (`onScrollGeometryChange`), and the window follows it. `Detail.button` names a page of System Settings, which `App/SystemSettingsPage.swift` opens: background activity with `SMAppService.openSystemSettingsLoginItems()`, Full Disk Access and notifications by their addresses. Apple documents neither address.
 
-`TimeText.stamp`, as `2026-01-05 15:04`, is for the log, the name of a folder that a restore makes and the silence's comment. It doesn't follow the Mac's format. A message's "failed since" is `TimeText.full` with the locale of the program that writes it, the helper.
+`TimeText.stamp`, as `2026-01-05 15:04`, is for the log and the name of a folder that a restore makes. It doesn't follow the Mac's format. A message's "failed since" is `TimeText.full` with the locale of the program that writes it, the helper.
 
 **The windows.** Each is a `Window` scene that neither opens at the start nor comes back by itself. "Details" is as big as what it shows (`windowResizability(.contentSize)`), also when that changes while it is open. With rows to show (`Detail.hasRows`) it is 620 points wide or wider, without them 440 points, with the button at the bottom right. It is as high as its content. A list that is higher than 420 points scrolls, and a text from 320 on; only then can the window be made higher. The first line is always the same: the sign and the title, as big as text. `AppWindow` opens them: it shows the app in the Dock, opens the window, and brings the app to the front.
 - **"Pause Backups"** has a number field with a stepper, when the backups would start again, "Cancel" and "Pause". `Pause.days(from:)` reads the field. It can't be minimised: it waits for an answer.
@@ -840,9 +840,9 @@ Its text can be selected. Its facts, such as since when a backup fails or a chec
 - **The menu** has one line about a restore (`MenuState.restoreLine`): the running one's line with "Cancel Restore", which both stand below "Browse Backups", else `Unfinished restore`, else `Restore record is damaged`, else how the last one ended, while nobody has seen that: the window wasn't the key window of the app in front when the restore ended, and hasn't become it since (`BackupsFlow.hasUnseenEnd`). `StatusInputs.restore` is what the model knows of a running restore, since no file tells of it. The icon's rule doesn't look at it.
 - **Quitting during a restore.** `AppDelegate.applicationShouldTerminate` asks with an alert in which no button answers Return. After "Stop and Quit" the helper gets SIGINT, and the app quits when it has ended, or after 10 seconds. A restore that ended while the question stood needs no wait. Both come through the run loop, a block in its common modes and a timer: the main dispatch queue can stand still while the app waits to quit. `applicationWillTerminate` tells the helper to stop too, for an end that never asked the delegate. When the quit event's reason is a logout, a restart or a shutdown, there is no alert. A helper whose reader is gone stops restic by itself, so a quit that never reaches the delegate stops the restore too, and the record stays.
 
-**Notifications.** At its start the menu bar item asks macOS for the permission, with the standard sound. Whenever it has read the state, and only if notifications are allowed, it shows what `OwnerMessages.toShow()` gives, then writes the newest number to `posted.json`: of the entries of `notifications.json` above that number, the newest of each set. So after being quit for a while it doesn't show every message it missed. Not allowed: nothing is shown, `posted.json` is left alone, and the menu has its plain line. It also notifies by itself, without an entry in a file: of a backup that has become overdue, and of a click that did nothing.
+**Notifications.** At its start the menu bar item asks macOS for the permission, with the standard sound. Whenever it has read the state, and only if notifications are allowed, it shows what `OwnerMessages.toShow()` gives, then writes the newest number to `posted.json`: of the entries of `notifications.json` above that number, the newest of each set. So after being quit for a while it doesn't show every message it missed. Not allowed: nothing is shown, `posted.json` is left alone, and the menu has its plain line. It also notifies by itself, without an entry in a file: of a backup that has become overdue, of a click that did nothing, and of a pause script that it had run and that failed.
 
-**A click on a notification** opens Details, except on one about a click that did nothing. Each notification about a set carries the set's name and whether it is about a failure or an overdue backup. The click looks for the set's failure, then for its overdue backup, and else goes to what the notification was about (`MenuState.detailID(set:overdue:)`). When the click is what starts the menu bar item, it waits for the first full read. The notification centre's delegate is set when the model is made, which is before the app has finished launching. A notification of an older version carries no set: the number in its identifier, `resticbar-<number>`, leads to it through `notifications.json`, and if it isn't there, nothing opens. `openWindow` exists only inside a view, and the one view that is always there is the icon in the menu bar, so that view opens the window when the model asks.
+**A click on a notification** opens Details, except on one about a click that did nothing. Each notification about a set carries the set's name and whether it is about a failure or an overdue backup. The click looks for the set's failure, then for its overdue backup, and else goes to what the notification was about (`MenuState.detailID(set:overdue:)`). One that is about no set, as the pause script's, carries the identifier of its problem instead. When the click is what starts the menu bar item, it waits for the first full read. The notification centre's delegate is set when the model is made, which is before the app has finished launching. A notification of an older version carries no set: the number in its identifier, `resticbar-<number>`, leads to it through `notifications.json`, and if it isn't there, nothing opens. `openWindow` exists only inside a view, and the one view that is always there is the icon in the menu bar, so that view opens the window when the model asks.
 
 **Opened again while it runs:** macOS asks `applicationShouldHandleReopen`. With a window on screen or in the Dock macOS does what it does by itself. Without one the delegate asks the model for the window "Backups", and the icon's view opens it, as after a click on a notification.
 
@@ -850,15 +850,13 @@ Its text can be selected. Its facts, such as since when a backup fails or a chec
 
 **Its log.** One line in macOS's log for: its start, the permission's answer, each message shown, each action, each change of the login item, and the menu's words whenever they change (`menu: <icon> | <Paused until …> | <the sets' lines> | <the problems> | <the plain lines> | <the action> | <End Pause, or Pause for… 1, 3, 7>`, where a part that isn't there is left out, and without a running backup's first line and its percentage). That line has the menu's words without the "…" of an item, and the pause's row in a form of its own, so that it can be searched for the same words in every version.
 
-**What it has the helper ask the services,** on a second queue, `web`, so that nothing that starts a program waits for a network:
-- `resticbar-helper checks`: at its start, when the last asking is 15 minutes old, when the menu opens and the last asking is older than a minute, and when the settings' `healthchecks` changes (`HealthchecksClient.isDue`). The answer is kept in memory, not in a file. The helper knows nothing of the asking before, so `ServerResults.following` puts the two together: a failed asking keeps the last answer, and since when there is none. That count begins anew at each start of the app. Anything but exit code 0 with readable JSON is a failed asking.
-- A full read that is still waiting for its turn isn't queued a second time by the 30-second timer.
-- `resticbar-helper silence`: after every full read, if the settings are right and `Pause.needsTending` says that a round would have something to do. During a pause whose silence stands there is nothing, so no program is started every 30 seconds.
+**A full read** that is still waiting for its turn isn't queued a second time by the 30-second timer.
 
 **The pause's actions:**
-- **Pause For,** and "Pause" in the window: `Pause.start`, then the silence is tended. A pause that couldn't be started is a plain line, `Backups couldn’t be paused`.
-- **End Pause:** `Pause.end`; if that ended it, every set is started as by "Back Up Now", with the same look five seconds later; then the silence is tended.
-- **A pause that is over:** at every full read with right settings, `Pause.finishIfOver`; if that noticed it, every set is started the same way.
+- **Pause For,** and "Pause" in the window: `Pause.start`, then the pause script. A pause that couldn't be started is a plain line, `Backups couldn’t be paused`.
+- **End Pause:** `Pause.end`; if that ended it, every set is started as by "Back Up Now", with the same look five seconds later; then the pause script.
+- **A pause that is over:** at every full read with right settings, `Pause.finishIfOver`; if that noticed it, the same two things are done.
+- **The pause script** is the helper's to run (`resticbar-helper pause-script`), on a queue of its own, one call after the other, so that nothing else waits for it. It is asked for also when the settings are wrong, as they can be at "End Pause". When it failed, the menu bar item notifies with what the helper said.
 - A set that has a live run, or whose helper is alive, isn't asked for when the sets are started.
 
 ## The settings window
@@ -867,69 +865,54 @@ SwiftUI's `Settings` scene with a `TabView` of three panes, each a grouped `Form
 
 - **It saves nothing itself.** A change is one `SettingsChange`, as JSON on the stdin of `settings change`. While the owner types, `SettingsEditor.problems(with:)` checks the same change without saving, so that a mistake is said beside its field.
 - **It reads** when it opens or comes to the front, with every read of `StatusModel`, and after each of its own changes. So a backup that starts dims its buttons at once, and an installer's run shows within 30 seconds.
-- **`SettingsState`** is the settings, each list with its sets and entries, the services that are switched off and can be switched on again, and which keys were saved here since an installer handed over its own. With wrong settings it is what is wrong with them, and there are no panes.
+- **`SettingsState`** is the settings, each list with its sets and entries, and which keys were saved here since an installer handed over its own. With wrong settings it is what is wrong with them, and there are no panes.
 - **A closed window keeps its panes, or what is wrong,** until it opens and reads again (`SettingsState.replaces`): SwiftUI would make the panes' toolbar without icons and names.
-- **Passwords and keys** come from `secrets show` when the window comes to the front, and are forgotten when it closes. An `Input` with `secret` shows dots and an eye. `RepositoryAddress` takes the login out of a `rest:` address, the only kind that has one inside, and puts it back in; `RepositoryDraft` holds the repository's fields until they are saved, and hands over only what differs.
+- **Passwords and keys** come from `secrets show` when the window comes to the front, and are forgotten when it closes. An `Input` with `secret` shows dots and an eye. Every `Input` has the same width, its eye included, and a border: in macOS's grouped form a field without one looks like the row's name. `RepositoryAddress` takes the login out of a `rest:` address, the only kind that has one inside, and puts it back in; `RepositoryDraft` holds the repository's fields until they are saved, and hands over only what differs.
 - **A field counts when it is left,** when the window closes, and when the app quits, which waits up to 10 seconds for the helper. A click on a password's eye doesn't count as leaving it.
 - **Folders, and what is excluded,** can be dragged into their lists from Finder (`dropDestination`): a folder list takes folders alone. Both go the way of what is chosen behind the +.
 - **A few values of one kind** are a `SavedList`, with + and − below it. A value counts when its row is left, a removal at once. What is saved meanwhile waits until nobody types: `ListDraft`, in the core.
 - **What is excluded** stands in SwiftUI `Table`s, sorted by `EntryOrder` in the core and not by the table: an entry without a size comes last both ways, and nothing moves while an entry is typed. AppKit writes "reentrant operation in its NSTableView delegate" into the log when rows move after typing; it is its own row-height code that calls itself.
 - **It** is a `LeftOutDraft` until its sheet is saved: one change for each list. A set without a list of its own gets the file with the first entry (`SettingsChange.excluded`), and the settings name it from then on.
 - **A pane** is as high as its content, up to what the screen has room for. Then it scrolls.
-- **What dims what:** a live run, or a helper that is alive, dims folders, schedules, the repository, adding and removing. `pause.json` dims Grafana for as long as it is there, also after the pause: it holds silences that are still to be ended in that Grafana. `settings change` refuses it then too.
+- **What dims what:** a live run, or a helper that is alive, dims folders, schedules, the repository, adding and removing. 
 - **A sheet stays with its set,** whatever is selected behind it, and closes when an installer's run takes the set away.
-- **A service that isn't set up yet** is saved as a whole when it is switched on: `problems(with:)`, then `secrets set`, then `settings change`. If a key can't be saved, nothing else is. After that each of its fields counts by itself: a change names only what it changes, so two quick ones don't undo each other, and one that was switched off stays off.
+- **Pushover, while its keys aren't there yet,** is saved as a whole when it is turned on: `secrets set`, then `settings change`. If a key can't be saved, nothing else is. After that each key counts by itself. Turned off, it is gone from the settings, and its keys stay in the keychain: so it can be turned on again.
+- **The pause script's path** is chosen in macOS's own panel, which shows hidden folders too: scripts are often in `~/.local/bin`. A path is a text and no button to type into, so a mistake can only be a file that isn't right for it, and `SettingsEditor` says why.
+- **How the script is called** stands in a popover behind the button with the "i": `PauseScript.usage`, one text, so that all of it can be selected at once. The script is `<script>` there, whatever file is chosen: with its name it looks as if the script had to be called that.
 - **A try of a repository ends** with "Cancel", and when the window closes, also while it still waits for another save. What the helper is saving already is saved.
 - **After other folders, another name, address or password** the helper lists the newest backups there (`snapshots`), on a queue of its own. Until then the menu says `no backup yet`, but not after a new password alone: the backups are the same.
 - **The sizes** come from `sizes`, started when the list opens and stopped with SIGINT when it closes. "Save" doesn't wait for them.
 - **A click in the menu** on a set's missing schedule opens the window at that set. "Try Again" there sends the set's own schedule once more.
 
-## Pause, and the silence in Grafana
+## Pause
 
-`Pause` in the core is used by both programs: either starts, ends and reads a pause. Only the helper tends the silence, for its own runs and when the menu bar item starts `resticbar-helper silence`. `pause.json` is changed under the lock on `state/.lock`, which is waited for as the state files' part says.
+`Pause` in the core is used by both programs: either starts, ends and reads a pause. `pause.json` is changed under the lock on `state/.lock`, which is waited for as the state files' part says.
 
 | The file | The pause |
 |---|---|
 | none | no pause |
-| no `ended`, `ends` ahead | on |
-| no `ended`, `ends` passed | over and not noticed yet. Whoever notices first writes `ended` = `ends`, and starts the sets |
-| `ended` | not on. The file stays until the silences need nothing more |
+| `ends` ahead | on |
+| `ends` passed | over and not noticed yet. Whoever notices first deletes the file, and starts the sets |
+| `ended` in it | none: a version before 0.7.0 left the file there. Whoever looks next deletes it, and starts nothing |
 
-- **`Pause.start(days:)`** (the menu bar item): `ends` is now plus that many times 24 hours. A file of an earlier pause that is still there hands its `silence` and its `old` to the new file's `old`. A pause that ran out and that nobody has noticed yet is replaced like any other that isn't on: the sets aren't started for it, since a new pause is on.
-- **`Pause.end`** (the menu bar item) writes `ended` = now. **`Pause.finishIfOver`** (both programs) writes `ended` = `ends` for a pause that is over. Each returns true to exactly one caller, who then starts the sets: the menu bar item starts every set, the helper every other set, with `launchctl kickstart`.
-- **Neither deletes the file. Only `Pause.tend` does,** and it holds the lock on `state/silence.lock` for its whole round. So a silence that is being made while the owner clicks "End Pause" still finds its file.
-- **While a pause is on,** `resticbar-helper run` exits without a backup (step 3). launchd keeps starting it on schedule, which costs nothing and needs no job to be unloaded. Before it exits it reads the pause once more: if the pause was ended while it was asking a service, it backs up after all, because whoever ended the pause found this set at work and left it alone.
-- **With wrong settings** neither program tends the silence or notices a pause's end: the helper ends at step 2, and the menu bar item waits for right settings. "End Pause" still ends the pause then, and starts nothing: each set waits for its next scheduled start, or for "Back Up Now".
+- **`Pause.start(days:)`** (the menu bar item): `ends` is now plus that many times 24 hours. It gives back the pause that it wrote, or nothing. A pause that ran out and that nobody has noticed yet is replaced like any other that isn't on: the sets aren't started for it, and the script isn't told of its end, since a new pause is on.
+- **`Pause.end`** (the menu bar item) deletes the file of a pause that is on. **`Pause.finishIfOver`** (both programs) deletes the file of one that is over. Each returns true to exactly one caller, the one whose deletion worked. That one starts the sets, the menu bar item every set and the helper every other set, and then runs the pause script. If the file can't be deleted, nobody has ended the pause: otherwise a disk that takes no change would start the sets at every look.
+- **While a pause is on,** `resticbar-helper run` exits without a backup (step 3). launchd keeps starting it on schedule, which costs nothing and needs no job to be unloaded.
+- **With wrong settings** neither program notices a pause's end: the helper ends at step 2, and the menu bar item waits for right settings. "End Pause" still ends the pause then, and starts nothing: each set waits for its next scheduled start, or for "Back Up Now". The pause script is run all the same: its path is read by itself (`SettingsReader.pauseScript`).
+- Everything goes by the Mac's clock: a clock that is far ahead for one look ends the pause.
 
-**`Pause.tend`,** the work on the silences: one round. It first tries the lock on `state/silence.lock`, and returns if another process holds it. The margin is `silenceMarginMinutes`.
+### The pause script
 
-Two rules carry it:
-- **The silence that should stand ends a margin after the pause's end,** whether the pause ran out or was ended by hand: `ends` + margin while the pause is on or after it ran out, `ended` + margin after "End Pause". So the first backups after a pause have arrived before the alert looks again.
-- **No silence stands without a record.** Before the request that makes one goes out, the file notes it in `unsure`: the comment it is to have, when it is to end, and when the note was written. Without the note there is no request. A good answer turns the note into the silence. A refusal, any 4xx, removes it: nothing was made. Any other outcome leaves it: the silence may exist. Later rounds ask Grafana for it by its comment before anything else is made or ended.
+`PauseScript` runs it, in the helper alone: for the menu bar item as `resticbar-helper pause-script`, and in a run that noticed a pause's end.
 
-| Step | What | Then |
-|---|---|---|
-| 0 | No `ended`, and `ends` has passed | nothing. `finishIfOver` has to see this file first |
-| 0 | No `grafana` in the settings | no request. What has passed its own end is dropped, and `trouble` is cleared. The file is deleted once the pause has ended and `old` and `unsure` are empty. After "End Pause" it also stays while its `silence` is still ahead: nothing can shorten that one now, and the file is its record |
-| 1 | For each of `unsure` whose end is ahead: list the silences with its comment | each one the file doesn't know is taken over: as `silence`, if it ends when that one should and no such one stands, and the one that stood goes to `old`; else into `old`. For 2 minutes after the round that wrote it began, the note stays, whatever the list has: Grafana can still complete the request, and another silence can have its comment. After that it is dropped. A note without its time, or with a time ahead of the clock, is dropped at the first list. No list for an answer, a refusal too: the note stays, with trouble. So it does when what was found can't be written to the file: then nothing counts as taken over. While a note stays, steps 2 and 3 are left out |
-| 2 | The wanted end is ahead, and `silence` isn't one that ends then, to the second: note it, then make one from now to the wanted end | good: it is `silence`, the one that stood goes to `old`, and `trouble` is cleared in the same write |
-| 2 | The wanted end has passed, the pause has ended, and `silence` is still ahead | it goes to `old` |
-| 3 | For each of `old` whose end is ahead: end it. Before each, the file is read again: only while the silence that should stand does, or the wanted end has passed | good: dropped. Else it stays, and the round ends |
-| 4 | Always | whatever of `old` and `unsure` has passed its own end is dropped. Something failed: `trouble`, with `since` the first failure, `last` this one, and `text` what failed and the service's words. Nothing failed: `trouble` is cleared, unless a note still waits to be settled and the right silence doesn't stand. Then it stays as it was, with the words of the last request that failed, which can be an asking that works again by now |
-| 4 | The pause has ended, `old` and `unsure` are empty, and the right silence stands, or the wanted end has passed and no `silence` is still ahead | the file is deleted |
-
-- **The right silence ends when it should, neither later nor earlier.** So a margin that is changed in the settings during a pause moves the wanted end: a silence is made to the new end, and the one that stood is ended.
-- So ending a pause early shortens its silence: a new short one first, then the long one is ended. Step 3's condition keeps the alert from being unsilenced in between, also when a pause begins or ends during a round. A pause that ends without ever having had a silence gets one for the margin.
-- A pause that runs out with its silence needs nothing from Grafana: that silence already ends at the wanted time.
-- Everything is bounded by a silence's own end: a note in `unsure` and an entry in `old` are dropped when it has passed, with or without Grafana.
-- Every change after a request is applied to the file as it is then, read again under `state/.lock`. If a new pause has begun meanwhile, a silence that was just made goes into the new file's `old`. `Pause.start` hands on `old`, `silence` and `unsure`. If the change can't be written, the silence that was just made is ended, and the round's failure says whether that worked.
-- A round that changes nothing writes nothing: each write wakes whoever watches the folder. The same failure is one line in the log, not one for each round, as long as the file can be written.
-- `end` and `finishIfOver` are true only when the change was written. Otherwise a disk that is full would start the sets at every look.
-- While a request fails, the menu bar item tries again after every full read, every 30 seconds, and the helper at every start. A click on a duration of a pause or on "End Pause" during a round is tended when that round ends.
-- **After a making that got neither a good answer nor a refusal, the next making comes 2 minutes later.** Until then each round only asks Grafana whether the silence was made after all, and the trouble stays on file with its first `since`. A making that couldn't even be sent, as without a token from the keychain, leaves its note in the same way.
-- **What the file doesn't know.** It records a silence's identifier and end, not which alerts or which Grafana it was made for. After the settings' `matchers` or Grafana's address change during a pause, the silence on record still counts as the right one, and the alert the settings now name has none: end the pause and start it again. And everything goes by the Mac's clock: a clock that is far ahead for one look ends the pause and drops its records, and its silences then stand until their own ends.
-- The comments, by which a silence is found again: `Backups paused in ResticBar on <host> until <2026-01-08 15:00 UTC>` while the pause is on, and `The pause in ResticBar on <host> ended. Silenced until <2026-01-06 11:00 UTC>` after it. `<host>` is the settings' `repository.host`. Two pauses that end in the same minute share a comment, which is why step 1 takes every match the file doesn't know.
-- Each identifier is said in the helper's log, under the set of the run that did it, or `-` when the menu bar item had it done: `silence made: <id>, until <time>`, `silence taken over: <id>`, `silence ended: <id>`.
+- **Its arguments** are `paused` and the pause's end as ISO 8601 in UTC, or `resumed`. The menu bar item hands the same words to the helper, so the helper doesn't read `pause.json` for them: the pause can be over by the time it is this call's turn.
+- **Whether it may be run** is looked at before each run, and when it is chosen (`PauseScript.Problem`): it is there; it is a file and executable; it, and the folder that it is in, belong to this user or to root, and neither the group nor others may write to them. Of a link this holds for both folders, the link's and that of the file it leads to, and that file is what is started, by its own path. What it doesn't look at: the folders further up, those of links in between, and access control lists.
+- **How it is run:** through `ChildProcess`, without a shell, with nothing on its input, in a process group of its own, and with `inheritsAccess: false`. It has the helper's environment, which under launchd is a short one: `PATH` is `/usr/bin:/bin:/usr/sbin:/sbin`.
+- **An app that must start nobody's script** hands over a `PauseScript` with a `standIn`, to `RunEnvironment` and to `Commands.pauseScript`. All but the start of the file is as it is then.
+- **It has 60 seconds.** Then its group gets SIGTERM, and SIGKILL once the script itself has ended, or 5 seconds later. When the script has ended, whatever it left running can keep its output open: that is waited for no longer than a second.
+- **How it went:** exit code 0 is good, and deletes `pause-script.json`. Anything else writes that file. Its words are the last line that the script printed, cut at 200 characters, or what happened: `The script exited with code 1.`, `The script timed out after 60 seconds.`, which comes before anything it printed, `The script “~/bin/pause” can’t be found.`, `The script “~/bin/pause” isn’t executable.`, `The script “~/bin/pause” can be changed by other users.`, `The folder of the script “~/bin/pause” can be changed by other users.`, `The script was terminated by signal 9.`, `The script couldn’t be started: <why>.` or `The script was interrupted.`, which the menu says of a call that was cut off.
+- The log has `pause script (start): ok` or `pause script (end): failed, <the words>`, under the set of the run that did it, or `-`.
+- **What isn't closed:** a menu bar item that ends in the instant between a pause's start and the helper's has started the pause without the script.
 
 ## Alerts
 
@@ -984,20 +967,15 @@ A message is two things:
 
 So of the messages that wait, the phone gets the newest of each set, a message that another helper adds during a round goes out in that round, and one that a newer message has replaced meanwhile isn't sent. A message can reach the phone twice when Pushover took it and the helper didn't learn of it: killed before the write of step 4, or the answer lost or cut short on the way.
 
-## The three web clients
+## The two web clients
 
-All three are in the core and go through `WebTransport`, so a test passes a stand-in for the network. Nothing else in the app talks to a network.
+Both are in the core and go through `WebTransport`, so a test passes a stand-in for the network. Nothing else in the app talks to a network.
 
 - **`SystemWebTransport`** is the real one: a `URLSession` without cache and cookies, 15 seconds for a request and 20 for the whole exchange. It blocks its caller until the answer. Only the helper uses it, on its main thread, which has nothing else to do then.
-- **A key never follows a redirect.** A redirect is refused, so a 3xx is the answer, and it counts as a failure.
-- **A key is read from the keychain at each use,** and is written nowhere: not to a log, a state file, an error's words or a notification. What is said about an answer is the service's name, the status, and the answer's own `message` or `errors`, cut at 200 characters, with the key taken out should the service hand it back. Never a request's header, never an address. When there is no answer, the reason is one of a few fixed phrases by the kind of error: the system's own description can name the address.
+- **Neither follows a redirect.** A redirect is refused, so a 3xx is the answer, and it counts as a failure.
+- **A key is read from the keychain at each use,** and is written nowhere: not to a log, a state file, an error's words or a notification. Neither is a ping's URL. What is said about Pushover's answer is the service's name, the status, and the answer's own `message` or `errors`, cut at 200 characters, with the key taken out should the service hand it back. Never a request's header, never an address. When there is no answer, the reason is one of a few fixed phrases by the kind of error, such as `timed out`, `server not found`, `connection refused` or `no network connection`: the system's own description can name the address.
 - **`PushoverClient`:** one `POST https://api.pushover.net/1/messages.json`, form-encoded, with `token`, `user`, `title` (its first 250 characters), `message` (its first 1024) and `timestamp`, the time of the event. Sent: 200 with `"status": 1`. Refused: a 4xx other than 429 with Pushover's own `"status": 0`, which Pushover says not to repeat unchanged. Not now: no answer, 429, 5xx, and a 4xx without that mark, which comes from something in between. The helper's starts are an hour apart at the closest, far beyond Pushover's 5 seconds between repeats.
-- **`HealthchecksClient`:** `GET <url>/api/v3/checks/` with the read-only key in the header `X-Api-Key`. It keeps the checks whose `name` the settings list: `status` (`new`, `up`, `grace`, `down`, `paused`), `started` and `last_ping`. Several checks of one name count as one: the worst status in the order `down`, `grace`, `paused`, `new`, unknown, `up`, and the newest report. A name that Healthchecks doesn't list is kept as missing. Anything but 200 with a list keeps the last answer and notes since when the asking fails.
-  - **Since when a check is down** isn't in that list: `last_ping` is its newest report, which after two failures is the second one's, and for a report that never came the last good one's. So for each listed check that is `down` there is one more request, `GET <url>/api/v3/checks/<unique_key>/flips/`, with the same key: its changes of state, the newest first. That one's `timestamp` counts if its `up` is 0. For a job that failed it is when it said so, for a report that didn't come the end of the grace time. Healthchecks writes the change some seconds after it calls the check down, so the newest can still be an `up` one: then, and without a good answer, there is no time, and the asking hasn't failed. Of several checks of one name that are down the earliest time counts. A `unique_key` goes into the address only if it is hexadecimal digits.
-- **`GrafanaClient`,** with the token as `Authorization: Bearer`, under `<url>/api/alertmanager/grafana/api/v2`:
-  - look for silences: `GET …/silences`, and every entry with exactly this comment that isn't expired. Only a list is an answer: "none" has to mean that Grafana was asked and has none. Anything else is a failure, a refusal too;
-  - make one: `POST …/silences` with `matchers`, `startsAt`, `endsAt`, `createdBy` (`ResticBar`) and `comment`. Good: a 2xx with a `silenceID`;
-  - end one: `DELETE …/silence/<id>`. 200 with a JSON object is good, as Grafana answers; a 200 from something in front of it, such as a sign-in page, is not. After any other answer it reads the silence, and without an answer it doesn't: a `status.state` of `expired` is good too, and so is a 404 in Grafana's own words (a `messageId` that ends in `silences.notFound`). A 404 from something in front of Grafana says nothing about the silence. An identifier goes into an address only if it is letters, digits and hyphens; any other counts as gone.
+- **`Ping`:** one `GET` to the set's `pingURL`, as it is in the settings, with no header and no body of its own. Any 2xx is good, but for an answer that begins with `OK (not found)`: that is how Healthchecks answers 200 to an address that no check has. The words for a failure are `check not found`, `server returned <status>`, or why there was no answer.
 
 ## Tests
 
@@ -1011,7 +989,9 @@ All three are in the core and go through `WebTransport`, so a test passes a stan
   - `Overdue` case by case, with the time, the calendar and the time awake passed in: a night with short wakes, a flight, both changes of daylight-saving time, a clock that is set back;
   - `UnreadableFiles` by its groups, names and folders;
   - `MenuState.make` rule by rule, `Actions` against a stand-in for launchd, and that macOS has each symbol of the menu and the windows;
-  - the three web clients, `PhoneMessages` and `Pause` against a stand-in for the network (`FakeWeb`, which answers by method and path and records every request): `Pause` step by step of its table and through the sequences where two things happen at once, and a whole run with a pause on, with a pause that is over, and with a message that waits for the phone;
+  - the two web clients and `PhoneMessages` against a stand-in for the network (`FakeWeb`, which answers by method and path and records every request), and a whole run with a ping after each outcome and with a message that waits for the phone;
+  - `Pause` by its table, with two callers at once and with files of a version before 0.7.0, and a whole run with a pause on and with one that is over;
+  - `PauseScript` with scripts that the test writes: one that works, fails, prints much, is too slow, leaves something running, is gone, can't be run or can be changed by others; and that macOS holds such a child responsible for itself;
   - `settings` and `secrets` against stand-ins for the preferences and the keychain (`FakePreferences`, `FakeSecrets`, both in memory), and a run with each way the keychain can refuse. **No test reaches the real ones,** and none can by leaving something out: neither is a default anywhere in the core;
   - `SettingsEditor` for every kind of change, saved, refused, and what is said of it once an installer has saved settings; `ScheduleChoice` there and back; `LeftOut` line by line, and some fifty lines against the real restic;
   - `Changing`: each command with a lock that is held, a save that fails, a launchd that refuses, a restic that doesn't answer, and that nothing it says holds a secret; `Sizes` over made-up folders with a sparse file, a hard link and files without permission;
@@ -1034,10 +1014,9 @@ All three are in the core and go through `WebTransport`, so a test passes a stan
 - **The windows and the menu** are tried by `scripts/test-copy.sh try`, in about a minute, and by hand in the copy that `scripts/test-copy.sh open` opens, before a change that can be seen is committed ("The test copy").
 - **By hand, the built app.** It reads the settings and the keychain of whoever starts it, whatever folder it is in. So nothing below can be done beside an installed app on the same account.
 - **By hand, before a real repository:** the built helper, signed with a certificate, started by launchd from the job files it wrote, against a throwaway repository: without the grant, a good backup, a start by the schedule, two sets at once, a cancel, a killed helper, a killed restic, a lock that is released and one that stays, an unreadable file, a wrong password, no repository, wrong settings, and a restore with `resticbar-helper restic`.
-- **By hand, the services:** the built app with throwaway settings and the real services' keys, and in Grafana a second matcher on a label that no alert has: the settings window's line about the checks and a check that isn't listed, a failure's message and a good-again message on the phone, a message that is refused and one that is sent later, a pause from the menu, a start during the pause, "End Pause", a number of days from the field, a pause that runs out with the menu bar item running and with it quit, and a Grafana that isn't reached.
+- **By hand, the services:** the built app with throwaway settings and the real services' keys, and a ping URL: the ping after a backup, a failure's message and a good-again message on the phone, a message that is refused and one that is sent later, a pause from the menu, a start during the pause, "End Pause", a number of days from the field, and a pause that runs out with the menu bar item running and with it quit, each with a pause script.
 - **By hand, the menu bar item:** the built app, signed with a certificate, with throwaway settings and made-up state files for each kind of problem: the first start with macOS's question about notifications, a failure and a good-again notification, a backup with its percentage, a cancel, each problem's item and what Details shows for it, a click on a notification with the menu bar item running and quit, the buttons into System Settings, the Dock icon and the menu bar coming and going, the window with the backups, wrong settings, unloaded jobs, a job switched off and on in System Settings, a quit during a backup, and `openAtLogin` set to false.
 - Nothing in `App/` has a unit test: what it decides is in `ResticBarCore`, and the test copy's trial drives the rest.
-- **`scripts/record-grafana-fixtures.sh`** starts a throwaway Grafana in Docker on 127.0.0.1, with a made-up password and a made-up label, records what it answers when a silence is made, listed, read and ended, twice ended and never made, and removes it. Then it runs `GrafanaLiveTests` against the same Grafana: the real client through the real transport. Without the two environment variables the script sets, that test is skipped. The answers of Healthchecks and Pushover in `Fixtures/` are written by hand after the examples in their documentation.
 
 ## The test copy
 
@@ -1053,7 +1032,7 @@ All three are in the core and go through `WebTransport`, so a test passes a stan
 
 - **It is the app's own code but for five files,** which are all that reaches the Mac: `Surroundings`, `HelperProgram`, `LoginItem`, `Notifier` and `AppLog`. `TestCopy/` has a file of the same name for each. `TestCopyTests` fails when another file of `App/` names the real folders, settings, launchd, notifications, log, network or another program. Two hooks in `Surroundings` are for the copy: `started`, so that it can have everything read again, and `marked`, for the "TEST" beside the icon.
 - **The app has nothing of it.** The target `ResticBar` doesn't depend on `ResticBarTest`, and no switch turns one into the other.
-- **The helper's commands run in the copy's own process,** by the same code of the core, with the real restic over a throwaway repository. A start by "launchd" is a `BackupRun` in a thread. `HelperProgram` there needs a line for every command that the app starts: one that it doesn't know is a failed check.
+- **The helper's commands run in the copy's own process,** by the same code of the core, with the real restic over a throwaway repository. A start by "launchd" is a `BackupRun` in a thread. `HelperProgram` there needs a line for every command that the app starts: one that it doesn't know is a failed check. The pause script isn't started, whatever file is chosen (`PauseScript.standIn`), and a ping is answered without a network.
 - **What it refuses** (`Refusal`). It ends with exit code 5, before it has read or written anything, when its identifier isn't a test copy's, or its home folder or its repository isn't inside `/private/tmp/resticbar-test`, with links followed. A repository's address that is typed into its settings and isn't in its own folder is refused before restic is started, and so are folders outside its made-up home.
 - **Everything is in `/private/tmp/resticbar-test`,** with a folder for each working folder and in it one for each run: a home folder, two repositories, restic's cache, and the app that runs, which is a clone of the built one, so that a build takes nothing away from an open copy. `make-home.sh` makes the home folder and its backups, with times that count back from now. That of an open copy is made once a day, and each `open` starts from a clone of it in the same place. A repository only works where it was made, since its backups carry the home folder's full path, and two runs in one home folder would disturb each other's restore.
 - **Its preferences are in `~/Library/Preferences`,** where macOS keeps them for any home folder that a program names. The script deletes them, and the file itself, since `defaults delete` leaves an empty one. It waits with that while an installed ResticBar backs up: restic fails a run in which a file vanishes.
@@ -1073,7 +1052,9 @@ Each row is something the design assumes. Whoever builds on a row tests it first
 | The first start of a job is refused only when the app was replaced while the job was loaded | an installer replaces the app | the installer starts each job once after an install and looks whether it ran |
 | A job file with `ProcessType` `Standard` lets restic work at full speed, as one without the key does | a job file is given that key | the key is left out |
 | A backup to a repository over a network is as fast from launchd as from a shell | the app backs up to a real repository | the job files set `ProcessType` to `Interactive` |
-| A check that Healthchecks really calls `down` shows as the menu's problem line, with the time of the failure. Seen only with answers written by hand | a job on the server fails | the line has no time |
+| The pause script has no Full Disk Access when the installed app runs it. Seen: macOS holds it responsible for itself | the installed app runs a script that lists `~/Library/Safari` | the script is run by launchd, as a job of its own |
+| A pause script in a folder that macOS protects, such as Documents, can be chosen, since the app has Full Disk Access, and then can't be read by its own interpreter, which hasn't | someone chooses one there | the menu says `Pause script failed`, with the interpreter's words |
+| The settings and the keychain items of an installed 0.6 are cleaned by `settings write` and `secrets write`. Seen only with the stand-ins | 0.7.0 is installed over one | an installer removes them |
 | A pause of days, and a restart of the Mac during one | the owner pauses for a trip | not known |
 | The helper, started by launchd, gets the class of a file in `~/Library` that it can't open | the app backs up a real home folder with such a file | not known |
 | The menu bar item follows the switch "24-Hour Time" while it runs. The tests use a locale that is built to have such hours | the owner flips the switch | the menu bar item reads the locale again when macOS says it changed |

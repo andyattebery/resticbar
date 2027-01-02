@@ -23,7 +23,10 @@ struct GeneralPane: View {
                     }
                 }
             }
-            PauseLengths(model: model, saved: settings.pauseChoicesDays)
+            Section("Pause") {
+                PauseLengths(model: model, saved: settings.pauseChoicesDays)
+                PauseScriptRow(model: model, path: settings.pauseScript)
+            }
             RepositorySection(status: status, model: model)
             Section("restic") {
                 SettingRow("Wait for locked repository") {
@@ -142,19 +145,18 @@ private struct PauseLengths: View {
     let saved: [Int]
 
     var body: some View {
-        Section("Pause Durations") {
-            VStack(alignment: .leading, spacing: 6) {
-                SavedList(title: "Pause durations", one: "a duration", saved: saved.map(String.init), new: next, checked: checked, save: { days, done in
-                    model.change(.pauseChoices(days.compactMap { Int($0) }), at: .pauseChoices) { _ in done() }
-                }, onSame: { model.refuse(at: .pauseChoices, nil) }) { row in
-                    HStack(spacing: 6) {
-                        TextField("Days", text: row.text).labelsHidden().multilineTextAlignment(.trailing).frame(width: 28)
-                        Text(Pause.days(from: row.wrappedValue.text) == 1 ? "day" : "days").foregroundStyle(.secondary)
-                        Spacer()
-                    }
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Durations")
+            SavedList(title: "Pause durations", one: "a duration", saved: saved.map(String.init), new: next, checked: checked, save: { days, done in
+                model.change(.pauseChoices(days.compactMap { Int($0) }), at: .pauseChoices) { _ in done() }
+            }, onSame: { model.refuse(at: .pauseChoices, nil) }) { row in
+                HStack(spacing: 6) {
+                    TextField("Days", text: row.text).labelsHidden().multilineTextAlignment(.trailing).frame(width: 28)
+                    Text(Pause.days(from: row.wrappedValue.text) == 1 ? "day" : "days").foregroundStyle(.secondary)
+                    Spacer()
                 }
-                Refused(model.refused[.pauseChoices]).font(.subheadline)
             }
+            Refused(model.refused[.pauseChoices]).font(.subheadline)
         }
     }
 
@@ -174,5 +176,60 @@ private struct PauseLengths: View {
         let days = texts.compactMap { Int($0) }
         let usual = [1, 2, 3, 5, 7, 14, 30, 60, 90, 180, 365], longest = days.max() ?? 0
         return (usual.first { $0 > longest } ?? usual.first { !days.contains($0) }).map(String.init) ?? ""
+    }
+}
+
+/// The program that is run when a pause starts and when it ends, and behind the "i" its usage.
+private struct PauseScriptRow: View {
+    @ObservedObject var model: SettingsModel
+    let path: String?
+    @State private var picks = false
+    @State private var showsCalls = false
+
+    private static let what = "Run this script when a pause starts and ends"
+
+    var body: some View {
+        SettingRow("Script") {
+            HStack {
+                // Cut in the middle when it is too long: a row whose value doesn't fit puts each of its buttons on a line of its own.
+                let shown = path.map(Surroundings.locations.shorten)
+                Text(shown ?? "None")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(shown ?? PauseScriptRow.what)
+                    .frame(maxWidth: 320, alignment: .trailing)
+                Button("Choose…") { picks = true }.accessibilityLabel("Choose the pause script")
+                if path != nil {
+                    Button("Remove") { model.change(.pauseScript(nil), at: .pauseScript) }.accessibilityLabel("Remove the pause script")
+                }
+                Button { showsCalls = true } label: { Image(systemName: Symbols.information) }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Show the script’s arguments")
+                    .help("Show the script’s arguments")
+                    .popover(isPresented: $showsCalls, arrowEdge: .bottom) { ScriptUsage() }
+            }
+        } below: {
+            Refused(model.refused[.pauseScript])
+        }
+        .help(PauseScriptRow.what)
+        .disabled(model.saving.contains(.pauseScript))
+        .fileImporter(isPresented: $picks, allowedContentTypes: [.item]) { result in
+            guard case .success(let file) = result else { return }
+            model.change(typed: .pauseScript(file.path), at: .pauseScript) { _ in }
+        }
+        .fileDialogDefaultDirectory(path.map { URL(fileURLWithPath: $0).deletingLastPathComponent() } ?? Surroundings.locations.home)
+        .fileDialogBrowserOptions(.includeHiddenFiles)
+        .fileDialogConfirmationLabel("Choose")
+    }
+}
+
+/// What the script is called with. One text, so that all of it can be selected at once.
+struct ScriptUsage: View {
+    var body: some View {
+        Text(PauseScript.usage)
+            .monospaced()
+            .textSelection(.enabled)
+            .padding()
     }
 }

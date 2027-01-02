@@ -116,13 +116,11 @@ case "check-settings":
     guard arguments.count == 1 else { wrongCall() }
     exit(Commands.checkSettings(locations: locations, secrets: secrets, say: say))
 
-case "checks":
-    guard arguments.count == 1 else { wrongCall() }
-    exit(Commands.checks(locations: locations, secrets: secrets, web: SystemWebTransport(), say: say))
-
-case "silence":
-    guard arguments.count == 1 else { wrongCall() }
-    exit(Commands.silence(locations: locations, secrets: secrets, web: SystemWebTransport(), say: say))
+case "pause-script":
+    // The menu bar item can quit meanwhile: what it started or ended is told all the same.
+    letNothingStopIt()
+    guard let code = Commands.pauseScript(arguments: Array(arguments.dropFirst()), locations: locations, say: say) else { wrongCall() }
+    exit(code)
 
 case "list", "search", "fetch", "restore":
     // Whoever reads this may go away: the failed line says so, and restic is stopped cleanly then.

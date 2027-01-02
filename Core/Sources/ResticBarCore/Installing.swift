@@ -21,14 +21,15 @@ public enum Installing {
     /// how an installer can say what it put back.
     public static func writeSettings(json: Data, locations: Locations, say: (String) -> Void) -> Int32 {
         guard let new = checked(json, locations: locations, say: say) else { return Outcome.exitBadSettings }
-        let saved = locations.preferences.read(SettingsReader.keys)
+        let saved = locations.preferences.read(SettingsReader.keys + SettingsReader.retiredKeys)
         let changed = new.filter { key, value in saved[key].map { SettingsEditor.differ($0, value) } ?? true }
         let gone = saved.keys.filter { new[$0] == nil }.sorted()
         // Beside them what it handed over, so that the app can say what differs since. The lists are on the disk by now.
         let record = self.record(of: new, locations: locations)
         let before = locations.preferences.read(SettingsEditor.Extra.all)
         let recordIsNew = record.contains { key, value in before[key].map { SettingsEditor.differ($0, value) } ?? true }
-        let forgets = before[SettingsEditor.Extra.switchedOff] == nil ? [] : [SettingsEditor.Extra.switchedOff]
+        let forgets = Array(locations.preferences.read(SettingsEditor.Extra.retired).keys)
+        let setsBefore = SettingsReader.asFarAsReadable(saved.filter { SettingsReader.keys.contains($0.key) }, locations: locations)?.sets ?? []
         if !changed.isEmpty || !gone.isEmpty || recordIsNew || !forgets.isEmpty {
             guard locations.preferences.write(changed.merging(record) { $1 }, removing: gone + forgets) else {
                 say("the settings couldn’t be saved")
@@ -38,6 +39,9 @@ public enum Installing {
         guard !changed.isEmpty || !gone.isEmpty else {
             say("settings: unchanged")
             return 0
+        }
+        if let sets = SettingsReader.asFarAsReadable(new, locations: locations)?.sets {
+            Ping.forget(before: setsBefore, after: sets, store: StateStore(folder: locations.stateFolder))
         }
         changed.keys.sorted().forEach { say("changed: \($0)") }
         gone.forEach { say("removed: \($0)") }
@@ -96,29 +100,34 @@ public enum Installing {
         }
 
         var failed = false
+        /// Whether the keychain answered.
+        func remove(_ name: String, _ answer: Result<Bool, SecretRefusal>) -> Bool {
+            switch answer {
+            case .success(let wasThere):
+                if wasThere { say("removed: \(name)") }
+                return true
+            case .failure(let why):
+                failed = true
+                say("could not remove \(name): \(why.words)")
+                return why != .noAnswer
+            }
+        }
         for secret in Secret.allCases {
-            let refusal: SecretRefusal?
             if let value = values[secret] {
                 if case .success(value) = secrets.read(secret) {
                     say("unchanged: \(secret.rawValue)")
                     continue
                 }
-                refusal = save(value, as: secret, in: secrets)
+                let refusal = save(value, as: secret, in: secrets)
                 say(refusal.map { "could not save \(secret.rawValue): \($0.words)" } ?? "saved: \(secret.rawValue)")
-            } else {
-                switch secrets.remove(secret) {
-                case .success(let wasThere):
-                    if wasThere { say("removed: \(secret.rawValue)") }
-                    refusal = nil
-                case .failure(let why):
-                    refusal = why
-                    say("could not remove \(secret.rawValue): \(why.words)")
-                }
+                if refusal != nil { failed = true }
+                // The next one would wait as long again.
+                if refusal == .noAnswer { return Outcome.exitKeychain }
+            } else if !remove(secret.rawValue, secrets.remove(secret)) {
+                return Outcome.exitKeychain
             }
-            if refusal != nil { failed = true }
-            // The next one would wait as long again.
-            if refusal == .noAnswer { break }
         }
+        for name in Secret.retired where !remove(name, secrets.remove(named: name)) { return Outcome.exitKeychain }
         // All of them are the installer's own again.
         let marks = SettingsEditor.Extra.keysChangedHere
         if !failed, locations.preferences.read([marks])[marks] != nil { _ = locations.preferences.write([:], removing: [marks]) }

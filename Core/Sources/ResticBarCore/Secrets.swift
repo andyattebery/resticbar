@@ -1,22 +1,23 @@
 import Foundation
 
-/// What only this Mac's owner may know: where the backups are, with the login, their password, and the services' keys.
+/// What only this Mac's owner may know: where the backups are, with the login, their password, and Pushover's keys.
 /// The raw value is the item's name in the keychain, and the name an installer hands it over under.
 public enum Secret: String, CaseIterable {
     case repository
     case password
-    case healthchecksKey = "healthchecks-key"
-    case grafanaToken = "grafana-token"
     case pushoverToken = "pushover-token"
     case pushoverUser = "pushover-user"
 
     /// Without these two there is no backup.
     public static let ofTheRepository: [Secret] = [.repository, .password]
+    /// Without these two no message reaches the phone. In the order the window asks for them.
+    public static let ofPushover: [Secret] = [.pushoverToken, .pushoverUser]
+    /// Items of versions before 0.7.0. `secrets write` removes them.
+    static let retired = ["healthchecks-key", "grafana-token"]
 
     /// What the settings need.
     static func needed(by settings: Settings) -> [Secret] {
-        ofTheRepository + (settings.healthchecks == nil ? [] : [.healthchecksKey]) + (settings.grafana == nil ? [] : [.grafanaToken])
-            + (settings.pushover ? [.pushoverToken, .pushoverUser] : [])
+        ofTheRepository + (settings.pushover ? ofPushover : [])
     }
 }
 
@@ -48,6 +49,8 @@ public protocol SecretStore {
     func save(_ value: String, as secret: Secret) -> SecretRefusal?
     /// Whether it was there.
     func remove(_ secret: Secret) -> Result<Bool, SecretRefusal>
+    /// The same for an item that this version has no use for, by its name.
+    func remove(named name: String) -> Result<Bool, SecretRefusal>
     /// When it was last saved. That can be read without the secret itself.
     func written(_ secret: Secret) -> Date?
 }

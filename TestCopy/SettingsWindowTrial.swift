@@ -42,7 +42,7 @@ extension Trial {
             await close()
         }
 
-        for pane in [SettingsPane.general, .backups, .services] {
+        for pane in [SettingsPane.general, .backups, .notifications] {
             UserDefaults.standard.set(pane.rawValue, forKey: SettingsPane.key)
             await open(.iconMenu)
             await look("the pane \(pane.rawValue)")

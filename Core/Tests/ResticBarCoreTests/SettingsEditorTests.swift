@@ -20,9 +20,9 @@ final class SettingsEditorTests: XCTestCase {
         home.remove()
     }
 
-    /// Two sets and the three services. The sets share a list, and "photos" has one of its own besides.
+    /// Two sets and Pushover. The sets share a list, and "photos" has one of its own besides.
     private func object() throws -> [String: Any] {
-        var object = try home.settingsWithServices()
+        var object = try home.settingsWithPushover()
         var sets = object["sets"] as! [[String: Any]]
         try Data().write(to: home.root.appendingPathComponent("own"))
         sets.append(["name": "photos", "title": "Photos", "paths": ["~/photos"], "excludeFiles": ["~/excludes", "~/own"], "skipCloudOnlyFiles": false,
@@ -99,9 +99,9 @@ final class SettingsEditorTests: XCTestCase {
             (.skipCloudOnlyFiles(set: "photos", skip: true), ["sets"], { $0.sets[1].skipCloudOnlyFiles }),
             (.schedule(set: "home", entries: ScheduleChoice.everyHours(12, hour: 1, minute: 5).entries!), ["sets"], { $0.sets[0].schedule.map { $0.hour } == [1, 13] }),
             (.folders(set: "photos", folders: ["~/photos", folder + "/music"]), ["sets"], { $0.sets[1].paths == [folder + "/photos", folder + "/music"] }),
-            (.healthchecks(url: "https://other.example.com", checks: ["a", " b ", "", "a"]), ["healthchecks"], { $0.healthchecks?.checks == ["a", "b"] }),
-            (.grafana(url: "https://other.example.com/x", marginMinutes: 60), ["grafana"], { $0.grafana?.silenceMarginMinutes == 60 && $0.grafana?.matchers.count == 1 }),
-            (.service(.pushover, on: false), ["pushover"], { !$0.pushover }),
+            (.pingURL(set: "photos", url: " https://ping.example.com/abc?rid=7\n"), ["sets"], { $0.sets.map { $0.pingURL?.absoluteString } == [nil, "https://ping.example.com/abc?rid=7"] }),
+            (.pauseScript(try home.script("exit 0")), ["pauseScript"], { $0.pauseScript == folder + "/bin/pause" }),
+            (.pushover(false), ["pushover"], { !$0.pushover }),
             (.remove(set: "home"), ["sets"], { $0.sets.map { $0.name } == ["photos"] }),
         ]
         for (change, keys, holds) in changes {
@@ -142,18 +142,20 @@ final class SettingsEditorTests: XCTestCase {
             (.remove(set: "gone"), "This backup no longer exists."),
             (.excluded(set: "home", list: "/no/such/list", removing: [], adding: []), "This list no longer exists."),
             (.excluded(set: "home", list: home.root.path + "/excludes", removing: [], adding: ["photos"]), "This excludes everything in Photos."),
-            (.healthchecks(url: "http://a.example.com", checks: ["a"]), "Enter an address that starts with https:// and has no ? or #."),
-            (.healthchecks(url: "https://a.example.com", checks: [" "]), "Name at least one check, as Healthchecks shows it."),
-            (.grafana(url: "https://a.example.com?x=1", marginMinutes: 0), "Enter an address that starts with https:// and has no ? or #."),
-            (.grafana(url: "https://a.example.com", marginMinutes: -1), "The time after a pause can't be below 0."),
+            (.pingURL(set: "home", url: "http://a.example.com"), "Enter a URL that starts with https:// and has no #."),
+            (.pingURL(set: "home", url: "https://a.example.com/#x"), "Enter a URL that starts with https:// and has no #."),
+            (.pingURL(set: "gone", url: "https://a.example.com"), "This backup no longer exists."),
+            (.pauseScript("~/nowhere"), "Choose an executable file."),
+            (.pauseScript("~/excludes"), "Choose an executable file."),
+            (.pauseScript("~/photos"), "Choose an executable file."),
+            (.pauseScript(try home.script("exit 0", name: "x", mode: 0o777)), "Choose a file that only you can change."),
+            (.pauseScript(try home.script("exit 0", folder: "open", folderMode: 0o777)), "Choose a file in a folder that only you can change."),
         ]
         let before = home.preferences.writes
         for (change, problem) in cases { XCTAssertEqual(editor.problems(with: change), [problem], "\(change)") }
         XCTAssertEqual(home.preferences.writes, before)
         try home.writeSettings(home.settingsObject())
         XCTAssertEqual(editor.problems(with: .remove(set: "home")), ["At least one backup is required."])
-        XCTAssertEqual(editor.problems(with: .grafana(url: "https://a.example.com", marginMinutes: 0)), ["An installer has to name the alerts that a pause silences first."])
-        XCTAssertEqual(editor.problems(with: .service(.healthchecks, on: true)), ["It isn’t set up yet."])
         home.preferences.values["version"] = 1
         XCTAssertEqual(editor.problems(with: .openAtLogin(true)), ["Settings error. Run the installer again."])
     }
@@ -193,16 +195,6 @@ final class SettingsEditorTests: XCTestCase {
         chmod(list.path, 0)
         XCTAssertEqual(editor.problems(with: change), ["The list “~/excludes” can’t be read."])
         chmod(list.path, 0o600)
-    }
-
-    /// Its silence is in the Grafana of now, and only the settings of now can end it.
-    func testGrafanaStaysWhileASilenceIsOpen() throws {
-        try home.store.makeFolder()
-        try Data("{}".utf8).write(to: home.store.pauseFile)
-        let refused = ["A pause's silence is still being looked after. Grafana can be changed when it is over."]
-        XCTAssertEqual(editor.problems(with: .grafana(url: "https://a.example.com", marginMinutes: 1)), refused)
-        XCTAssertEqual(editor.problems(with: .service(.grafana, on: false)), refused)
-        XCTAssertEqual(editor.problems(with: .service(.pushover, on: false)), [])
     }
 
     /// restic stores a link as a link, and nothing of what it leads to.
@@ -301,83 +293,45 @@ final class SettingsEditorTests: XCTestCase {
         XCTAssertEqual(SettingsEditor.setsThatLeaveOut("photos", in: try values()), [])
     }
 
-    // MARK: - services
+    // MARK: - what can be there or not
 
-    /// Off and on again without typing anything.
-    func testAServiceThatIsSwitchedOffKeepsItsValues() throws {
-        let before = try home.settings()
-        for service in Service.allCases {
-            XCTAssertEqual(try save(.service(service, on: false)), [service.rawValue])
-        }
-        let off = try values()
-        XCTAssertNil(off.settings.healthchecks)
-        XCTAssertNil(off.settings.grafana)
-        XCTAssertFalse(off.settings.pushover)
-        XCTAssertEqual(off.kept, Settings.Services(healthchecks: before.healthchecks, grafana: before.grafana, pushover: true))
-        for service in Service.allCases { XCTAssertEqual(try save(.service(service, on: true)), [service.rawValue]) }
-        XCTAssertEqual(try home.settings(), before)
-        XCTAssertEqual(try values().kept, Settings.Services())
-        XCTAssertNil(home.preferences.values[SettingsEditor.Extra.switchedOff])
+    func testPushoverOnAndOff() throws {
+        XCTAssertEqual(try save(.pushover(false)), ["pushover"])
+        XCTAssertNil(home.preferences.values["pushover"])
+        XCTAssertEqual(try save(.pushover(true)), ["pushover"])
+        XCTAssertTrue(try home.settings().pushover)
     }
 
-    /// What is typed into a field of a service that is just switched off doesn't switch it on again.
-    func testAServiceThatIsChangedWhileItIsOffStaysOff() throws {
-        let before = try home.settings()
-        _ = try save(.service(.grafana, on: false))
-        _ = try save(.service(.healthchecks, on: false))
-        XCTAssertEqual(try save(.grafana(url: "https://new.example.com")), [])
-        XCTAssertEqual(try save(.grafana(marginMinutes: 30)), [])
-        XCTAssertEqual(try save(.healthchecks(checks: ["b"])), [])
-        XCTAssertEqual(editor.problems(with: .healthchecks(url: "http://x.example.com")).count, 1)
-        let off = try values()
-        XCTAssertNil(off.settings.grafana)
-        XCTAssertNil(off.settings.healthchecks)
-        XCTAssertEqual(off.kept.grafana?.url.absoluteString, "https://new.example.com")
-        XCTAssertEqual(off.kept.grafana?.silenceMarginMinutes, 30)
-        XCTAssertEqual(off.kept.healthchecks?.checks, ["b"])
-        XCTAssertEqual(off.kept.healthchecks?.url, before.healthchecks?.url)
-        _ = try save(.service(.grafana, on: true))
-        XCTAssertEqual(try home.settings().grafana?.matchers, before.grafana?.matchers)
-        XCTAssertEqual(try home.settings().grafana?.silenceMarginMinutes, 30)
+    func testAPingURLAndAScriptThatAreTakenAway() throws {
+        _ = try save(.pingURL(set: "home", url: "https://ping.example.com/abc"))
+        XCTAssertEqual(try save(.pingURL(set: "home", url: " ")), ["sets"])
+        XCTAssertNil((home.preferences.values["sets"] as? [[String: Any]])?[0]["pingURL"])
+        _ = try save(.pauseScript(try home.script("exit 0")))
+        // With "~", so the settings hold no name of a Mac's user.
+        XCTAssertEqual(home.preferences.values["pauseScript"] as? String, "~/bin/pause")
+        XCTAssertEqual(try save(.pauseScript(nil)), ["pauseScript"])
+        XCTAssertNil(home.preferences.values["pauseScript"])
+        XCTAssertEqual(try JSONDecoder().decode(SettingsChange.self, from: JSONEncoder().encode(SettingsChange.pauseScript(nil))), .pauseScript(nil))
     }
 
-    /// Two quick changes: the second one doesn't bring back what the first one changed.
-    func testAChangeLeavesTheServicesOtherValuesAlone() throws {
-        let before = try home.settings()
-        _ = try save(.healthchecks(url: "https://new.example.com"))
-        _ = try save(.healthchecks(checks: ["b"]))
-        _ = try save(.grafana(url: "https://new.example.com"))
-        _ = try save(.grafana(marginMinutes: 30))
-        let after = try home.settings()
-        XCTAssertEqual(after.healthchecks, Settings.Healthchecks(url: URL(string: "https://new.example.com")!, checks: ["b"]))
-        XCTAssertEqual(after.grafana?.url.absoluteString, "https://new.example.com")
-        XCTAssertEqual(after.grafana?.silenceMarginMinutes, 30)
-        XCTAssertEqual(after.grafana?.matchers, before.grafana?.matchers)
+    /// As with a folder: a script that is gone by now is no reason to refuse anything else.
+    func testWithAScriptThatIsGoneEverythingElseCanBeChanged() throws {
+        let script = try home.script("exit 0")
+        _ = try save(.pauseScript(script))
+        try FileManager.default.removeItem(atPath: script)
+        XCTAssertEqual(try save(.openAtLogin(false)), ["openAtLogin"])
+        XCTAssertEqual(editor.problems(with: .pauseScript(script)), ["Choose an executable file."])
+        XCTAssertEqual(try save(.pauseScript(nil)), ["pauseScript"])
     }
 
-    /// One that was never set up needs all of its values.
-    func testASetUpNeedsEverything() throws {
-        var object = try object()
-        object["healthchecks"] = nil
-        try install(object)
-        XCTAssertFalse(editor.problems(with: .healthchecks(url: "https://a.example.com")).isEmpty)
-        XCTAssertFalse(editor.problems(with: .healthchecks(checks: ["a"])).isEmpty)
-        XCTAssertEqual(try save(.healthchecks(url: "https://a.example.com", checks: ["a"])), ["healthchecks"])
-    }
-
-    func testAChangeThatLeavesSomethingOutSurvivesTheWayToTheHelper() throws {
-        for change in [SettingsChange.healthchecks(url: "https://a.example.com"), .healthchecks(checks: ["a"]), .grafana(marginMinutes: 0), .grafana(url: "https://a.example.com")] {
-            XCTAssertEqual(try JSONDecoder().decode(SettingsChange.self, from: JSONEncoder().encode(change)), change)
-        }
-    }
 
     // MARK: - keys that were saved here
 
     func testTheKeysThatWereSavedHere() throws {
         try install()
         XCTAssertEqual(try values().keysChangedHere, [])
-        home.preferences.values[SettingsEditor.Extra.keysChangedHere] = ["healthchecks-key", "one of a later version"]
-        XCTAssertEqual(try values().keysChangedHere, [.healthchecksKey])
+        home.preferences.values[SettingsEditor.Extra.keysChangedHere] = ["pushover-user", "one of another version"]
+        XCTAssertEqual(try values().keysChangedHere, [.pushoverUser])
     }
 
     func testTheWaitInWords() {

@@ -70,7 +70,7 @@ public final class SystemWebTransport: NSObject, WebTransport, URLSessionTaskDel
         for (name, value) in request.headers {
             urlRequest.setValue(value, forHTTPHeaderField: name)
         }
-        var result: Result<WebAnswer, WebFailure> = .failure(WebFailure("no answer"))
+        var result: Result<WebAnswer, WebFailure> = .failure(WebFailure("no response"))
         let done = DispatchSemaphore(value: 0)
         let task = session.dataTask(with: urlRequest) { data, response, error in
             if let http = response as? HTTPURLResponse {
@@ -85,7 +85,7 @@ public final class SystemWebTransport: NSObject, WebTransport, URLSessionTaskDel
         return result
     }
 
-    /// A key never follows a redirect: the redirect itself is the answer.
+    /// Neither a key nor a ping follows a redirect: the redirect itself is the answer.
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -94,22 +94,21 @@ public final class SystemWebTransport: NSObject, WebTransport, URLSessionTaskDel
     /// Why there was no answer, in the system's short words. The error's own description can name the
     /// address, so only its kind is said.
     static func words(for error: Error?) -> String {
-        guard let error = error as? URLError else { return "no answer" }
+        guard let error = error as? URLError else { return "no response" }
         switch error.code {
-        case .timedOut: return "no answer in time"
-        case .cannotFindHost, .dnsLookupFailed: return "the server's name wasn't found"
-        case .cannotConnectToHost: return "the server refused the connection"
-        case .notConnectedToInternet, .networkConnectionLost: return "no network"
+        case .timedOut: return "timed out"
+        case .cannotFindHost, .dnsLookupFailed: return "server not found"
+        case .cannotConnectToHost: return "connection refused"
+        case .notConnectedToInternet, .networkConnectionLost: return "no network connection"
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
              .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected:
-            return "the secure connection failed"
-        case .appTransportSecurityRequiresSecureConnection: return "macOS refuses an address that isn't https"
-        default: return "no answer (URL error \(error.code.rawValue))"
+            return "secure connection failed"
+        default: return "no response (URL error \(error.code.rawValue))"
         }
     }
 }
 
-/// What the three clients share.
+/// What a request and the words about its answer are made of.
 public enum Web {
     private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
@@ -117,14 +116,6 @@ public enum Web {
     public static func form(_ fields: [(String, String)]) -> Data {
         func encode(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "" }
         return Data(fields.map { encode($0.0) + "=" + encode($0.1) }.joined(separator: "&").utf8)
-    }
-
-    /// The base without a slash at its end, then the path as given. So a base with or without a slash
-    /// gives the same address, and a path's own last slash stays.
-    public static func address(_ base: URL, _ path: String) -> URL {
-        var text = base.absoluteString
-        while text.hasSuffix("/") { text.removeLast() }
-        return URL(string: text + path) ?? base
     }
 
     public static let maxWords = 200
@@ -146,17 +137,5 @@ public enum Web {
             }
         }
         return text
-    }
-
-    /// A time as a service wrote it: ISO 8601, with or without a fraction of a second.
-    public static func time(_ text: String) -> Date? {
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return withFraction.date(from: text) ?? ISO8601DateFormatter().date(from: text)
-    }
-
-    /// A time for a service: ISO 8601 in UTC, with whole seconds.
-    public static func text(_ time: Date) -> String {
-        ISO8601DateFormatter().string(from: time)
     }
 }

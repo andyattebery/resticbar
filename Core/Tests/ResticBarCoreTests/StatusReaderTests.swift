@@ -153,8 +153,7 @@ final class StatusReaderTests: XCTestCase {
     func testThePauseIsReadAndABrokenFileIsNoPause() throws {
         try home.store.makeFolder()
         XCTAssertNil(reader.read().pause)
-        let pause = PauseState(started: began, ends: began.addingTimeInterval(86400),
-                               silence: GrafanaClient.Silence(id: "made-1", endsAt: began.addingTimeInterval(93600)))
+        let pause = PauseState(started: began, ends: began.addingTimeInterval(86400))
         try home.store.write(pause, to: home.store.pauseFile)
         XCTAssertEqual(reader.read().pause, pause)
         XCTAssertEqual(reader.readState(into: StatusInputs(settings: .wrong(["x"]))).pause, pause)
@@ -162,6 +161,30 @@ final class StatusReaderTests: XCTestCase {
         XCTAssertNil(reader.read().pause)
     }
 
+
+    func testThePingsAndThePauseScriptAreRead() throws {
+        try home.store.makeFolder()
+        XCTAssertEqual(reader.read().pings, [:])
+        XCTAssertNil(reader.read().pauseScript)
+        let ping = PingState(time: began, failed: "timed out"), script = PauseScriptState(event: .paused, time: began, failed: "x")
+        try home.store.write(ping, to: home.store.pingFile(set: "home"))
+        try home.store.write(script, to: home.store.pauseScriptFile)
+        XCTAssertEqual(reader.read().pauseScript, script)
+        // A call without an end: nothing to say while a helper still makes it, and cut off once nobody does.
+        try home.store.write(PauseScriptState(event: .resumed, time: began), to: home.store.pauseScriptFile)
+        let lock = try XCTUnwrap(FileLock.tryLock(at: home.store.pauseScriptLockFile))
+        XCTAssertNil(reader.read().pauseScript)
+        lock.unlock()
+        XCTAssertEqual(reader.read().pauseScript, PauseScriptState(event: .resumed, time: began, failed: "The script was interrupted."))
+        // Without a URL in the settings a ping that was left over says nothing.
+        XCTAssertEqual(reader.read().pings, [:])
+        var object = home.settingsObject()
+        var sets = object["sets"] as! [[String: Any]]
+        sets[0]["pingURL"] = "https://ping.example.com/abc"
+        object["sets"] = sets
+        try home.writeSettings(object)
+        XCTAssertEqual(reader.read().pings, ["home": ping])
+    }
 
     func testARestoreThatDidNotFinishIsReadWhileNoneRuns() throws {
         try home.store.makeFolder()

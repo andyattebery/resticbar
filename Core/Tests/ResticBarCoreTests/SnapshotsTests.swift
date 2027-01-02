@@ -10,7 +10,7 @@ final class SnapshotsTests: XCTestCase {
                  repository: Settings.Repository(host: "example-mac", lockWaitMinutes: 0),
                  sets: sets.map { Settings.BackupSet(name: $0.0, title: $0.0, paths: $0.1, excludeFiles: [],
                                                      skipCloudOnlyFiles: false, schedule: []) },
-                 pauseChoicesDays: [1], openAtLogin: true, healthchecks: nil, grafana: nil, pushover: false)
+                 pauseChoicesDays: [1], openAtLogin: true, pushover: false)
     }
 
     func testTheRecordedListIsRead() throws {

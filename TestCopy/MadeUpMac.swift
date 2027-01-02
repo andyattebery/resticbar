@@ -11,6 +11,9 @@ final class MadeUpMac {
     let launchd = MadeUpLaunchd()
     let backgroundItems = MadeUpBackgroundItems()
     var notificationsAreOn = true
+    /// Why the pause script fails, and whether pings do.
+    var scriptFails: String?
+    var pingsFail = false
     /// Added to the time that the Mac has been awake. An overdue backup is said only after a while of that.
     var laterBy: TimeInterval = 0
 
@@ -39,10 +42,15 @@ final class MadeUpMac {
         keychain.values = [.repository: Run.path("repo"), .password: MadeUpMac.password]
         let list = locations.supportFolder.appendingPathComponent("excludes").path
         try? "\(home)/Library/Caches\n\(home)/Big\n*.tmp\n".write(toFile: list, atomically: true, encoding: .utf8)
+        let script = home + "/.local/bin/backup-pause"
+        try? FileManager.default.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        FileManager.default.createFile(atPath: script, contents: Data("#!/bin/sh\n# The test copy never starts it.\n".utf8), attributes: [.posixPermissions: 0o755])
         let settings: [String: Any] = [
             "version": 2, "restic": Run.path("restic"), "repository": ["host": "example-mac", "lockWaitMinutes": 360], "openAtLogin": true, "pauseChoicesDays": [1, 3, 7],
+            "pauseScript": "~/.local/bin/backup-pause",
             "sets": [
-                ["name": "home", "title": "Home", "paths": ["~"], "excludeFiles": [list], "skipCloudOnlyFiles": true, "schedule": [["minute": 0]]] as [String: Any],
+                ["name": "home", "title": "Home", "paths": ["~"], "excludeFiles": [list], "skipCloudOnlyFiles": true, "schedule": [["minute": 0]],
+                 "pingURL": "https://healthchecks.example.com/ping/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"] as [String: Any],
                 ["name": "containers", "title": "Containers", "paths": ["~/Library/Containers"], "excludeFiles": [String](), "skipCloudOnlyFiles": true,
                  "schedule": [["hour": 12, "minute": 30]]],
             ],
@@ -69,6 +77,8 @@ final class MadeUpMac {
         for name in ["locked", "gone"] { flag(name, false) }
         letFoldersBeRead(true)
         laterBy = 0
+        scriptFails = nil
+        pingsFail = false
         notificationsAreOn = true
         backgroundItems.switchedOff = []
         keychain.isLocked = false
@@ -83,6 +93,16 @@ final class MadeUpMac {
     /// The restic of the settings looks for these (`TestCopy/restic`).
     func flag(_ name: String, _ on: Bool = true) {
         if on { FileManager.default.createFile(atPath: Run.path(name), contents: nil) } else { unlink(Run.path(name)) }
+    }
+
+    /// The owner's script: nothing is started, whatever file is chosen.
+    func pauseScript(_ path: String, _ locations: Locations) -> PauseScript {
+        var script = PauseScript(path: path, locations: locations)
+        script.standIn = { event in
+            Run.note("the pause script would be started: \(event.arguments.joined(separator: " "))")
+            return self.scriptFails
+        }
+        return script
     }
 
     /// Full Disk Access: whether the folder can be listed by which the app tells it.
@@ -144,6 +164,7 @@ final class MadeUpKeychain: SecretStore {
         defer { values[secret] = nil }
         return .success(values[secret] != nil)
     }
+    func remove(named name: String) -> Result<Bool, SecretRefusal> { isLocked ? .failure(.locked) : .success(false) }
     func written(_ secret: Secret) -> Date? { nil }
 }
 
@@ -165,7 +186,7 @@ final class MadeUpLaunchd: Launchctl {
         let mac = MadeUpMac.shared, set = String(label.dropFirst(Locations.jobLabelPrefix.count))
         // restic's upload is slowed down, so this takes some seconds to back up: fewer for the trial.
         if set == "home" { mac.record(megabytes: Run.trial == nil ? 120 : 30) }
-        let run = BackupRun(setName: set, environment: RunEnvironment(locations: mac.locations, secrets: mac.keychain, keepAwake: NoKeepAwake(), web: NoNetwork(), launchctl: self))
+        let run = BackupRun(setName: set, environment: RunEnvironment(locations: mac.locations, secrets: mac.keychain, keepAwake: NoKeepAwake(), web: MadeUpWeb(), launchctl: self, pauseScript: mac.pauseScript))
         lock.withLock { running[label] = run }
         Thread.detachNewThread {
             let code = run.run()
@@ -193,6 +214,10 @@ struct NoKeepAwake: KeepAwake {
     func end() {}
 }
 
-struct NoNetwork: WebTransport {
-    func send(_ request: WebRequest) -> Result<WebAnswer, WebFailure> { .failure(WebFailure("no network in the test copy")) }
+/// Nothing leaves the Mac. A ping is taken, so that a good one can be seen, and everything else gets no answer.
+struct MadeUpWeb: WebTransport {
+    func send(_ request: WebRequest) -> Result<WebAnswer, WebFailure> {
+        guard request.method == "GET" else { return .failure(WebFailure("no network in the test copy")) }
+        return .success(WebAnswer(status: MadeUpMac.shared.pingsFail ? 404 : 200))
+    }
 }
