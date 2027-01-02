@@ -372,6 +372,9 @@ public final class RestoreRun {
             throw RestoreStop.refused("\(request.place) isn't the folder that the restore made")
         }
         let expected = plan.entries.filter { $0.isLeaf && $0.state != .leftAlone }
+        // A run before this one that came to its end has given the folders the backup's permissions. In one without write permission
+        // restic can't make what is missing, nor any link, which it makes anew each time. At its end it gives the permissions again.
+        open(plan.entries.map { $0.relative }, in: plan.place)
         var restored = restore(plan.items, from: plan, into: plan.place, expected: expected, finishing: true)
         // Nothing began, as with a repository that is locked: the exit code says it all.
         if !restored.isWhole, [10, 11, 12].contains(restored.code) { throw RestoreStop.ended(restored.code) }

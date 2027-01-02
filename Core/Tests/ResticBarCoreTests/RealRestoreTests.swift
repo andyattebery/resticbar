@@ -312,4 +312,47 @@ final class RealRestoreTests: XCTestCase {
         // It is finished: nothing is left to finish.
         XCTAssertEqual(try run("write", finish), 43)
     }
+
+    /// A restore in which a file fails comes to its end all the same, and gives the folders the backup's permissions. In one
+    /// without write permission the finish has to make what is missing, and restic makes each link anew, also one that is there.
+    func testAFinishWritesIntoFoldersWithoutWritePermission() throws {
+        let closed = notes + "/closed"
+        try write("one", closed + "/one.txt")
+        try write("two", closed + "/inner/two.txt")
+        symlink("one.txt", closed + "/link")
+        link(closed + "/inner/two.txt", closed + "/inner/hard.txt")
+        let data = root + "/repository/data"
+        let packs = { Set((try? FileManager.default.subpathsOfDirectory(atPath: data)) ?? []) }
+        _ = try backup()
+        let before = packs()
+        // The next backup adds the content of these two in one pack, which is bigger than that of its listings.
+        for file in [closed + "/inner/late.bin", notes + "/late.bin"] {
+            var bytes = Data(count: 500_000)
+            bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+            try bytes.write(to: URL(fileURLWithPath: file))
+        }
+        chmod(closed + "/inner", 0o555)
+        chmod(closed, 0o555)
+        let id = try backup(), new = root + "/Restored/one"
+        let size = { (path: String) in FileLook.at(data + "/" + path).look?.size ?? 0 }
+        let pack = data + "/" + (try XCTUnwrap(packs().subtracting(before).max { size($0) < size($1) }))
+        let request = RestoreRequest(backup: id, items: [notes], place: new)
+
+        // A part of the repository can't be read, and can be again afterwards.
+        XCTAssertEqual(rename(pack, root + "/aside"), 0)
+        XCTAssertEqual(try run("write", request), 1)
+        XCTAssertEqual(rename(root + "/aside", pack), 0)
+        XCTAssertEqual(FileLook.at(new + "/notes/closed/inner/late.bin"), .missing)
+        for folder in ["/notes/closed", "/notes/closed/inner"] { XCTAssertEqual(FileLook.at(new + folder).look?.mode, 0o555, folder) }
+        XCTAssertNotNil(RestoreRecord.unfinished(store: home.store))
+
+        var finish = request
+        finish.finish = true
+        XCTAssertEqual(try run("write", finish), 0, "\(call.lines.filter { $0.result == .failed }.map { "\($0.path ?? "") \($0.why ?? "")" })")
+        let copy = state(new + "/notes"), original = state(notes)
+        XCTAssertEqual(copy.keys.sorted(), original.keys.sorted())
+        for (path, was) in original { XCTAssertEqual(copy[path], was, path) }
+        XCTAssertNil(RestoreRecord.read(store: home.store))
+        XCTAssertEqual(locks, [])
+    }
 }
