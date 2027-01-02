@@ -1,0 +1,21 @@
+#!/bin/bash
+# What the test copy's settings name as restic: the real one, slowed down, so that there is something to watch. Files beside
+# this one make it fail as restic does:
+#   locked  another restic has the repository locked
+#   gone    the repository can't be reached
+here=$(dirname "$0")
+fail() { # fail <exit code> <restic's words>
+  echo "{\"message_type\":\"exit_error\",\"code\":$1,\"message\":\"$2\"}" >&2
+  exit "$1"
+}
+case ${1:-} in
+  backup|restore|snapshots|ls|find|dump)
+    [ -e "$here/locked" ] && fail 11 "unable to create lock in backend: repository is already locked"
+    [ -e "$here/gone" ] && fail 1 "Fatal: unable to open repository at rest:http://192.0.2.10:8000/: connect: host is down" ;;
+esac
+case ${1:-} in
+  backup) exec "$here/real-restic" "$@" --read-concurrency 1 --limit-upload 12000 ;;
+  dump) exec "$here/real-restic" "$@" --limit-download 20000 ;;
+  restore) exec "$here/real-restic" "$@" --limit-download 8000 ;;
+esac
+exec "$here/real-restic" "$@"

@@ -10,7 +10,7 @@ struct MenuBarIcon: View {
     var body: some View {
         // The menu bar takes the picture alone: a label on the view doesn't reach VoiceOver, and the picture's own
         // description does.
-        Image(nsImage: MenuBarPicture.image(for: model.menu.icon, label: model.menu.iconLabel))
+        Image(nsImage: Surroundings.marked(MenuBarPicture.image(for: model.menu.icon, label: model.menu.iconLabel)))
             .onChange(of: model.wantsDetails, initial: true) { _, wants in
                 guard wants else { return }
                 model.wantsDetails = false

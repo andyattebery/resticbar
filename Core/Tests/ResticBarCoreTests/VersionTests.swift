@@ -13,7 +13,7 @@ final class VersionTests: XCTestCase {
     }
 
     /// Without them any program could load its code into the helper and read the keychain through it.
-    func testBothProgramsAreBuiltSoThatNoOtherCodeGetsIntoThem() throws {
+    func testTheProgramsAreBuiltSoThatNoOtherCodeGetsIntoThem() throws {
         let project = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("project.yml")
@@ -23,6 +23,7 @@ final class VersionTests: XCTestCase {
             XCTAssertEqual(text.components(separatedBy: setting).count, 2, setting)
             XCTAssertNotNil(text.range(of: setting, range: common.upperBound..<targets.lowerBound), setting)
         }
-        XCTAssertEqual(text.components(separatedBy: "groups: [common]").count, 3)
+        // The app, the helper and the test copy.
+        XCTAssertEqual(text.components(separatedBy: "groups: [common]").count, 4)
     }
 }

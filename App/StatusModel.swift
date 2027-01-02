@@ -107,6 +107,7 @@ final class StatusModel: ObservableObject {
             self?.settings.quits()
             AppLog.note("quit")
         }
+        Surroundings.started(self)
     }
 
     private var store: StateStore { StateStore(folder: locations.stateFolder) }

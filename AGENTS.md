@@ -27,6 +27,26 @@ Required artifact: before the first change, quote the line that starts `## Statu
 Triggered by: a commit.
 Required artifact: the output of the owner's check for private names, run over what is staged, with `HITS: 0` in it. The check and its list of names are kept outside this repo, because that list can't be public. If you don't know where the check is, ask the owner. No output = don't commit.
 
+## The owner tries a change before its commit is offered
+
+Triggered by: a change that the owner can see or click, in the menu, a window, an alert or a text, whether it is in `App/` or in `Core/`.
+Required artifact, all three in the message that offers the commit. No artifact = not done = no offer:
+1. the last line of `scripts/test-copy.sh try`, with `0 wrong`;
+2. what `scripts/test-copy.sh` prints about the copy that the owner had: the time it was built, and each file that changed since;
+3. the owner's own words about that copy.
+
+- `open` puts something on the owner's screen. Ask first, and only when `try` has passed, so that it starts within seconds of the answer.
+- Honest labelling: the first two are **structural**. The script prints them, and only after it built and ran the copy. Seeing that a change is one that shows, and that the owner tried the very thing that changed, is **exhortation**.
+
+## The interface follows Apple's guidelines, by name
+
+Triggered by: a new or changed window, menu, control or text.
+Required artifact: in the plan or the table that the owner approves, each changed element with the page of Apple's Human Interface Guidelines that it follows, by the page's name, such as "Menus", "Alerts", "Settings" or "Writing", and what that page says about it. An element that departs from its page has the reason beside it. No name = not done.
+
+- Read the pages for this change before the plan is written: https://developer.apple.com/design/human-interface-guidelines
+- A session that has these skills gets to the pages, and to how they are built, through them: `apple-hig:apple-hig`, `axiom-design:axiom-design`, `axiom-macos:axiom-macos`, `axiom-swiftui:axiom-swiftui`.
+- Honest labelling: the page's name and what it says are **structural**. That the page was read, and not remembered, is **exhortation**.
+
 ## Rules for the code
 
 - restic does the backup. Nothing here reads, writes or checks a repository itself.

@@ -55,3 +55,27 @@ targets:
         OTHER_CODE_SIGN_FLAGS: "--timestamp=none -i $(PRODUCT_BUNDLE_IDENTIFIER)"
     dependencies:
       - package: ResticBarCore
+  # The test copy: the app over a made-up Mac, for trying a change by hand. `scripts/test-copy.sh` builds and opens it.
+  # Nothing of it is in the app, which doesn't depend on it.
+  ResticBarTest:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        # All that reaches the Mac. `TestCopy/` has a file of the same name for each.
+        excludes: [AppIcon.icon, AppLog.swift, HelperProgram.swift, LoginItem.swift, Notifier.swift, Surroundings.swift]
+      - path: App/AppIcon.icon
+        type: file
+        buildPhase: resources
+      - path: TestCopy
+        excludes: ["*.sh", restic]
+    settings:
+      groups: [common]
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.andyattebery.resticbar.test
+        PRODUCT_NAME: ResticBar Test
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - package: ResticBarCore

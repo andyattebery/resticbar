@@ -189,7 +189,8 @@ project.yml                 XcodeGen's spec. The .xcodeproj is generated from it
 App/                        the menu bar item (SwiftUI): the scenes, the model that reads, the menu and its icon, the
                             windows, the window with the backups and its model, the settings window, the app's own menus, the Dock, the notifications, opening at login, the log, and
                             what starts the helper
-  Surroundings.swift        the one place that names this Mac's folders, launchd and clock for the model
+  Surroundings.swift        the one place that names this Mac's folders, launchd and clock for the model, with two hooks for
+                            the test copy that do nothing in the app
   AppIcon.icon/             the app's icon, for Icon Composer: one JSON file and the drawings
 Helper/                     resticbar-helper: reads its arguments, calls ResticBarCore
 Core/                       the Swift package ResticBarCore
@@ -200,7 +201,9 @@ Core/                       the Swift package ResticBarCore
     Fixtures/               recorded output of restic, recorded answers of Grafana, and answers of Healthchecks
                             and Pushover written after their documentation
     fake-restic             the stand-in for restic
+TestCopy/                   what the test copy has in the place of the files that reach the Mac, its made-up Mac, its states and its trial
 scripts/
+  test-copy.sh              builds, opens, closes, removes and tries the test copy
   record-fixtures.sh        makes a folder of made-up files and records restic's output over it
   record-restore-fixtures.sh  makes a folder of made-up files and records what restic prints when it is read and restored
   record-grafana-fixtures.sh  starts a throwaway Grafana in Docker and records its answers about silences
@@ -213,10 +216,10 @@ docs/
 ## Build and signing
 
 - `xcodegen generate` writes `ResticBar.xcodeproj` from `project.yml`. `xcodebuild` builds it. Nothing else puts the bundle together.
-- Two targets:
+- Two targets, and a third for the test copy ("The test copy"), which neither of them knows:
   - `ResticBar`, an application, bundle identifier `io.github.andyattebery.resticbar`, with `LSUIElement` set, so it starts without a Dock icon. `DockPresence` shows one while a window is open.
   - `resticbar-helper`, a command-line tool, signed under the identifier `io.github.andyattebery.resticbar.helper`. The app target embeds it into `Contents/MacOS` (in XcodeGen: a target dependency with `embed: true`, `link: false`, `copy: {destination: executables}`).
-- **Both have the hardened runtime, and neither has the entitlement `get-task-allow`** (`ENABLE_HARDENED_RUNTIME`, `CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO`). Otherwise any program could load its own code into the helper and read the keys through it. A test looks for both settings in `project.yml`. What stays open: restic is a program in a folder of the owner's, and gets the address and the password from the helper.
+- **Both programs have the hardened runtime, and neither has the entitlement `get-task-allow`** (`ENABLE_HARDENED_RUNTIME`, `CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO`). Otherwise any program could load its own code into the helper and read the keys through it. A test looks for both settings in `project.yml`. What stays open: restic is a program in a folder of the owner's, and gets the address and the password from the helper.
 - Both are signed with `--timestamp=none`, and the helper also with `-i $(PRODUCT_BUNDLE_IDENTIFIER)`, because Xcode would otherwise sign a tool under its file name.
 - Both link `ResticBarCore`, the local package in `Core/`.
 - **No third-party packages.** The helper reads its few arguments itself.
@@ -1028,12 +1031,36 @@ All three are in the core and go through `WebTransport`, so a test passes a stan
 - **`scripts/record-locked-screen-fixture.sh`** makes one file of class 1 and one of class 2 in a made-up home folder under `/private/tmp/resticbar-fixtures-locked`, which needs an unlocked screen. Then it says to lock the screen and waits for up to 5 minutes until macOS refuses to open the class 1 file. If the class 2 file still opens then, it stops and copies nothing, so a recording of both that is already there stays. Else it runs the real restic over the folder, insists on exit code 3, and removes all of it. Only a person can lock and unlock the screen, so this recording isn't made again lightly.
 - **A test fails if a file in `Fixtures/` holds a home folder's path.**
 - **A test that has never failed proves nothing.** A new test is seen to fail once, with the code it tests broken, before it counts.
-- **By hand.** The built app reads the settings and the keychain of whoever starts it, whatever folder it is in. So nothing below can be done beside an installed app on the same account.
+- **The windows and the menu** are tried by `scripts/test-copy.sh try`, in about a minute, and by hand in the copy that `scripts/test-copy.sh open` opens, before a change that can be seen is committed ("The test copy").
+- **By hand, the built app.** It reads the settings and the keychain of whoever starts it, whatever folder it is in. So nothing below can be done beside an installed app on the same account.
 - **By hand, before a real repository:** the built helper, signed with a certificate, started by launchd from the job files it wrote, against a throwaway repository: without the grant, a good backup, a start by the schedule, two sets at once, a cancel, a killed helper, a killed restic, a lock that is released and one that stays, an unreadable file, a wrong password, no repository, wrong settings, and a restore with `resticbar-helper restic`.
 - **By hand, the services:** the built app with throwaway settings and the real services' keys, and in Grafana a second matcher on a label that no alert has: the settings window's line about the checks and a check that isn't listed, a failure's message and a good-again message on the phone, a message that is refused and one that is sent later, a pause from the menu, a start during the pause, "End Pause", a number of days from the field, a pause that runs out with the menu bar item running and with it quit, and a Grafana that isn't reached.
 - **By hand, the menu bar item:** the built app, signed with a certificate, with throwaway settings and made-up state files for each kind of problem: the first start with macOS's question about notifications, a failure and a good-again notification, a backup with its percentage, a cancel, each problem's item and what Details shows for it, a click on a notification with the menu bar item running and quit, the buttons into System Settings, the Dock icon and the menu bar coming and going, the window with the backups, wrong settings, unloaded jobs, a job switched off and on in System Settings, a quit during a backup, and `openAtLogin` set to false.
-- Nothing in `App/` has a unit test: what it decides is in `ResticBarCore`.
+- Nothing in `App/` has a unit test: what it decides is in `ResticBarCore`, and the test copy's trial drives the rest.
 - **`scripts/record-grafana-fixtures.sh`** starts a throwaway Grafana in Docker on 127.0.0.1, with a made-up password and a made-up label, records what it answers when a silence is made, listed, read and ended, twice ended and never made, and removes it. Then it runs `GrafanaLiveTests` against the same Grafana: the real client through the real transport. Without the two environment variables the script sets, that test is skipped. The answers of Healthchecks and Pushover in `Fixtures/` are written by hand after the examples in their documentation.
+
+## The test copy
+
+"ResticBar Test" is the app over a made-up Mac, for clicking through a change before it is committed or installed. It runs beside an installed ResticBar. `scripts/test-copy.sh` builds it from the working folder as it is:
+
+| Command | What it does |
+|---|---|
+| `open` | builds it, gives it an unused home folder, and opens it: the icon with "TEST" beside it, and a menu "TEST: States". A copy that is open already, of any folder, has to be closed first |
+| `close` | quits it, with whatever restic it started. The next `open` starts from an unused home folder |
+| `remove` | quits it, deletes all that was made, and looks for what is left: processes, files in `~/Library`, its entry in macOS's list of apps. The last line is `LEFT: <n>` |
+| `try` | the copy tries itself without showing anything on a screen, and draws every window into files. The last line is `TRIED: <n> checks, <n> wrong` |
+| none | which copy was opened, when it was built, and which files have changed since, by their checksums |
+
+- **It is the app's own code but for five files,** which are all that reaches the Mac: `Surroundings`, `HelperProgram`, `LoginItem`, `Notifier` and `AppLog`. `TestCopy/` has a file of the same name for each. `TestCopyTests` fails when another file of `App/` names the real folders, settings, launchd, notifications, log, network or another program. Two hooks in `Surroundings` are for the copy: `started`, so that it can have everything read again, and `marked`, for the "TEST" beside the icon.
+- **The app has nothing of it.** The target `ResticBar` doesn't depend on `ResticBarTest`, and no switch turns one into the other.
+- **The helper's commands run in the copy's own process,** by the same code of the core, with the real restic over a throwaway repository. A start by "launchd" is a `BackupRun` in a thread. `HelperProgram` there needs a line for every command that the app starts: one that it doesn't know is a failed check.
+- **What it refuses** (`Refusal`). It ends with exit code 5, before it has read or written anything, when its identifier isn't a test copy's, or its home folder or its repository isn't inside `/private/tmp/resticbar-test`, with links followed. A repository's address that is typed into its settings and isn't in its own folder is refused before restic is started, and so are folders outside its made-up home.
+- **Everything is in `/private/tmp/resticbar-test`,** with a folder for each working folder and in it one for each run: a home folder, two repositories, restic's cache, and the app that runs, which is a clone of the built one, so that a build takes nothing away from an open copy. `make-home.sh` makes the home folder and its backups, with times that count back from now. That of an open copy is made once a day, and each `open` starts from a clone of it in the same place. A repository only works where it was made, since its backups carry the home folder's full path, and two runs in one home folder would disturb each other's restore.
+- **Its preferences are in `~/Library/Preferences`,** where macOS keeps them for any home folder that a program names. The script deletes them, and the file itself, since `defaults delete` leaves an empty one. It waits with that while an installed ResticBar backs up: restic fails a run in which a file vanishes.
+- **A state** (`MadeUpState`) is made through the files, the settings and the stand-ins that the app reads, so what shows is the app's own. It says by the identifiers of the menu's lines what has to show, so a change of wording doesn't touch it. The trial also compares the lines of the real menu with those before: a state that changes nothing there has to say that it shows in Settings (`showsInSettings`), and a click on it opens the window at that place.
+- **The trial's parts** are processes of their own, each with a home folder of its own: the states, and that "Back Up Now" ends in each as the state says; a whole backup, a cancelled one and a pause; a restore that ends, one that is stopped and resumed, and one that is dismissed; changes in Settings, and the refusals; every window, opened by a click in the menu, closed, and opened again after something has changed meanwhile, Settings in a part of its own; the pictures, which also write the menus as text. A bug that is found by hand in a window gets a check in one of them, and that check is seen to fail on the code that has the bug. Its windows stand to the right of every screen and never take the keyboard (`OffScreen`), and it fails if macOS's list of windows has one of them on a screen.
+
+**What it can't show:** a backup that the clock starts, a notification, a message on the phone, and opening at login; the helper as a program of its own, its signals, its signature and the real keychain; Full Disk Access; an install. Copy uses the real clipboard, and "Open System Settings…" opens the real ones.
 
 ## Not run yet
 
