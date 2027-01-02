@@ -10,7 +10,9 @@ public enum Symbols {
     /// Beside a password: shows it, or hides it again.
     public static let show = "eye"
     public static let hide = "eye.slash"
-    /// The window with the backups: its toolbar's buttons. "Show in Finder" is the folder.
+    /// "Exclude", in the toolbar of the window with the files that couldn't be read.
+    public static let exclude = "minus.circle"
+    /// The window with the backups: its toolbar's buttons. "Show in Finder" is the folder, here and wherever else it is.
     public static let folder = "folder"
     public static let back = "chevron.left"
     public static let forward = "chevron.right"
@@ -24,5 +26,5 @@ public enum Symbols {
     public static let finish = "arrow.clockwise"
     /// A calendar's page with the day of the month on it, for a day in the sidebar: 1 to 31. Any other day gets the plain page.
     public static func calendar(day: Int) -> String { (1...31).contains(day) ? "\(day).calendar" : "calendar" }
-    public static let all = [warning, information, good, general, backups, notifications, show, hide, folder, back, forward, restore, dismiss, stop, stopInACircle, finish] + (0...31).map { calendar(day: $0) }
+    public static let all = [warning, information, good, general, backups, notifications, show, hide, exclude, folder, back, forward, restore, dismiss, stop, stopInACircle, finish] + (0...31).map { calendar(day: $0) }
 }

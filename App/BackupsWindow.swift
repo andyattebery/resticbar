@@ -170,7 +170,7 @@ private struct BackupsDetail: View {
     }
 }
 
-/// The lines above the table, each with the sign and title that Details has. What was read stays on screen below them.
+/// The lines above the table, each with a sign and a title. What was read stays on screen below them.
 private struct Notices: View {
     @ObservedObject var model: BackupsModel
 
@@ -337,7 +337,7 @@ struct AsHighAsThereIsRoom<Content: View>: View {
 /// keeps macOS from opening its windows again at a start.
 /// It also says when the window becomes the key window and when it stops being it: the menu commands are for it alone. And it keeps the
 /// search field's text readable when the Mac turns dark or light.
-private struct WindowFrame: NSViewRepresentable {
+struct WindowFrame: NSViewRepresentable {
     let name: String
     let onKey: (Bool) -> Void
 

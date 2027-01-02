@@ -5,22 +5,22 @@ import ResticBarCore
 /// What the menu shows, kept up to date. It reads; the helper writes.
 final class StatusModel: ObservableObject {
     @Published private(set) var menu = MenuState.starting
-    /// The line of the menu that the window "Details" is about, by its identifier.
-    @Published var detailID: String?
     /// Whether everything has been read once. Before that nothing is known.
     @Published private(set) var hasRead = false
-    /// The window "Details" is to be opened: a notification was clicked. The icon's view does it.
-    @Published var wantsDetails = false
-    /// The window "Backups" is to be opened: the app was opened while it runs. The icon's view does it.
-    @Published var wantsBackups = false
+    /// What was clicked, and is to be opened: a line of the menu, a notification, or the app itself while it runs. The icon's view does it.
+    @Published var wants: MenuState.Click?
     /// The owner switched the app off in System Settings' list of what opens at login.
     @Published private(set) var loginSwitchedOff = false
     let settings = SettingsModel()
     /// The window with the backups, and the one restore that can run. It is here so that a restore goes on when the window is closed.
     let backups = BackupsModel()
+    /// The window with the files that couldn't be read.
+    let files = FilesModel()
     /// Which of that window's menu commands can be chosen. It is here because the app's scenes, and the menus with them, are
     /// drawn anew only when this model changes.
     @Published private(set) var backupsMenu = BackupsFlow.Menu()
+    /// The same for the window with the files that couldn't be read.
+    @Published private(set) var filesMenu = FilesModel.Can()
 
     private let locations = Surroundings.locations
     private let launchctl = Surroundings.launchctl
@@ -50,8 +50,8 @@ final class StatusModel: ObservableObject {
     /// Which sets are overdue, by the time the Mac has been awake.
     private var overdueWatch = OverdueWatch()
     private var scheduleWatch = ScheduleWatch()
-    /// A notification was clicked before everything had been read: a set, and whether it was about an overdue backup.
-    private var waitingClick: (set: String, overdue: Bool)?
+    /// A notification was clicked before everything had been read.
+    private var waitingClick: Notifier.Click?
     /// A full read is waiting for its turn on `work`: the timer adds no second one behind it.
     private var readQueued = false
 
@@ -62,9 +62,12 @@ final class StatusModel: ObservableObject {
         notifier.start { [weak self] in self?.refreshAll() }
         settings.onSaved = { [weak self] in self?.refreshAll() }
         AppDelegate.backups = backups
-        AppDelegate.openBackups = { [weak self] in self?.wantsBackups = true }
+        AppDelegate.openBackups = { [weak self] in self?.wants = .backups }
         backups.onMenuChanged = { [weak self] menu in
             if self?.backupsMenu != menu { self?.backupsMenu = menu }
+        }
+        files.onMenuChanged = { [weak self] can in
+            if self?.filesMenu != can { self?.filesMenu = can }
         }
         // The menu has a restore's line, which changes with every line of the helper.
         backups.onRestoreChanged = { [weak self] in
@@ -156,6 +159,8 @@ final class StatusModel: ObservableObject {
             self.behind = shown.behind
             let found = self.overdueWatch.look(shown, now: now, timeZone: .current, uptime: Surroundings.uptime())
             shown.late = found.late
+            // Before the menu, whose line can be clicked as soon as it is there.
+            self.files.take(shown, everythingRead: everythingRead)
             let menu = MenuState.make(shown, now: now, calendar: .current, locale: .autoupdatingCurrent)
             if menu != self.menu {
                 self.menu = menu
@@ -168,7 +173,7 @@ final class StatusModel: ObservableObject {
             if everythingRead, self.settings.state != nil { self.settings.read() }
             if everythingRead, !self.hasRead {
                 self.hasRead = true
-                if let click = self.waitingClick { self.detailID = menu.detailID(set: click.set, overdue: click.overdue) }
+                if let click = self.waitingClick { self.clicked(click) }
                 self.waitingClick = nil
             }
             self.notifier.showNew(store: self.store)
@@ -180,21 +185,15 @@ final class StatusModel: ObservableObject {
         }
     }
 
-    /// A notification was clicked: the window "Details" shows what it was about, as things are now. One of an older
-    /// version carries no set; its message says it. Without either there is nothing to show. Main thread only.
+    /// A notification was clicked: what it was about opens, as things are now. One of an older version carries no set; its message
+    /// says it. Without either there is nothing to show. Main thread only.
     private func clicked(_ click: Notifier.Click) {
-        if let detail = click.detail {
-            detailID = detail
-            wantsDetails = true
-            return
+        guard hasRead else { return waitingClick = click }
+        if let problem = click.problem {
+            wants = menu.click(problem: problem)
+        } else if let set = click.set ?? OwnerMessages(store: store).message(ofNotification: click.identifier)?.set {
+            wants = menu.click(set: set, overdue: click.overdue)
         }
-        guard let set = click.set ?? OwnerMessages(store: store).message(ofNotification: click.identifier)?.set else { return }
-        if hasRead {
-            detailID = menu.detailID(set: set, overdue: click.overdue)
-        } else {
-            waitingClick = (set, click.overdue)
-        }
-        wantsDetails = true
     }
 
     /// Watches the state folder: the helper renames each new file into it. The folder may not be there

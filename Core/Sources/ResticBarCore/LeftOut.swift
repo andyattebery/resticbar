@@ -43,9 +43,18 @@ public enum LeftOut {
         return String(cString: buffer).split(separator: "/").last.map(String.init)
     }
 
-    /// A file or folder that was chosen: a pattern that means it and what is in it, and nothing else.
+    /// A file or folder that was chosen: a pattern that means it and what is in it, and nothing else. Two kinds of names need more than
+    /// that, since restic cuts space off a line's ends: a space at the end is put in brackets, and "?", which is any one character, stands
+    /// for a line break, as in the name of the file that holds a folder's own icon.
     public static func line(chosen path: String) -> String {
-        ResticCommand.literalPattern(path).replacingOccurrences(of: "$", with: "$$")
+        let line = ResticCommand.literalPattern(path).replacingOccurrences(of: "$", with: "$$")
+        var scalars = String.UnicodeScalarView()
+        for scalar in line.unicodeScalars { scalars.append(CharacterSet.newlines.contains(scalar) ? "?" : scalar) }
+        if let last = scalars.last, CharacterSet.whitespaces.contains(last) {
+            scalars.removeLast()
+            scalars.append(contentsOf: ["[", last, "]"])
+        }
+        return String(scalars)
     }
 
     // MARK: - what can't be in a list
@@ -82,6 +91,24 @@ public enum LeftOut {
     /// Whether restic leaves this file or folder out for this line, itself or with a folder above it.
     static func matches(_ line: String, path: String) -> Bool {
         Pattern(line).matches(path)
+    }
+
+    /// The entries of a backup's lists, each read once, to ask of many files whether the backup leaves them out.
+    struct Entries {
+        private var leavingOut: [Pattern] = [], puttingBack: [Pattern] = []
+
+        init(_ lines: [String]) {
+            for line in lines {
+                if line.hasPrefix("!") { puttingBack.append(Pattern(String(line.dropFirst()))) } else { leavingOut.append(Pattern(line)) }
+            }
+        }
+
+        /// A file that a line with "!" names isn't counted, whatever the others say: whether restic puts it back goes by the line's place
+        /// and by the folders above the file.
+        func cover(_ path: String) -> Bool {
+            let names = Pattern.names(of: path)
+            return leavingOut.contains { $0.matches(names) } && !puttingBack.contains { $0.matches(names) }
+        }
     }
 
     // MARK: - changing a list
@@ -148,7 +175,7 @@ struct Pattern {
     init(_ line: String) {
         let text = line.replacingOccurrences(of: "$$", with: "$")
         var parts: [Part] = text.hasPrefix("/") ? [.root] : []
-        for name in Pattern.cleaned(text) { parts.append(name == "**" ? .any : Pattern.tokens(name).map(Part.name) ?? .invalid) }
+        for name in Pattern.names(of: text) { parts.append(name == "**" ? .any : Pattern.tokens(name).map(Part.name) ?? .invalid) }
         self.parts = parts
     }
 
@@ -181,7 +208,7 @@ struct Pattern {
     }
 
     /// The names of a path, without empty ones and ".", and with ".." resolved, as Go's filepath.Clean does.
-    private static func cleaned(_ text: String) -> [String] {
+    static func names(of text: String) -> [String] {
         var names: [String] = []
         for name in text.components(separatedBy: "/") where !name.isEmpty && name != "." {
             if name == "..", let last = names.last, last != ".." {
@@ -237,9 +264,12 @@ struct Pattern {
     }
 
     /// Whether the path, or a folder on it, is meant.
-    func matches(_ path: String) -> Bool {
+    func matches(_ path: String) -> Bool { matches(Pattern.names(of: path)) }
+
+    /// The same for a path that was taken apart already.
+    func matches(_ names: [String]) -> Bool {
         guard isValid, !parts.isEmpty else { return false }
-        return Pattern.match(parts, Pattern.cleaned(path)[...], rooted: isRooted)
+        return Pattern.match(parts, names[...], rooted: isRooted)
     }
 
     private static func match(_ parts: [Part], _ names: ArraySlice<String>, rooted: Bool) -> Bool {

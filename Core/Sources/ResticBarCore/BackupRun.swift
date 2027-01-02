@@ -158,6 +158,7 @@ public final class BackupRun {
         // On mains power until the run ends, the ping included.
         var awake = false
         defer { if awake { environment.keepAwake.end() } }
+        var refusal: SecretsMissing?
         // The repository's address and password. Only now: a run can wait for hours for its turn.
         var access: RepositoryAccess?
 
@@ -169,6 +170,7 @@ public final class BackupRun {
             } else {
                 outcome = .keychainRefused
                 message = missing.message
+                refusal = missing
             }
         case .success(let read):
             access = read
@@ -210,10 +212,10 @@ public final class BackupRun {
                 }
             case .signal(let signal):
                 outcome = .failed
-                message = "restic was terminated by signal \(signal)"
+                message = "restic was terminated by signal \(signal)."
             case .notStarted(let why):
                 outcome = .failed
-                message = "restic could not be started: \(why)"
+                message = "restic could not be started: \(why)."
             }
             // A stop that was asked for is a cancel, whatever restic's last word was. A backup that had
             // already ended well stays what it is.
@@ -229,7 +231,7 @@ public final class BackupRun {
         if outcome == .ok, applesOwn.count > 0 { firstLine = "\(applesOwn.count) of Apple's own files couldn't be read" }
         log.write(set: setName, "ended: \(outcome.rawValue)" + (firstLine.isEmpty ? "" : ", \(firstLine)"))
         let result = finish(started: started, outcome: outcome, resticExitCode: exitCode, message: message,
-                            unreadable: unreadable, applesOwn: applesOwn, stored: summary)
+                            unreadable: unreadable, applesOwn: applesOwn, stored: summary, keychain: refusal)
         runLock.unlock()
 
         // Whether the result is news for the owner, and for the phone.
@@ -424,12 +426,12 @@ public final class BackupRun {
     private func finish(started: Date, outcome: Outcome, resticExitCode: Int32?, message: String,
                         unreadable: LastResult.Unreadable = LastResult.Unreadable(count: 0, items: []),
                         applesOwn: LastResult.Unreadable = LastResult.Unreadable(count: 0, items: []),
-                        stored: ResticSummary? = nil) -> LastResult {
+                        stored: ResticSummary? = nil, keychain: SecretsMissing? = nil) -> LastResult {
         let ended = environment.clock()
         let before = store.read(LastResult.self, from: store.lastFile(set: setName))
         let result = LastResult(set: setName, started: started, ended: ended, outcome: outcome,
                                 resticExitCode: resticExitCode, message: message, unreadable: unreadable,
-                                applesOwn: applesOwn, stored: stored, lastOk: outcome == .ok ? ended : before?.lastOk)
+                                applesOwn: applesOwn, stored: stored, lastOk: outcome == .ok ? ended : before?.lastOk, keychain: keychain)
         do {
             try store.write(result, to: store.lastFile(set: setName))
         } catch {

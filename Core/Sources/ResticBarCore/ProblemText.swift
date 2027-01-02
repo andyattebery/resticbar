@@ -39,12 +39,50 @@ public enum ProblemText {
             let first = problems.first.map(String.init) ?? "they can’t be read"
             return "Settings error: \(first)" + (problems.count > 1 ? " (and \(problems.count - 1) more)" : "")
         case .failed, .ok, .cancelled, .interrupted:
+            if let unreachable = unreachable(result.message) { return unreachable }
             if let first = result.message.split(separator: "\n", omittingEmptySubsequences: true).first {
                 return String(first.prefix(maxMessageLength))
             }
-            if let code = result.resticExitCode { return "restic exited with code \(code)." }
-            return "restic couldn’t be started."
+            return withoutWords(result)
         }
+    }
+
+    /// Why a backup failed, in one sentence: the text of the alert behind the menu's line. What to do about it is the alert's button, and
+    /// since when it fails is for the menu. The window with the files says it of those, and the settings window of wrong settings.
+    public static func reason(for result: LastResult) -> String {
+        switch result.outcome {
+        case .locked: return "The repository is locked."
+        case .wrongPassword: return "The repository password is incorrect."
+        case .noRepository: return "The repository can’t be found."
+        case .noFullDiskAccess: return "ResticBar needs Full Disk Access."
+        case .keychainRefused: return result.keychain?.reason ?? result.message
+        case .noFiles: return result.message
+        case .unreadable, .badSettings: return message(for: result)
+        case .failed, .ok, .cancelled, .interrupted:
+            if let unreachable = unreachable(result.message) { return unreachable }
+            let words = result.message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.isEmpty { return withoutWords(result) }
+            return words.count > maxReasonLength ? words.prefix(maxReasonLength) + "…" : words
+        }
+    }
+
+    /// restic's words can be a screen long. The log has all of them.
+    static let maxReasonLength = 600
+
+    /// A failure of restic's that it said nothing about.
+    private static func withoutWords(_ result: LastResult) -> String {
+        result.resticExitCode.map { "restic exited with code \($0)." } ?? "restic couldn’t be started."
+    }
+
+    /// Why the server wasn't reached, in the words that a failed ping has too. nil for any other failure, as of a server that answered
+    /// something else. `dial tcp` is what Go's network library, which restic uses, says of a connection that couldn't be opened, and the
+    /// reason stands at the end of that line.
+    private static func unreachable(_ message: String) -> String? {
+        guard let line = message.split(separator: "\n", omittingEmptySubsequences: true).first, line.contains("dial tcp"),
+              let colon = line.range(of: ": ", options: .backwards), colon.upperBound < line.endIndex else { return nil }
+        let reason = String(line[colon.upperBound...])
+        let known = ["no such host": "server not found", "i/o timeout": "timed out", "operation timed out": "timed out", "network is unreachable": "no network connection"]
+        return "The repository can’t be reached: \(known[reason] ?? reason)."
     }
 
     /// A reason as a sentence of its own, as an alert has it: "Another restore is in progress."
@@ -61,28 +99,18 @@ public enum ProblemText {
     /// How many of Apple's own files macOS kept closed, as the settings window has it beside "Skipped".
     public static func applesOwnCount(_ count: Int) -> String { count == 1 ? "1 protected macOS file" : "\(count.formatted()) protected macOS files" }
 
-    /// The title of the window "Details" about them.
+    /// The title of the sheet with them.
     public static func applesOwnLine(count: Int) -> String {
         applesOwnCount(count) + " skipped"
     }
 
-    /// What that window says above the files. `ended` is when the run ended, in the menu's words.
-    public static func applesOwnDetail(ended: String) -> String {
-        "macOS lets no other app open these files, or none while the Mac is locked. "
-            + "They were skipped in the backup of \(ended), which isn’t counted as a failure."
-    }
-
-    /// Why an item couldn't be read: restic's words, and the item's class when it is one that closes a file.
-    public static func reason(for item: LastResult.UnreadableItem) -> String {
-        item.message + (ProtectedFiles.words(forClass: item.protectionClass).map { " · " + $0 } ?? "")
-    }
-
-    /// The same where the file's path stands beside it: restic's words from behind the path on.
-    public static func reasonBesideTheFile(for item: LastResult.UnreadableItem) -> String {
-        guard let path = item.message.range(of: item.item + ": ", options: .backwards), path.upperBound < item.message.endIndex else { return reason(for: item) }
-        var short = item
-        short.message = String(item.message[path.upperBound...])
-        return reason(for: short)
+    /// Why a file couldn't be read, beside its name: restic's words from behind the path on. For one that macOS keeps closed they say
+    /// little, and its class says why.
+    static func reason(for item: LastResult.UnreadableItem) -> String {
+        var words = item.message
+        if let path = words.range(of: item.item + ": ", options: .backwards), path.upperBound < words.endIndex { words = String(words[path.upperBound...]) }
+        if words == "operation not permitted", let closed = ProtectedFiles.words(forClass: item.protectionClass) { return closed }
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     /// The text of a message about a failed run for the phone. It leaves this Mac for another company's
@@ -105,6 +133,8 @@ public enum ProblemText {
         }
     }
 
+    /// The alert's title for a failure.
+    public static func alertTitle(_ title: String) -> String { "“\(title)” couldn’t be backed up." }
     public static func failureTitle(_ title: String) -> String { "Backup failed: \(title)" }
     public static func goodAgainTitle(_ title: String) -> String { "Backup succeeded: \(title)" }
 
@@ -118,17 +148,18 @@ public enum ProblemText {
     public static let overdueLine = "backup overdue"
     public static func overdueTitle(_ title: String) -> String { "Backup overdue: \(title)" }
 
-    /// When the last run ended and when the next one was due, in the menu's words: "yesterday 3:00 PM".
-    public static func overdueText(_ backup: LateBackup, now: Date, calendar: Calendar, locale: Locale) -> String {
-        overdueText(backup) { TimeText.time($0, now: now, calendar: calendar, locale: locale) }
+    public static func overdueAlertTitle(_ title: String) -> String { "The backup of “\(title)” is overdue." }
+
+    /// The alert's text: when it was due, and what more there is to know of the last attempt.
+    public static func overdueReason(_ backup: LateBackup, now: Date, calendar: Calendar, locale: Locale) -> String {
+        "It was due \(TimeText.time(backup.scheduled, now: now, calendar: calendar, locale: locale))."
+            + (backup.lastOutcome == .interrupted ? " The last attempt was interrupted." : backup.lastEnded == nil ? " No backup has finished yet." : "")
     }
 
-    /// The same for a notification. It stands until somebody reads it, so its dates are whole.
+    /// A notification's text: when the last run ended, and when the next one was due. It stands until somebody reads it, so its dates are
+    /// whole.
     public static func overdueMessage(_ backup: LateBackup, calendar: Calendar, locale: Locale) -> String {
-        overdueText(backup) { TimeText.full($0, calendar: calendar, locale: locale) }
-    }
-
-    private static func overdueText(_ backup: LateBackup, time: (Date) -> String) -> String {
+        func time(_ date: Date) -> String { TimeText.full(date, calendar: calendar, locale: locale) }
         let due = time(backup.scheduled)
         if backup.lastOutcome == .interrupted { return "The last attempt was interrupted. The next was due \(due)." }
         if backup.lastOutcome == .badSettings { return "The last attempt failed with a settings error. The next was due \(due)." }

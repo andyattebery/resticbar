@@ -45,6 +45,9 @@ final class Trial {
         case "settings": await settings()
         case "settings-window": await settingsWindow()
         case "other-windows": await otherWindows()
+        case "alerts": await alerts()
+        case "alert-clicks": await alertClicks()
+        case "files-window": await filesWindow()
         case "pictures-backups": await picturesOfBackups()
         case "pictures-others": await picturesOfTheOthers()
         default: check(false, "there is no part “\(part)”")
@@ -117,12 +120,31 @@ final class Trial {
     func state(_ title: String) -> MadeUpState { MadeUpState.all.first { $0.title == title }! }
 
     private func says(_ menu: MenuState) -> String {
-        ([menu.icon.rawValue] + menu.problems.map { "⚠ \($0.text) (\(([$0.detail.title, $0.detail.text] + $0.detail.list).joined(separator: " / ").prefix(140)))" } + [menu.headline].compactMap { $0 } + menu.setLines.map(\.text) + [menu.restoreLine?.title].compactMap { $0 } + menu.notes
-            + menu.applesOwnLines.map(\.text) + menu.failedPings.sorted { $0.key < $1.key }.map(\.value)).joined(separator: " | ")
+        var said: [String?] = [menu.icon.rawValue] + menu.problems.map { "⚠ \($0.text) (\(opens($0.click)))" }
+        said += [wrongSettings, menu.headline] + menu.setLines.map(\.text)
+        said += [menu.restoreLine?.title] + menu.notes + menu.applesOwnLines.map(\.text)
+        said += menu.failedPings.sorted { $0.key < $1.key }.map(\.value)
+        return said.compactMap { $0 }.joined(separator: " | ")
     }
 
-    private func hasEnded(_ set: String, since: Date) -> Bool { last(set).map { $0.started > since.addingTimeInterval(-1) } ?? false }
-    private func last(_ set: String = "home") -> LastResult? { mac.store.read(LastResult.self, from: mac.store.lastFile(set: set)) }
+    private func opens(_ click: MenuState.Click) -> String {
+        switch click {
+        case .alert(let alert): return "\(alert.title) \(alert.text) [\(alert.step?.title ?? "OK")]"
+        case .files(let set): return "the files of \(set), \(mac.store.read(AlertsState.self, from: mac.store.alertsFile)?.sets[set]?.result.unreadable.count ?? 0)"
+        case .settings(let place): return "Settings at \(place)"
+        case .systemSettings(let page): return "System Settings at \(page)"
+        case .backups: return "the window Backups"
+        }
+    }
+
+    /// What the settings window says in the place of its panes.
+    private var wrongSettings: String? {
+        guard case .wrong(let wrong) = SettingsEditor(locations: mac.locations).state() else { return nil }
+        return ([wrong.title] + wrong.rows + [wrong.advice ?? ""]).joined(separator: " / ")
+    }
+
+    func hasEnded(_ set: String, since: Date) -> Bool { last(set).map { $0.started > since.addingTimeInterval(-1) } ?? false }
+    func last(_ set: String = "home") -> LastResult? { mac.store.read(LastResult.self, from: mac.store.lastFile(set: set)) }
 
     // MARK: - the parts
 
@@ -134,6 +156,11 @@ final class Trial {
             if state.title != MadeUpState.normal.title, state.showsInSettings.isEmpty {
                 let lines = iconMenu?.allLines ?? []
                 check(lines != usual, "\(state.title) can be seen in the menu: \(lines.filter { !usual.contains($0) })")
+            }
+            // What a window lists can be shown in Finder, and has a size when it is excluded.
+            if let named = last().map({ $0.unreadable.items + $0.applesOwn.items }), !named.isEmpty {
+                let gone = named.map(\.item).filter { !FileManager.default.fileExists(atPath: $0) }
+                check(gone.isEmpty, "\(state.title): the \(named.count) files that it names are there\(gone.isEmpty ? "" : ", but for \(gone.count), such as \(gone[0])")")
             }
             // Two states that look alike: one of them doesn't do its work.
             let menu = says(status.menu)
@@ -158,13 +185,14 @@ final class Trial {
             menu.performActionForItem(at: menu.indexOfItem(withTitle: state.title))
             await untilSettingsIsOpen()
             await until(12, "the state \(state.title)") { state.shows(self.status.menu) }
-            func areRead(_ words: [String]) -> Bool { state.showsInSettings.allSatisfy { text in words.contains { $0.contains(text) } } }
+            func areRead(_ words: [String]) -> Bool { state.showsInSettings.allSatisfy { OffScreen.finds($0, in: words) } }
             var words: [String] = []
             await until(10, "the words of \(state.title) in Settings") {
                 words = self.settingsScene.map { OffScreen.words(in: $0) } ?? []
                 return areRead(words)
             }
             check(areRead(words), "\(state.title) can be seen in Settings: \(words)")
+            OffScreen.front = settingsScene
             await picture("settings-" + state.title.lowercased().replacingOccurrences(of: " ", with: "-"))
             settingsScene?.performClose(nil)
         }

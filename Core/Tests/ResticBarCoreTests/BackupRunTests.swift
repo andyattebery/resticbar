@@ -328,8 +328,21 @@ final class BackupRunTests: XCTestCase {
         XCTAssertEqual(makeRun().run(), 1)
         let result = try XCTUnwrap(last())
         XCTAssertEqual(result.outcome, .failed)
-        XCTAssertEqual(result.message, "restic was terminated by signal 9")
+        XCTAssertEqual(result.message, "restic was terminated by signal 9.")
         XCTAssertNil(result.resticExitCode)
+    }
+
+    /// As restic 0.20.0 printed it for a folder that can't be listed: once from the estimate, and once from the backup.
+    func testAFolderThatCanNotBeListedCountsOnce() throws {
+        let folder = home.dataFolder.path + "/closed"
+        func line(_ during: String) -> String {
+            #"{"message_type":"error","error":{"message":"openfile for readdirnames failed: open \#(folder): permission denied"},"during":"\#(during)","item":"\#(folder)"}"#
+        }
+        try resticCouldNotRead([line("scan"), line("archival")])
+        XCTAssertEqual(makeRun().run(), 3)
+        XCTAssertEqual(last()?.unreadable.count, 1)
+        XCTAssertEqual(last()?.unreadable.items.map { $0.item }, [folder])
+        XCTAssertEqual(messages().first?.text, "1 file couldn’t be read. Everything else was backed up.")
     }
 
     func testNoFullDiskAccess() throws {
@@ -374,15 +387,15 @@ final class BackupRunTests: XCTestCase {
 
     /// Each way the keychain can fail to give the address or the password: restic isn't started at all, and the owner is told why.
     func testAKeychainThatDoesNotGiveTheRepositorysSecrets() throws {
-        let cases: [(name: String, change: (FakeSecrets) -> Void, words: String)] = [
-            ("missing", { $0[.password] = nil }, "The repository password can’t be found in the keychain. Enter it in ResticBar’s settings."),
-            ("no address", { $0[.repository] = nil }, "The repository address can’t be found in the keychain. Enter it in ResticBar’s settings."),
-            ("locked", { $0.isLocked = true }, "The keychain is locked. Unlock it in Keychain Access, or log out and back in."),
+        let cases: [(name: String, change: (FakeSecrets) -> Void, words: String, why: SecretsMissing)] = [
+            ("missing", { $0[.password] = nil }, "The repository password can’t be found in the keychain. Enter it in ResticBar’s settings.", SecretsMissing(secret: .password, why: .missing)),
+            ("no address", { $0[.repository] = nil }, "The repository address can’t be found in the keychain. Enter it in ResticBar’s settings.", SecretsMissing(secret: .repository, why: .missing)),
+            ("locked", { $0.isLocked = true }, "The keychain is locked. Unlock it in Keychain Access, or log out and back in.", SecretsMissing(secret: .repository, why: .locked)),
             ("another build", { $0.build = 2 }, "ResticBar can’t access the repository address in the keychain (error -25293). Run the installer again, "
-                + "or enter it in ResticBar’s settings."),
-            ("no answer", { $0.silent = [.password] }, "The keychain didn’t respond within 20 seconds."),
+                + "or enter it in ResticBar’s settings.", SecretsMissing(secret: .repository, why: .refused(-25293))),
+            ("no answer", { $0.silent = [.password] }, "The keychain didn’t respond within 20 seconds.", SecretsMissing(secret: .password, why: .noAnswer)),
         ]
-        for (name, change, words) in cases {
+        for (name, change, words, why) in cases {
             home.remove()
             home = try TestHome()
             try goodBackup()
@@ -391,6 +404,9 @@ final class BackupRunTests: XCTestCase {
             let result = try XCTUnwrap(last(), name)
             XCTAssertEqual(result.outcome, .keychainRefused, name)
             XCTAssertEqual(result.message, words, name)
+            // For the alert behind the menu's line, in the record that the menu reads too.
+            XCTAssertEqual(result.keychain, why, name)
+            XCTAssertEqual(alerts()?.sets["home"]?.result.keychain, why, name)
             XCTAssertNil(result.resticExitCode, name)
             XCTAssertTrue(home.calls().isEmpty, name)
             XCTAssertNil(repository(), name)
@@ -901,11 +917,13 @@ final class BackupRunTests: XCTestCase {
         try home.fake("backup.exit", "1")
         try web.answer("POST", pushover, fixture: "pushover-sent")
         XCTAssertEqual(makeRun().run(), 1)
+        XCTAssertNil(last()?.keychain)
         let sent = FakeWeb.fields(try XCTUnwrap(web.requests.first))
         XCTAssertEqual(sent["title"], "Backup failed: Home")
         XCTAssertEqual(sent["message"], "The backup failed. See ResticBar on your Mac for details.")
-        // The Mac's own message has them, with the address restic printed.
-        XCTAssertTrue(messages().first?.text.contains("config") ?? false)
+        // The Mac's own message says why, in plain words. The log has restic's.
+        XCTAssertEqual(messages().first?.text, "The repository can’t be reached: connection refused.")
+        XCTAssertTrue(home.log().contains("dial tcp 127.0.0.1:9: connect: connection refused"))
         let body = String(decoding: try XCTUnwrap(web.requests.first?.body), as: UTF8.self)
         for part in ["config", "dial", "127.0.0.1", "http"] {
             XCTAssertFalse(body.contains(part), part)

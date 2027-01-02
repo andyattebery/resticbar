@@ -10,12 +10,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         var identifier: String
         var set: String?
         var overdue: Bool
-        var detail: String?
+        var problem: String?
     }
 
     private static let setKey = "set"
     private static let overdueKey = "overdue"
-    private static let detailKey = "detail"
+    /// What it is called in the notifications that 0.7.0 left behind.
+    private static let problemKey = "detail"
 
     /// Called on the main thread when the owner clicks a notification.
     var onClick: ((Click) -> Void)?
@@ -80,17 +81,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Says that the pause script failed, which the menu bar item had run. Main thread only.
     func showPauseScriptFailed(text: String) {
-        show("resticbar-pause-script", title: MenuState.pauseScriptText, text: text, detail: MenuState.pauseScriptID, saying: "pause script")
+        show("resticbar-pause-script", title: MenuState.pauseScriptText, text: text, problem: MenuState.pauseScriptID, saying: "pause script")
     }
 
-    private func show(_ identifier: String, title: String, text: String, set: String? = nil, overdue: Bool = false, detail: String? = nil, saying what: String) {
+    private func show(_ identifier: String, title: String, text: String, set: String? = nil, overdue: Bool = false, problem: String? = nil, saying what: String) {
         guard allowed == true else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = text
         content.sound = .default
         if let set { content.userInfo = [Notifier.setKey: set, Notifier.overdueKey: overdue] }
-        if let detail { content.userInfo[Notifier.detailKey] = detail }
+        if let problem { content.userInfo[Notifier.problemKey] = problem }
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
             AppLog.note(error.map { "\(what) not shown: \($0.localizedDescription)" } ?? "\(what) shown: \(title)")
         }
@@ -101,7 +102,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let request = response.notification.request, about = request.content.userInfo
         let click = Click(identifier: request.identifier, set: about[Notifier.setKey] as? String, overdue: about[Notifier.overdueKey] as? Bool ?? false,
-                          detail: about[Notifier.detailKey] as? String)
+                          problem: about[Notifier.problemKey] as? String)
         DispatchQueue.main.async {
             AppLog.note("notification clicked: \(click.identifier)")
             self.onClick?(click)

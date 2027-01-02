@@ -35,6 +35,88 @@ final class ProblemTextTests: XCTestCase {
         XCTAssertEqual(ProblemText.message(for: madeUpResult(outcome: .failed)), "restic couldn’t be started.")
     }
 
+    /// Why a backup failed, in one sentence, for the alert behind the menu's line: nothing of what the button does, and no times.
+    func testWhyABackupFailed() {
+        let rows: [(LastResult, String)] = [
+            (madeUpResult(outcome: .locked, message: "unable to create lock in backend", exitCode: 11), "The repository is locked."),
+            (madeUpResult(outcome: .wrongPassword, message: "Fatal: wrong password or no key found", exitCode: 12), "The repository password is incorrect."),
+            (madeUpResult(outcome: .noRepository, message: "Fatal: repository does not exist", exitCode: 10), "The repository can’t be found."),
+            (madeUpResult(outcome: .noFullDiskAccess), "ResticBar needs Full Disk Access."),
+            (madeUpResult(outcome: .noFiles, message: ProblemText.missingFolder("~/Projects")), "The folder “~/Projects” can’t be found."),
+            (madeUpResult(outcome: .noFiles, message: ProblemText.emptyBackup), "The backup contains no files: its folders are empty or everything in them is excluded."),
+            // Any other: restic's own words, all of its lines.
+            (madeUpResult(outcome: .failed, message: "Fatal: unable to save snapshot\nno space left on device\n", exitCode: 1), "Fatal: unable to save snapshot\nno space left on device"),
+            (madeUpResult(outcome: .failed, message: " \n", exitCode: 2), "restic exited with code 2."),
+            (madeUpResult(outcome: .failed), "restic couldn’t be started."),
+        ]
+        for (result, reason) in rows { XCTAssertEqual(ProblemText.reason(for: result), reason) }
+        XCTAssertEqual(ProblemText.alertTitle("Home"), "“Home” couldn’t be backed up.")
+    }
+
+    func testALongMessageOfResticsIsCutForTheAlert() {
+        func reason(_ count: Int) -> String { ProblemText.reason(for: madeUpResult(outcome: .failed, message: String(repeating: "x", count: count), exitCode: 1)) }
+        XCTAssertEqual(reason(600), String(repeating: "x", count: 600))
+        XCTAssertEqual(reason(700), String(repeating: "x", count: 600) + "…")
+    }
+
+    /// The run's own record says which way, so the alert needs no advice of its own beside its button.
+    func testWhyTheKeychainRefused() {
+        let rows: [(SecretsMissing, String)] = [
+            (SecretsMissing(secret: .password, why: .missing), "The repository password can’t be found in the keychain."),
+            (SecretsMissing(secret: .repository, why: .missing), "The repository address can’t be found in the keychain."),
+            (SecretsMissing(secret: .password, why: .refused(-25293)), "ResticBar can’t access the repository password in the keychain (error -25293)."),
+            (SecretsMissing(secret: .repository, why: .refused(-61)), "ResticBar can’t access the repository address in the keychain (error -61)."),
+            (SecretsMissing(secret: .password, why: .locked), "The keychain is locked. Unlock it in Keychain Access, or log out and back in."),
+            (SecretsMissing(secret: .password, why: .noAnswer), "The keychain didn’t respond within 20 seconds."),
+        ]
+        for (refusal, reason) in rows {
+            var result = madeUpResult(outcome: .keychainRefused, message: refusal.message)
+            result.keychain = refusal
+            XCTAssertEqual(ProblemText.reason(for: result), reason)
+            // The notification has no button, so it says what to do too.
+            XCTAssertTrue(ProblemText.message(for: result).hasPrefix(reason), reason)
+            XCTAssertTrue(ProblemText.message(for: result).hasSuffix(" Nothing was backed up."))
+            // A record from before 0.7.1 has the message alone.
+            result.keychain = nil
+            XCTAssertEqual(ProblemText.reason(for: result), refusal.message)
+        }
+    }
+
+    /// A server that isn't reached: why, in the words that a failed ping has. In the alert and in the notification alike.
+    func testAServerThatIsNotReached() throws {
+        let recorded = try fixtureLines("backup-unreachable.stderr").compactMap { line -> String? in
+            if case .exitError(_, let text) = ResticOutput.parse(line: line) { return text } else { return nil }
+        }
+        XCTAssertEqual(recorded.count, 1)
+        let head = "Fatal: unable to open config file: Head \"https://backup.example.com:8000/config\": "
+        let rows: [(String, String?)] = [
+            (recorded[0], "connection refused"),
+            (head + "dial tcp: lookup backup.example.com: no such host", "server not found"),
+            (head + "dial tcp: lookup backup.example.com on 192.0.2.1:53: no such host\nrest:https://backup.example.com:8000/", "server not found"),
+            (head + "dial tcp 192.0.2.10:8000: i/o timeout", "timed out"),
+            (head + "dial tcp 192.0.2.10:8000: connect: operation timed out", "timed out"),
+            (head + "dial tcp 192.0.2.10:8000: connect: network is unreachable", "no network connection"),
+            (head + "dial tcp 192.0.2.10:8000: connect: no route to host", "no route to host"),
+            // It was reached, and answered something else: restic's own words.
+            ("Fatal: unable to open config file: unexpected HTTP response (502): 502 Bad Gateway", nil),
+            (head + "tls: failed to verify certificate: x509: certificate signed by unknown authority", nil),
+            ("Fatal: it broke\nsecond line with dial tcp 192.0.2.10:8000: connection refused", nil),
+            ("", nil),
+        ]
+        for (message, why) in rows {
+            let result = madeUpResult(outcome: .failed, message: message, exitCode: 1)
+            guard let why else {
+                XCTAssertFalse(ProblemText.reason(for: result).contains("can’t be reached"), message)
+                XCTAssertFalse(ProblemText.message(for: result).contains("can’t be reached"), message)
+                continue
+            }
+            XCTAssertEqual(ProblemText.reason(for: result), "The repository can’t be reached: \(why).", message)
+            XCTAssertEqual(ProblemText.message(for: result), "The repository can’t be reached: \(why).", message)
+        }
+        // Another outcome with such words in its message is said as that outcome.
+        XCTAssertEqual(ProblemText.reason(for: madeUpResult(outcome: .locked, message: recorded[0])), "The repository is locked.")
+    }
+
     func testWrongSettings() {
         let one = madeUpResult(outcome: .badSettings, message: "unknown key in the settings: \"colour\"")
         XCTAssertEqual(ProblemText.message(for: one), "Settings error: unknown key in the settings: \"colour\"")
@@ -75,9 +157,6 @@ final class ProblemTextTests: XCTestCase {
         XCTAssertEqual(ProblemText.applesOwnCount(2), "2 protected macOS files")
         XCTAssertEqual(ProblemText.applesOwnLine(count: 1), "1 protected macOS file skipped")
         XCTAssertEqual(ProblemText.applesOwnLine(count: 2), "2 protected macOS files skipped")
-        XCTAssertEqual(ProblemText.applesOwnDetail(ended: "today at 3:00 PM"),
-                       "macOS lets no other app open these files, or none while the Mac is locked. "
-                       + "They were skipped in the backup of today at 3:00 PM, which isn’t counted as a failure.")
     }
 
     /// Apple's own files don't count, so a failure's message has nothing of them, for the Mac and for the phone.
@@ -87,31 +166,5 @@ final class ProblemTextTests: XCTestCase {
         XCTAssertEqual(ProblemText.line(for: result), "1 file couldn’t be read")
         XCTAssertEqual(ProblemText.message(for: result), "1 file couldn’t be read. Everything else was backed up.")
         XCTAssertEqual(ProblemText.phoneMessage(for: result), ProblemText.message(for: result))
-    }
-
-    /// The file stands beside its reason, so the reason leaves the path out.
-    func testTheReasonBesideTheFile() {
-        let file = "/data/alex/Music/a: b.wav"
-        let rows: [(String, Int?, String)] = [
-            ("open \(file): permission denied", 3, "permission denied"),
-            ("open \(file): operation not permitted", 6, "operation not permitted · Data Protection class 6: only for the app that created it"),
-            ("openfile for readdirnames failed: open \(file): operation not permitted", nil, "operation not permitted"),
-            ("can not obtain extended attribute x for \(file): no such file or directory", nil, "no such file or directory"),
-            // Words without the path, or that end with it, stay as they are.
-            ("incomplete metadata", nil, "incomplete metadata"),
-            ("can't read \(file)", nil, "can't read \(file)"),
-            ("open \(file): ", nil, "open \(file): "),
-        ]
-        for (message, fileClass, reason) in rows {
-            XCTAssertEqual(ProblemText.reasonBesideTheFile(for: LastResult.UnreadableItem(item: file, message: message, protectionClass: fileClass)), reason)
-        }
-    }
-
-    func testWhyAnItemCouldNotBeRead() {
-        let words = "open /private/tmp/x: operation not permitted"
-        XCTAssertEqual(ProblemText.reason(for: LastResult.UnreadableItem(item: "/private/tmp/x", message: words, protectionClass: 6)),
-                       words + " · Data Protection class 6: only for the app that created it")
-        XCTAssertEqual(ProblemText.reason(for: LastResult.UnreadableItem(item: "/private/tmp/x", message: words, protectionClass: 3)), words)
-        XCTAssertEqual(ProblemText.reason(for: LastResult.UnreadableItem(item: "/private/tmp/x", message: words)), words)
     }
 }

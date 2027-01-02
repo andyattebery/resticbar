@@ -48,6 +48,9 @@ public struct LastResult: Codable, Equatable {
     public var stored: ResticSummary?
     /// When the set last had a run that ended `ok`.
     public var lastOk: Date?
+    /// Which of the repository's two secrets the keychain didn't give, and why: after `keychain-refused` alone. nil then too for a record
+    /// of a version before 0.7.1, and for a reason that this version doesn't know.
+    public var keychain: SecretsMissing?
 }
 
 extension LastResult {
@@ -64,6 +67,7 @@ extension LastResult {
         applesOwn = try container.decodeIfPresent(Unreadable.self, forKey: .applesOwn) ?? Unreadable(count: 0, items: [])
         stored = try container.decodeIfPresent(ResticSummary.self, forKey: .stored)
         lastOk = try container.decodeIfPresent(Date.self, forKey: .lastOk)
+        keychain = try? container.decodeIfPresent(SecretsMissing.self, forKey: .keychain)
     }
 }
 

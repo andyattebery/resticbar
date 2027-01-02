@@ -31,15 +31,14 @@ struct ResticBarApp: App {
         .commands {
             AppCommands()
             BackupsCommands(model: model.backups, can: model.backupsMenu)
+            FilesCommands(model: model.files, can: model.filesMenu)
         }
 
         // These two are about something that was clicked. The Window menu would open them empty.
-        Window("Details", id: AppWindow.details.rawValue) {
-            DetailsWindow(model: model)
+        Window("Unreadable Files", id: AppWindow.files.rawValue) {
+            FilesWindow(model: model.files, settings: model.settings)
         }
-        // As big as what it shows: see `DetailsWindow`. Without the width a new window with a list would be 900 points wide.
-        .defaultSize(width: 620, height: 100)
-        .windowResizability(.contentSize)
+        .defaultSize(width: 720, height: 400)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .commandsRemoved()

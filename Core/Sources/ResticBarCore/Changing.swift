@@ -159,7 +159,7 @@ public enum Changing {
     public static func changes(locations: Locations, say: (String) -> Void) -> Int32 {
         let saved = locations.preferences.read(SettingsReader.keys)
         guard !saved.isEmpty else {
-            say("no settings found: run the installer")
+            say(SettingsReader.noSettings)
             return Outcome.exitBadSettings
         }
         let extra = locations.preferences.read(SettingsEditor.Extra.all)

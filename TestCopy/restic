@@ -11,7 +11,7 @@ fail() { # fail <exit code> <restic's words>
 case ${1:-} in
   backup|restore|snapshots|ls|find|dump)
     [ -e "$here/locked" ] && fail 11 "unable to create lock in backend: repository is already locked"
-    [ -e "$here/gone" ] && fail 1 "Fatal: unable to open repository at rest:http://192.0.2.10:8000/: connect: host is down" ;;
+    [ -e "$here/gone" ] && fail 1 "Fatal: unable to open config file: Head \\\"http://192.0.2.10:8000/config\\\": dial tcp 192.0.2.10:8000: connect: connection refused\\nrest:http://192.0.2.10:8000/" ;;
 esac
 case ${1:-} in
   backup) exec "$here/real-restic" "$@" --read-concurrency 1 --limit-upload 12000 ;;

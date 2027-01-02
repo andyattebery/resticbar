@@ -234,6 +234,7 @@ struct NewBackupSheet: View {
 
 // MARK: - what is excluded
 
+/// It opens from the pane "Backups", and with new entries from the window with the files that couldn't be read.
 struct LeftOutSheet: View {
     @ObservedObject var model: SettingsModel
     let set: SavedSettings.BackupSet
@@ -243,10 +244,11 @@ struct LeftOutSheet: View {
     @State private var isSaving = false
     @State private var refused: String?
 
-    init(model: SettingsModel, set: SavedSettings.BackupSet, values: SettingsValues) {
+    /// `adding` are new entries for the set's own list, in restic's form.
+    init(model: SettingsModel, set: SavedSettings.BackupSet, values: SettingsValues, adding: [String] = []) {
         self.model = model
         self.set = set
-        _draft = State(initialValue: LeftOutDraft(set: set.name, values: values, home: model.home, ownList: Surroundings.locations.listFile(forSet: set.name).path))
+        _draft = State(initialValue: LeftOutDraft(set: set.name, values: values, home: model.home, ownList: Surroundings.locations.listFile(forSet: set.name).path, adding: adding))
     }
 
     var body: some View {
@@ -255,7 +257,7 @@ struct LeftOutSheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(draft.lists) { list in
                     ExcludedList(title: draft.heading(of: list), list: list, folder: set.paths.first, problems: problems,
-                                 draft: $draft, refused: $refused, sizes: sizes)
+                                 draft: $draft, refused: $refused, sizes: sizes, selection: draft.added.intersection(draft.rows(in: list).map { $0.id }))
                 }
                 if let below { Text(below).fixedSize(horizontal: false, vertical: true) }
             }
@@ -295,7 +297,8 @@ private struct ExcludedList: View {
     @Binding var draft: LeftOutDraft
     @Binding var refused: String?
     @ObservedObject var sizes: SizeReader
-    @State private var selection: Set<Int> = []
+    /// At first the entries that the sheet was opened with.
+    @State var selection: Set<Int>
     @State private var picks = false
     @FocusState private var edited: Int?
     /// A new entry whose field isn't there yet.
@@ -336,7 +339,7 @@ private struct ExcludedList: View {
                 .onChange(of: sorting, initial: true) {
                     edited = nil
                     sort()
-                    show(selection.count == 1 ? selection.first : sorted.first, in: scroller)
+                    show(sorted.first(where: selection.contains) ?? sorted.first, in: scroller)
                 }
                 .onChange(of: sizes.sizes) { if order.column == .size, edited == nil { sort() } }
                 .onChange(of: edited) { old, new in
@@ -431,5 +434,44 @@ private struct ExcludedList: View {
     private func remove() {
         draft.remove(selection)
         selection = []
+    }
+}
+
+// MARK: - what was skipped
+
+/// Apple's own files that the set's last run couldn't read. Nobody can change that: it is only to look at.
+struct SkippedSheet: View {
+    /// As it is now. nil: a run without such files has ended since.
+    let now: MenuState.FilesLine?
+    @Environment(\.dismiss) private var dismiss
+    /// What the sheet shows, which stays when there is nothing new to show.
+    @State private var line: MenuState.FilesLine?
+    @State private var selected: [UnreadableFiles.Row] = []
+
+    init(now: MenuState.FilesLine?) {
+        self.now = now
+        _line = State(initialValue: now)
+    }
+
+    var body: some View {
+        let rows = UnreadableFiles.rows(line?.files.items ?? [], home: Surroundings.locations.home.path), more = UnreadableFiles.moreText(line?.files.count ?? 0, rows: rows.count)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(line?.title ?? "").font(.headline)
+            FileTable(rows: rows, more: more, label: line?.title ?? "", first: .name, autosaveName: "skipped-files", hasBorder: true, onSelect: { selected = $0 }, menu: menu)
+                .frame(height: 260)
+            HStack {
+                Button("Show in Finder") { FilesModel.showInFinder(selected) }.disabled(!UnreadableFiles.canShowInFinder(selected))
+                Spacer()
+                Button("Close", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        // Wide enough for the longest reason, beside a scroll bar too.
+        .frame(width: 720)
+        .onChange(of: now) { if let now { line = now } }
+    }
+
+    private func menu(for rows: [UnreadableFiles.Row]) -> [NSMenuItem] {
+        UnreadableFiles.canShowInFinder(rows) ? [DoingMenuItem("Show in Finder") { FilesModel.showInFinder(rows) }] : []
     }
 }

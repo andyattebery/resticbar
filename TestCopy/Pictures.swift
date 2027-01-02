@@ -89,16 +89,16 @@ extension Trial {
         await picture("backups-unreachable")
     }
 
-    // MARK: - Details, the sheets of Settings, the pause, and the menus
+    // MARK: - the sheets of Settings, the pause, and the menus
 
     func picturesOfTheOthers() async {
         for state in MadeUpState.all {
             await begin(state)
             writeTheMenu(state.title)
-            let menu = status.menu
-            guard let id = menu.problems.first?.id ?? menu.applesOwnLines.first?.id ?? (menu.notes.contains(MenuState.notificationsOffText) ? MenuState.notificationsID : nil) else { continue }
-            status.detailID = id
-            await picture("details-" + file(state.title), title: menu.windowTitle(for: id, read: true), of: DetailsWindow(model: status))
+            if let line = status.menu.applesOwnLines.first { await picture("sheet-skipped", title: "", of: SkippedSheet(now: line)) }
+            if case .wrong(let wrong) = SettingsEditor(locations: mac.locations).state() {
+                await picture("settings-" + file(state.title), title: "Settings", of: WrongSettingsForm(wrong: wrong).frame(width: 680))
+            }
         }
         await begin(.normal)
 
@@ -119,7 +119,7 @@ extension Trial {
         }.padding(24))
     }
 
-    private func file(_ title: String) -> String { title.lowercased().replacingOccurrences(of: " ", with: "-") }
+    func file(_ title: String) -> String { title.lowercased().replacingOccurrences(of: " ", with: "-") }
 
     /// A view in a window of its own, which goes afterwards.
     private func picture<Content: View>(_ name: String, title: String, of view: Content, wait: Double = 0.5) async {

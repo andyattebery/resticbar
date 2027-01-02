@@ -37,11 +37,14 @@ final class MadeUpMac {
         setUp()
     }
 
+    private var list: URL { locations.supportFolder.appendingPathComponent("excludes") }
+    /// What is excluded from Home. A state about files that couldn't be read starts with this again, whatever was excluded since.
+    func writeTheList() { try? "\(home)/Library/Caches\n\(home)/Big\n*.tmp\n".write(to: list, atomically: true, encoding: .utf8) }
+
     /// What an installer does: the settings, the secrets, and a job for each set.
     private func setUp() {
         keychain.values = [.repository: Run.path("repo"), .password: MadeUpMac.password]
-        let list = locations.supportFolder.appendingPathComponent("excludes").path
-        try? "\(home)/Library/Caches\n\(home)/Big\n*.tmp\n".write(toFile: list, atomically: true, encoding: .utf8)
+        writeTheList()
         let script = home + "/.local/bin/backup-pause"
         try? FileManager.default.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
         FileManager.default.createFile(atPath: script, contents: Data("#!/bin/sh\n# The test copy never starts it.\n".utf8), attributes: [.posixPermissions: 0o755])
@@ -49,7 +52,7 @@ final class MadeUpMac {
             "version": 2, "restic": Run.path("restic"), "repository": ["host": "example-mac", "lockWaitMinutes": 360], "openAtLogin": true, "pauseChoicesDays": [1, 3, 7],
             "pauseScript": "~/.local/bin/backup-pause",
             "sets": [
-                ["name": "home", "title": "Home", "paths": ["~"], "excludeFiles": [list], "skipCloudOnlyFiles": true, "schedule": [["minute": 0]],
+                ["name": "home", "title": "Home", "paths": ["~"], "excludeFiles": [list.path], "skipCloudOnlyFiles": true, "schedule": [["minute": 0]],
                  "pingURL": "https://healthchecks.example.com/ping/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"] as [String: Any],
                 ["name": "containers", "title": "Containers", "paths": ["~/Library/Containers"], "excludeFiles": [String](), "skipCloudOnlyFiles": true,
                  "schedule": [["hour": 12, "minute": 30]]],

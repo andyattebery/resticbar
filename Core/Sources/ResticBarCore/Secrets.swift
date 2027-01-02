@@ -2,7 +2,7 @@ import Foundation
 
 /// What only this Mac's owner may know: where the backups are, with the login, their password, and Pushover's keys.
 /// The raw value is the item's name in the keychain, and the name an installer hands it over under.
-public enum Secret: String, CaseIterable {
+public enum Secret: String, CaseIterable, Codable {
     case repository
     case password
     case pushoverToken = "pushover-token"
@@ -84,16 +84,58 @@ public struct SecretsMissing: Error, Equatable {
     public var secret: Secret
     public var why: SecretRefusal
 
-    /// Which one, and why, with what to do about it.
-    public var message: String {
+    /// Which one, and why.
+    public var reason: String {
         let what = secret == .repository ? "address" : "password"
         switch why {
-        case .missing: return "The repository \(what) can’t be found in the keychain. Enter it in ResticBar’s settings."
+        case .missing: return "The repository \(what) can’t be found in the keychain."
         case .locked: return "The keychain is locked. Unlock it in Keychain Access, or log out and back in."
         case .noAnswer: return "The keychain didn’t respond within \(Int(Keychain.patience)) seconds."
+        case .refused(let status): return "ResticBar can’t access the repository \(what) in the keychain (error \(status))."
+        }
+    }
+
+    /// The same with what to do about it, for a place that has no button for that.
+    public var message: String {
+        switch why {
+        case .missing: return reason + " Enter it in ResticBar’s settings."
+        case .refused: return reason + " Run the installer again, or enter it in ResticBar’s settings."
+        case .locked, .noAnswer: return reason
+        }
+    }
+}
+
+/// As the record of a run has it: `{"secret": "password", "why": "refused", "status": -25293}`.
+extension SecretsMissing: Codable {
+    private enum Key: CodingKey {
+        case secret, why, status
+    }
+
+    private enum Word: String, Codable {
+        case missing, locked, noAnswer = "no-answer", refused
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        secret = try container.decode(Secret.self, forKey: .secret)
+        switch try container.decode(Word.self, forKey: .why) {
+        case .missing: why = .missing
+        case .locked: why = .locked
+        case .noAnswer: why = .noAnswer
+        case .refused: why = .refused(try container.decode(Int32.self, forKey: .status))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: Key.self)
+        try container.encode(secret, forKey: .secret)
+        switch why {
+        case .missing: try container.encode(Word.missing, forKey: .why)
+        case .locked: try container.encode(Word.locked, forKey: .why)
+        case .noAnswer: try container.encode(Word.noAnswer, forKey: .why)
         case .refused(let status):
-            return "ResticBar can’t access the repository \(what) in the keychain (error \(status)). Run the installer again, or enter it in "
-                + "ResticBar’s settings."
+            try container.encode(Word.refused, forKey: .why)
+            try container.encode(status, forKey: .status)
         }
     }
 }

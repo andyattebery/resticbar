@@ -93,7 +93,7 @@ A menu bar item with a menu, and windows behind it:
 └─────────────────────────────────────────────────────────┘
 ```
 
-- It is a Mac menu: a click on an item closes it, "Pause For" has a submenu, and a line that can't be clicked is grey. A line that can be clicked and ends in "…" has more behind it, in a window. In a grey line it says that something goes on, as `Preparing to back up Home…` does in Time Machine's menu. "Browse Backups" has none, since it needs nothing more: as Time Machine's own item for its window.
+- It is a Mac menu: a click on an item closes it, "Pause For" has a submenu, and a line that can't be clicked is grey. A line that can be clicked and ends in "…" has more behind it, in a window or an alert. In a grey line it says that something goes on, as `Preparing to back up Home…` does in Time Machine's menu. "Browse Backups" has none, since it needs nothing more: as Time Machine's own item for its window.
 - Its order: a problem first, when there is one; then what goes on now, with what stops or starts it; then the last backups, with the window for all of them, and directly below that the one line about a restore, with "Cancel Restore" while it runs; then what is no problem and still asks for a look.
 - **A line is there only when something follows from it.** How a restore ended isn't said in the menu once the owner has seen it. On most days the menu has neither a problem nor one of the plain lines.
 - While a backup runs: which set, the percentage, up to 99, and the time left, as restic reports them. When files have grown since restic counted them, it has no time left to show. A set that waits for another says so on its own line.
@@ -102,8 +102,7 @@ A menu bar item with a menu, and windows behind it:
 - "Back Up Now" stands in place of "Cancel Backup" while no set runs or waits. It backs up every set, one after the other.
   - It can't be clicked while the settings are wrong, while launchd has no job for any set, or while the background program is still finishing its last run: launchd would start nothing then.
   - A few seconds after a click, the menu says so if a set shows no sign of having started. macOS can accept a start and still refuse to launch the background program. The click has closed the menu, so a click that did nothing, on "Back Up Now", on a duration of a pause or on "End Pause", is also said in a notification. The menu's line goes once that backup shows a sign of having started after all, or once the pause is on, or over; or with the next such click.
-- The icon shows one state: backing up, else paused, else a problem, else idle. Each has a shape of its own. VoiceOver says it too: "ResticBar, backing up". What the problem is, is in the menu, and a click on it opens the window "Details" with the whole of it.
-- **Details** has what a line of the menu has no room for: since when a backup fails and when it was last tried, the files by reason, each with its name and its folder, whole however long they are. The window is as big as what it shows, and its title says what it is about, such as "Home Backup". It stays current while it is open, and says so when the problem is over. Where the fix is in System Settings, it has a button that opens the page: for Full Disk Access, for notifications and for background activity.
+- The icon shows one state: backing up, else paused, else a problem, else idle. Each has a shape of its own. VoiceOver says it too: "ResticBar, backing up". What the problem is, is in the menu, and a click on it leads to what can be done about it ("What a problem opens").
 - **A backup that is overdue is a problem:** `Home: backup overdue`. A set's next backup is due at the first start of its schedule after its last run ended, and not before the schedule's longest gap has passed since that end: an hour for a set that runs every hour, a day for one that runs daily. When that time has passed, no run has ended since, and the Mac has been awake for 90 minutes since the menu bar item first saw it, the set is overdue. A shorter wait could be wrong just after the Mac wakes: launchd makes up for a missed start then.
   - A run that is cut off, by a restart or a crash, or that finds wrong settings, is no end of a backup. A cancelled one is. A new or changed schedule counts from the time its job was written.
   - It isn't said during a pause, of a set without a schedule, or where the menu already says why nothing starts: wrong settings, a set that isn't scheduled, background activity that is turned off. After any of these the 90 minutes begin again, as they do when the menu bar item is opened.
@@ -112,10 +111,10 @@ A menu bar item with a menu, and windows behind it:
 - When the backups can't start, the menu says why, and that is a problem:
   - a set is "not scheduled": launchd has no job for it. A click on it opens the settings window, which can load it. That is another thing than a set that "backs up manually": no clock starts its job, which is a plain line and no problem. A set can have both lines;
   - a set's "new schedule not applied": launchd has another schedule than the settings, as when the app was quit while a new one was saved. A click on it opens the settings window, which can try again;
-  - "Background App Activity is turned off": a set's job was turned off in System Settings' Background App Activity list, where the jobs are listed under the background program's name. Details has a button that opens that page. launchd has no such job until it is turned on again; macOS then loads it again by itself.
+  - "Background App Activity is turned off": a set's job was turned off in System Settings' Background App Activity list, where the jobs are listed under the background program's name. The alert behind the line has a button that opens that page. launchd has no such job until it is turned on again; macOS then loads it again by itself.
 - The menu bar item opens at login. A setting turns that off. If the owner turns it off in System Settings instead, that stands.
 - While a pause is on, the first line says until when, and "End Pause" stands in place of "Pause For" and "Back Up Now".
-- **While one of its windows is open, ResticBar is in the Dock and has a menu bar,** as other apps have, also while that window is minimised. With no window open it is only the icon in the menu bar. Quit, from any of its menus or with Cmd-Q, takes the icon away too. The backups go on. Cmd-Q and Command-comma also work in the icon's open menu.
+- **While one of its windows is open, ResticBar is in the Dock and has a menu bar,** as other apps have, also while that window is minimised. With no window open it is only the icon in the menu bar. An alert alone doesn't bring it there. Quit, from any of its menus or with Cmd-Q, takes the icon away too. The backups go on. Cmd-Q and Command-comma also work in the icon's open menu.
 - **Opened again while it runs,** from Spotlight or Finder, the app opens the window "Backups", unless one of its windows is there already: macOS hides icons in the menu bar when it runs out of room.
 - "About ResticBar" shows the version. Every version that is installed has a number of its own.
 
@@ -127,22 +126,23 @@ A menu bar item with a menu, and windows behind it:
   - a wrong password;
   - no repository at the address;
   - a folder of the set that isn't there, or a backup without a file in it;
-  - a destination that wasn't reached, or any other failure, in restic's own words. restic keeps trying to reach the destination for about 15 minutes before it gives up.
+  - a server that wasn't reached, with why: `The repository can’t be reached: connection refused.` restic keeps trying for about 15 minutes before it gives up;
+  - any other failure, in restic's own words.
 - **Apple's own files that macOS keeps closed aren't a failure.** macOS closes some files to every program but the one that made them, and others to everybody at times: as tested, while the screen is locked. restic can't read those, whatever its access. Such a file doesn't count as a failure when all of this holds: restic was refused when it opened the file (`operation not permitted`); it is a file under `~/Library`; a folder on its path below `~/Library`, or its own name, starts with `com.apple.` or `group.com.apple.`, or it is inside a folder that the settings list as Apple's own; and macOS gives its data protection class as 1, 2 or 6.
-  - These files show in the settings window, with what else belongs to the set: a row "Skipped" that is there only when there are some, as `2 protected macOS files`, with a button that opens Details, which lists them by name, with restic's words and the class. The menu doesn't have them, the icon doesn't change, and there is no notification and no Pushover message.
+  - These files show in the settings window, with what else belongs to the set: a row "Skipped" that is there only when there are some, as `2 protected macOS files`, with a button that opens a sheet. There they stand in a table, each with its name, its folder and why it was skipped: `Only for the app that created it` or `Unavailable while the Mac is locked`. The menu doesn't have them, the icon doesn't change, and there is no notification and no Pushover message.
   - A run in which only such files couldn't be read is a good run. A run with other unreadable files as well is a failure for those alone, and its message names only those.
   - Every other unreadable file is a failure: a file of such a class with no such name on its path and in no listed folder, such a file outside `~/Library`, a file without permission, a folder that can't be listed.
   - Whose a file is, is told by the name alone: macOS doesn't say who made a file. A file of such a class below any folder called `com.apple.…` counts as Apple's own, also inside another app's folder, where macOS itself keeps such folders.
   - The row is about the set's last finished run.
 - Missing Full Disk Access is said as that, not as thousands of unreadable files. restic isn't started for that run.
 - Settings that are missing or wrong are said as that, with what is wrong. No set is backed up until they are fixed.
-- **A keychain that doesn't give the repository's address or password** is a failure of its own: `Home: keychain couldn’t be read`. Details says why: the keychain is locked, the item isn't there, or macOS refused it, as it does when the app was replaced and its keys weren't saved again. restic isn't started for that run.
+- **A keychain that doesn't give the repository's address or password** is a failure of its own: `Home: keychain couldn’t be read`. The alert says why: the keychain is locked or didn't answer, the item isn't there, or macOS refused it, as it does when the app was replaced and its keys weren't saved again. restic isn't started for that run.
   - The app never lets macOS ask the owner for the keychain's password: a backup that waits for an answer at night would hang. A keychain that doesn't answer within 20 seconds counts as one that refused.
   - Pushover's keys are in the same keychain. So this failure shows on the Mac, and the message for the phone waits until the keys can be read again.
 - A failure shows in the icon, as a macOS notification, and as a [Pushover](https://pushover.net) message on the phone.
   - With no Pushover keys in the settings, no message is sent.
   - The Pushover message is sent also while the menu bar item is quit. The notification then appears when the menu bar item is opened again: of the messages it missed, the newest of each set.
-  - A click on a notification about a backup opens Details for it: what failed or is late, or that it is over by now. That holds also when the click is what starts the menu bar item. A notification about a click that did nothing is about no backup, and a click on it opens nothing.
+  - A click on a notification opens what a click on the menu's line about that backup would, as things are now. When that is over by now, the window "Backups" opens, with the newest backup on top. That holds also when the click is what starts the menu bar item. A notification about a click that did nothing is about no backup, and a click on it opens nothing.
   - A message that couldn't be sent is tried again at every start of the background program, also during a pause, by whichever set starts first. Of the messages that wait, the phone gets the newest of each set, and one that is older than 7 days is dropped. A message carries the time of the event.
   - The menu has a plain line about a message for the phone that hasn't been sent in two cases only: Pushover refused one less than a day ago, or none has got through for a day, also when newer messages have taken the place of older ones meanwhile. What a message is about is in the menu anyway.
   - The phone's message has none of restic's own words: they can hold the repository's address and its login name, and the message leaves the Mac. For a failure that only restic's words describe, the phone says that the backup failed and to see ResticBar on the Mac.
@@ -153,7 +153,52 @@ A menu bar item with a menu, and windows behind it:
   - One exception: a failure that was reported as "some files couldn't be read", where a backup was still stored, is reported once more if a later run stores nothing at all. Otherwise one file that can never be read would hide every later failure of that set.
 - A problem stays in the menu until the set's next good run. After Full Disk Access was granted, "Back Up Now" clears it.
 - A cancelled run isn't a failure. Neither is a run that a restart of the Mac cut off. But the gap that such a run leaves is noticed: while no other run ends after it, the set becomes overdue.
-- If notifications aren't allowed for the app, the menu says so in a plain line, and Details has a button that opens the page in System Settings.
+- If notifications aren't allowed for the app, the menu has "Turn On Notifications…", which opens the page in System Settings. That is no problem for the icon.
+
+### What a problem opens
+
+| The problem | What a click on it opens |
+|---|---|
+| Files couldn't be read | the window with those files ("The files that couldn't be read") |
+| The repository is locked, the server wasn't reached, or restic failed in another way; the keychain is locked or didn't answer | an alert, with "Back Up Now" |
+| A backup is overdue | an alert that says when it was due, with "Back Up Now" |
+| The repository's password is incorrect, there is no repository at the address, or the keychain doesn't have the password or the address, or refuses it | an alert, with "Open Settings…", which opens General |
+| A folder of the backup is gone, or the backup has no file in it | an alert, with "Open Settings…", which opens Backups at that backup |
+| The pause script failed | an alert, with "Open Settings…", which opens General |
+| No Full Disk Access, or background activity is turned off | an alert, with "Open System Settings…", which opens that page |
+| The settings are wrong | the settings window, which says what is wrong and how it is put right |
+| A backup isn't scheduled, or its new schedule isn't applied | the settings window at that backup, which has "Try Again" |
+
+- **An alert** is macOS's own. Its title says what happened, as `“Home” couldn’t be backed up.`, and its text why, in one sentence, as `The repository is locked.` Where only restic's words say why, it has those, up to 600 characters, and the log has the rest. Both can be selected and copied. Since when a backup fails isn't in it: "Latest Backup" in the menu says when the last one was.
+- It has the button for the next step, which Return takes, and "Cancel", which Esc takes.
+- **Where nothing can be done at the moment it has "OK" alone.** "Back Up Now" can't work while a pause is on, while a backup runs or waits, or while launchd has no job for that backup.
+- When it is closed and nothing else opens, the app that somebody was in is in front again, and what is typed goes there.
+- There is one alert at a time. While it is open, the app's windows and menus wait for its answer, as in any Mac app. A click on a notification closes it and opens what that one is about. Backups and restores go on, and it holds up no logout and no restart.
+
+### The files that couldn't be read
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ ● ● ●  Home Backup                       [folder] [Exclude ⌄] │
+│        11 files couldn’t be read                             │
+├──────────────────────────────────────────────────────────────┤
+│ Latest Backup  today at 6:20 PM, without these files         │
+│ Failing Since  today at 2:50 PM                              │
+├──────────────────────────────────────────────────────────────┤
+│ Name ▴         │ Folder                │ Reason              │
+│ archive.zip    │ ~/Documents           │ Permission denied   │
+│ store.sqlite   │ ~/Library/…/Caches    │ Input/output error  │
+└──────────────────────────────────────────────────────────────┘
+```
+
+- **The table** has a row for each file, with its name, its folder and restic's reason. For a file that macOS keeps closed the reason is `Only for the app that created it` or `Unavailable while the Mac is locked`. A click on a heading sorts by it, and a second one turns the order round. The columns can be made wider, and their widths are remembered. A name or a folder that is too long is cut in its middle, and its tooltip has all of it. The first 500 files have a row, and the last line says how many more there are: `and 4,712 more`.
+- Several rows can be selected. Copy takes their whole paths.
+- **"Show in Finder",** the button with the folder, shows the selected files in their folder. For files of several folders it is dimmed, since each folder would open a window. For a file that is gone it shows the folder.
+- **"Exclude"** is a menu with what can be excluded, by the selected files: these files; their folder, when they are all in one; and every file of their kind, when their names end alike, in that folder or, for files of several folders, in the whole backup. Each choice opens the list `Excluded from Home` that the settings window has, with the new entries in the backup's own part of it, selected. There an entry can be edited into any pattern, and more can be added. Nothing is changed before "Save". A folder that the backup itself starts at isn't offered: without it nothing would be left.
+- **What is excluded by now isn't in the table,** and the line beneath the title says how many that is: `11 files couldn’t be read, 6 now excluded`. When it is every file, the table says `All Files Excluded`.
+- **The window stays current.** A good backup empties it: `No Unreadable Files`. A later failure of another kind, such as a locked repository, stored no backup, so the files of the latest one stay.
+- There is one window for all backups, with the one that was clicked last. While its sheet has entries that aren't saved, a click on another backup's line only brings it to the front. Both commands are also in the File menu, where they are grey while nothing is selected, and in the menu of a right-click on a row, which leaves out what doesn't apply.
+- It opens at 720 × 400 points in the middle of the screen, and later at the size and place it was left, also after a quit.
 
 **What it can't report:** that it isn't running at all. An overdue backup is only noticed while the menu bar item runs. Something outside the Mac should notice when successful backups stop: the ping URL is for that. Nor that a program keeps real data in a file that macOS keeps closed: no backup can read it, and only the settings window and the log name it.
 
@@ -183,7 +228,7 @@ A menu bar item with a menu, and windows behind it:
   - when a pause ends, by itself or by hand, as `<script> resumed`. The other backups are started first.
 - It is run once for each start and once for each end, and not again when it fails. One end isn't told: that of a pause which ran out and was replaced by a new one before anybody had noticed.
 - It has 60 seconds. Then it is stopped, with whatever it has started. An exit code of 0 means that it worked. One that was cut off, as by a restart of the Mac, counts as failed: `The script was interrupted.`
-- **When it didn't work** the menu says `Pause script failed`. That is a problem, and Details has the last line that the script printed, or why it couldn't be run. After a pause's start it stands while that pause is on, and after a pause's end for a day. The next time the script works it goes. While the pause is on, the icon still shows the pause. When the menu bar item had the script run, there is a notification too.
+- **When it didn't work** the menu says `Pause script failed`. That is a problem, and the alert has the last line that the script printed, or why it couldn't be run. After a pause's start it stands while that pause is on, and after a pause's end for a day. The next time the script works it goes. While the pause is on, the icon still shows the pause. When the menu bar item had the script run, there is a notification too.
 - **The script doesn't get ResticBar's Full Disk Access,** and it is run only if nobody but the owner can change it: the file and its folder belong to the owner or to the system, and nobody else may write to them.
 - A script that is gone stops no backup. The next pause says that it can't be found.
 - When the menu bar item isn't running, the background program notices a pause's end at the next scheduled start, and runs the script then.
@@ -450,12 +495,15 @@ The background program does what the window with the backups needs. Each of thes
 - **The saved address, password and keys are shown,** in the fields where they are changed, each password and key as dots until the eye beside it is clicked. The login that is in the address of a REST server has fields of its own. They are read from the keychain while the window is open, and the background program gives them to ResticBar alone: any other program that asks gets nothing.
 - **Another folder or another name starts a history of its own.** The next backup reads every file again. Earlier backups stay in the repository, under their old folders or name. The window says so before it saves.
 - **The pause script** is chosen with "Choose…", and "Remove" takes it away. The button beside them shows how the script is called, as the help of a command-line tool would: its two calls, and what each argument means. A file that can't be run is refused, and so is one that somebody else can change.
-- **What is excluded** stands in two lists, each with its own + and −: "All Backups", which every set uses, and one for the set itself, also when nothing is in it yet. A list that only some sets use has their names. A new set gets what is excluded from all, and an empty list of its own. An item is a file or folder that was chosen, or a pattern in restic's form. Beside each stands how much space it takes, measured while the list is open. A click on a column's heading sorts by the name or by the size, and a second one turns it around. That is for reading only: the lists keep the order they have.
+- **What is excluded** stands in a sheet with two lists, each with its own + and −: "All Backups", which every set uses, and one for the set itself, also when nothing is in it yet. A list that only some sets use has their names. A new set gets what is excluded from all, and an empty list of its own. An item is a file or folder that was chosen, or a pattern in restic's form. Beside each stands how much space it takes, measured while the list is open. A click on a column's heading sorts by the name or by the size, and a second one turns it around. That is for reading only: the lists keep the order they have.
   - An item that restic can't read is refused, and so is one that would leave a backup empty.
   - After an item was taken off, the window says how much more the next backup gets, and whether there are files that can't be read, or can't be while the Mac is locked, which make a backup fail.
 - **Removing a set** needs another one to be left. Its backups stay in the repository. If another set leaves that folder out, the window says that nothing backs it up any more.
 - **Pushover that is turned off keeps its keys,** so it can be turned on again, until an installer that has it off runs.
-- With wrong settings, or none, the window shows what is wrong and nothing can be changed.
+- **While the settings are wrong** there are no panes, and nothing can be changed. The window says `Backups are stopped until these errors are fixed.`, then what is wrong, one line for each mistake, and how it is put right: with the `defaults` command and the app's identifier, or by running the installer again.
+  - The window itself can't save a wrong setting: it checks each change together with all the others first. So such settings come from outside. Two of the errors need no change of a setting at all: restic was uninstalled, or a list of what is excluded was deleted.
+  - When restic is all that is missing, it says `Backups are stopped until restic is found.`, with the path to restic and how to install it.
+  - Without any settings it only says so.
 
 ## Permissions
 

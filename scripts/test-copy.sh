@@ -6,8 +6,8 @@
 #   remove  quits it, deletes all of it, and says how much is left. The last line is "LEFT: <n>"
 #   try     has it try itself without showing anything on a screen, and draws every window into files. The last line is
 #           "TRIED: <n> checks, <n> wrong", and the exit code is 0 only with none wrong. "try <part>…" tries only these
-#           of states, backups, restores, settings, settings-window, other-windows, pictures-backups and
-#           pictures-others
+#           of states, backups, restores, settings, settings-window, other-windows, alerts, alert-clicks, files-window,
+#           pictures-backups and pictures-others
 # Without a word it says which copy there is, and which files have changed since.
 # Everything is in /private/tmp/resticbar-test, but for the copy's preferences, which macOS keeps in ~/Library/Preferences.
 set -uo pipefail
@@ -20,7 +20,7 @@ identifier=io.github.andyattebery.resticbar.test
 # Each part of a trial has one of its own, and so preferences of its own, also beside a trial of another folder.
 trial_identifier() { echo "$identifier.trial-$checksum-$1"; }
 built="$place/derived/Build/Products/Debug/$name.app"
-parts="states backups restores settings settings-window other-windows pictures-backups pictures-others"
+parts="states backups restores settings settings-window other-windows alerts alert-clicks files-window pictures-backups pictures-others"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 die() { echo "$*" >&2; exit 1; }

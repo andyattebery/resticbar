@@ -126,6 +126,15 @@ final class ResticOutputTests: XCTestCase {
                        .unreadable(item: "/x", message: "denied"))
     }
 
+    /// restic looks through the folders twice: while it estimates the size, and while it backs up. What fails only the first time isn't
+    /// missing in the backup, and a folder that can't be listed fails both times.
+    func testWhatFailsInTheEstimateIsPassedOver() {
+        let message = #""error":{"message":"openfile for readdirnames failed: open /data/alex/closed: permission denied"}"#
+        XCTAssertEqual(ResticOutput.parse(line: #"{"message_type":"error",\#(message),"during":"scan","item":"/data/alex/closed"}"#), .passedOver)
+        XCTAssertEqual(ResticOutput.parse(line: #"{"message_type":"error",\#(message),"during":"archival","item":"/data/alex/closed"}"#),
+                       .unreadable(item: "/data/alex/closed", message: "openfile for readdirnames failed: open /data/alex/closed: permission denied"))
+    }
+
     /// A file that macOS keeps closed to every program but the one that made it.
     func testAFileThatMacOSKeepsClosed() throws {
         let read = try lines("backup-protected")

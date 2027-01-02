@@ -41,16 +41,25 @@ final class RealResticTests: XCTestCase {
         XCTAssertEqual(try restic(["snapshots"], password: "another").end, .exit(12))
     }
 
+    /// What can't be read counts once, a folder too: restic names that one in its estimate of the size as well.
+    func testAClosedFolderAndAClosedFileAreNamedOnceEach() throws {
+        try make(["open.txt", "shut.txt", "closed/a.txt"])
+        let data = home.dataFolder.path, shut = [data + "/closed", data + "/shut.txt"]
+        for path in shut { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path) }
+        defer { for path in shut { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path) } }
+        let run = try restic(["backup", "--json", data])
+        XCTAssertEqual(run.end, .exit(3))
+        let named = run.out.compactMap { line -> String? in
+            if case .unreadable(let item, _) = ResticOutput.parse(line: line) { return item } else { return nil }
+        }
+        XCTAssertEqual(named.sorted(), shut)
+    }
+
     /// What the settings window takes for a readable entry, and for one that leaves out everything, against what restic
     /// does with it. In parts, which the runner starts side by side.
     private func compareWithRestic(_ entries: (_ data: String) -> [String]) throws {
         let files = RealResticTests.files
-        for file in files {
-            let place = home.dataFolder.appendingPathComponent(file)
-            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("made-up\n".utf8).write(to: place)
-        }
-        XCTAssertEqual(try restic(["init"]).end, .exit(0))
+        try make(files)
         let data = home.dataFolder.path
         let set = Settings.BackupSet(name: "home", title: "Home", paths: [data], excludeFiles: [], skipCloudOnlyFiles: false, schedule: [])
         let list = home.root.appendingPathComponent("list")
@@ -65,15 +74,83 @@ final class RealResticTests: XCTestCase {
                 XCTAssertNotNil(LeftOut.problem(entry, sets: [set]), entry)
                 continue
             }
-            let stored = Set(try restic(["ls", "--json", "latest"]).out.compactMap { line -> String? in
-                let item = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
-                return item?["type"] as? String == "file" ? item?["path"] as? String : nil
-            })
+            let stored = try stored()
             XCTAssertEqual(stored, Set(files.map { LeftOut.onDisk(data + "/" + $0) }.filter { !LeftOut.matches(entry, path: $0) }), entry)
             // Refused for that, and only for that: what empties a backup, not what leaves a part.
             XCTAssertEqual(LeftOut.problem(entry, sets: [set]) == "This excludes everything in Home.", stored.isEmpty, entry)
         }
         XCTAssertGreaterThan(asked, 8)
+    }
+
+    /// A repository, and made-up files in the folder that is backed up.
+    private func make(_ files: [String]) throws {
+        for file in files {
+            let place = home.dataFolder.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("made-up\n".utf8).write(to: place)
+        }
+        XCTAssertEqual(try restic(["init"]).end, .exit(0))
+    }
+
+    /// The files of the newest backup.
+    private func stored() throws -> Set<String> {
+        Set(try restic(["ls", "--json", "latest"]).out.compactMap { line -> String? in
+            let item = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+            return item?["type"] as? String == "file" ? item?["path"] as? String : nil
+        })
+    }
+
+    /// Each choice of the menu "Exclude" leaves out what its title says, and nothing else. What that is stands here by hand.
+    private func exclude(_ files: [String], _ cases: [(selected: [String], choices: [(title: String, gone: Set<String>)])]) throws {
+        try make(files)
+        let data = home.dataFolder.path, list = home.root.appendingPathComponent("list")
+        let set = Settings.BackupSet(name: "home", title: "Home", paths: [data], excludeFiles: [], skipCloudOnlyFiles: false, schedule: [])
+        for (selected, wanted) in cases {
+            // restic names a file as the disk has it, its accents too.
+            let items = selected.map { LeftOut.onDisk(data + "/" + $0) }.map { LastResult.UnreadableItem(item: $0, message: "open \($0): permission denied") }
+            let choices = Exclusion.choices(for: UnreadableFiles.rows(items, home: home.root.path), in: set)
+            XCTAssertEqual(choices.map { $0.title }, wanted.map { $0.title })
+            for (choice, gone) in zip(choices, wanted.map { $0.gone }) {
+                try Data(choice.entries.map { $0 + "\n" }.joined().utf8).write(to: list)
+                XCTAssertEqual(try restic(["backup", "--json", "--exclude-file", list.path, data]).end, .exit(0), choice.title)
+                let kept = try stored()
+                XCTAssertEqual(Set(files.filter { !kept.contains(data + "/" + $0) }), gone, "\(choice.title) for \(selected)")
+                // The window takes the same files off its table.
+                let entries = LeftOut.Entries(choice.entries)
+                XCTAssertEqual(Set(files.filter { entries.cover(LeftOut.onDisk(data + "/" + $0)) }), gone, "\(choice.title) for \(selected)")
+            }
+        }
+    }
+
+    func testWhatExcludeLeavesOut() throws {
+        let caches: Set = ["Caches/a.sqlite", "Caches/b.sqlite", "Caches/c.txt", "Caches/sub/d.sqlite", "Caches/.DS_Store", "Caches/plain"]
+        try exclude(Array(caches) + ["Caches.sqlite", "Other/e.sqlite", "Other/f.txt", "Other/.DS_Store", "Other/plain", "h.txt", "my Caches/i.sqlite", "a.sqlite.txt"], [
+            (["Caches/a.sqlite"], [("“a.sqlite”…", ["Caches/a.sqlite"]), ("Folder “Caches”…", caches), ("All “.sqlite” Files in “Caches”…", ["Caches/a.sqlite", "Caches/b.sqlite"])]),
+            (["Caches/a.sqlite", "Caches/c.txt"], [("2 Selected Files…", ["Caches/a.sqlite", "Caches/c.txt"]), ("Folder “Caches”…", caches)]),
+            (["Caches/b.sqlite", "Other/e.sqlite"], [("2 Selected Files…", ["Caches/b.sqlite", "Other/e.sqlite"]),
+                                                      ("All “.sqlite” Files…", ["Caches/a.sqlite", "Caches/b.sqlite", "Caches/sub/d.sqlite", "Caches.sqlite", "Other/e.sqlite", "my Caches/i.sqlite"])]),
+            // In the folder that the backup starts at.
+            (["h.txt"], [("“h.txt”…", ["h.txt"]), ("All “.txt” Files in “data”…", ["h.txt", "a.sqlite.txt"])]),
+            (["Caches/.DS_Store"], [("“.DS_Store”…", ["Caches/.DS_Store"]), ("Folder “Caches”…", caches)]),
+            (["Caches/plain"], [("“plain”…", ["Caches/plain"]), ("Folder “Caches”…", caches)]),
+        ])
+    }
+
+    func testWhatExcludeLeavesOutWithOddNames() throws {
+        let odd = "o[d]d $x"
+        try exclude([odd + "/a*b.t?t", odd + "/aXb.t?t", odd + "/aXb.tXt", "od $x/a*b.t?t", "odd/a*b.t?t", "do$lar.$x", "do$lar.x", "back\\slash.a\\b", "end ", "end", "Icon\r", "Icon",
+                     "caf\u{E9}/caf\u{E9}.cafe\u{301}", "cafe/cafe.cafe", "#hash", "!bang", "~tilde/x"], [
+            ([odd + "/a*b.t?t"], [("“a*b.t?t”…", [odd + "/a*b.t?t"]), ("Folder “o[d]d $x”…", [odd + "/a*b.t?t", odd + "/aXb.t?t", odd + "/aXb.tXt"]),
+                                  ("All “.t?t” Files in “o[d]d $x”…", [odd + "/a*b.t?t", odd + "/aXb.t?t"])]),
+            (["do$lar.$x"], [("“do$lar.$x”…", ["do$lar.$x"]), ("All “.$x” Files in “data”…", ["do$lar.$x"])]),
+            (["back\\slash.a\\b"], [("“back\\slash.a\\b”…", ["back\\slash.a\\b"]), ("All “.a\\b” Files in “data”…", ["back\\slash.a\\b"])]),
+            (["end "], [("“end ”…", ["end "])]),
+            (["Icon\r"], [("“Icon\r”…", ["Icon\r"])]),
+            (["caf\u{E9}/caf\u{E9}.cafe\u{301}"], [("“caf\u{E9}.cafe\u{301}”…", ["caf\u{E9}/caf\u{E9}.cafe\u{301}"]), ("Folder “caf\u{E9}”…", ["caf\u{E9}/caf\u{E9}.cafe\u{301}"]),
+                                                   ("All “.cafe\u{301}” Files in “caf\u{E9}”…", ["caf\u{E9}/caf\u{E9}.cafe\u{301}"])]),
+            (["#hash", "!bang"], [("2 Selected Files…", ["#hash", "!bang"])]),
+            (["~tilde/x"], [("“x”…", ["~tilde/x"]), ("Folder “~tilde”…", ["~tilde/x"])]),
+        ])
     }
 
     private static let files = ["a.txt", "b.log", "sub/a.txt", "sub/deep/c.txt", "Library/x", "sp ace/d", "[odd]/e", "do$lar/f", "back\\slash/g", ".hidden/h", "caf\u{E9}/i"]

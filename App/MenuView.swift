@@ -1,8 +1,7 @@
 import ResticBarCore
 import SwiftUI
 
-/// The menu under the icon. A line with more behind it is an item that ends in "…" and opens the window "Details".
-/// The others are text, which a menu shows grey.
+/// The menu under the icon. A line with more behind it is an item that ends in "…". The others are text, which a menu shows grey.
 struct MenuView: View {
     @ObservedObject var model: StatusModel
     @Environment(\.openWindow) private var openWindow
@@ -12,9 +11,7 @@ struct MenuView: View {
         let menu = model.menu
         // Every item stands beside what it acts on. Only a problem comes before all of it.
         ForEach(menu.problems) { problem in
-            Button {
-                if let set = problem.setToSchedule { openTheSettings(at: set) } else { show(problem.id) }
-            } label: {
+            Button { model.wants = problem.click } label: {
                 Label(problem.text + "…", systemImage: Symbols.warning).labelStyle(.titleAndIcon)
             }
         }
@@ -74,7 +71,7 @@ struct MenuView: View {
         // No problem, and still something to look at. On most days there is none of it.
         ForEach(menu.notes, id: \.self) { note in
             if note == MenuState.notificationsOffText {
-                Button(note + "…") { show(MenuState.notificationsID) }
+                Button(MenuState.notificationsTitle) { model.wants = .systemSettings(.notifications) }
             } else {
                 Text(note)
             }
@@ -85,7 +82,7 @@ struct MenuView: View {
 
         Button("About ResticBar") { AppWindow.openAbout() }
         // The app's own menu has the same keys, but that is only there while a window is open.
-        Button("Settings…") { openTheSettings() }.keyboardShortcut(",")
+        Button("Settings…") { AppWindow.openSettings(with: openSettings, model: model.settings) }.keyboardShortcut(",")
         Button("Quit ResticBar") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 
@@ -93,14 +90,5 @@ struct MenuView: View {
     private func show(_ restore: MenuState.RestoreLine) {
         AppWindow.backups.open(with: openWindow)
         if restore != .unreadableRecord { model.backups.showReport() }
-    }
-
-    private func openTheSettings(at set: String? = nil) {
-        AppWindow.openSettings(with: openSettings, model: model.settings, set: set)
-    }
-
-    private func show(_ id: String) {
-        model.detailID = id
-        AppWindow.details.open(with: openWindow)
     }
 }

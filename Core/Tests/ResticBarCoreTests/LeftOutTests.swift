@@ -21,6 +21,31 @@ final class LeftOutTests: XCTestCase {
         XCTAssertEqual(LeftOut.line(chosen: "/a/[x]*?/$y\\z"), "/a/\\[x]\\*\\?/$$y\\\\z")
     }
 
+    /// restic cuts the space off a line's end, and a line break would make two lines of it.
+    func testAChosenNameThatALineCanNotHold() {
+        let set = set("Home", home)
+        for (path, line) in [("/data/alex/x ", "/data/alex/x[ ]"), ("/data/alex/x  ", "/data/alex/x [ ]"), ("/data/alex/x\u{A0}", "/data/alex/x[\u{A0}]"), ("/data/alex/Icon\r", "/data/alex/Icon?"),
+                             ("/data/alex/a\nb ", "/data/alex/a?b[ ]"), ("/data/alex/a\r\nb", "/data/alex/a??b"), ("/data/alex/ x/y", "/data/alex/ x/y")] {
+            XCTAssertEqual(LeftOut.line(chosen: path), line)
+            XCTAssertTrue(LeftOut.matches(line, path: path), line)
+            XCTAssertNil(LeftOut.problem(line, sets: [set]), line)
+            // It comes back from the field that it is typed into.
+            XCTAssertEqual(LeftOut.line(typed: LeftOut.shown(line, home: home), home: home), line)
+        }
+    }
+
+    /// The same answer as line by line, but for a "!".
+    func testManyFilesAgainstManyEntries() {
+        let lines = ["/data/alex/a", "*.tmp", "/data/alex/b/*.log", "!/data/alex/a/keep", "["]
+        let entries = LeftOut.Entries(lines)
+        for (path, covered) in [("/data/alex/a", true), ("/data/alex/a/x/y", true), ("/data/alex/c/x.tmp", true), ("/data/alex/b/x.log", true), ("/data/alex/b/c/x.log", false), ("/data/alex/d", false),
+                                // restic leaves it out with its folder. That isn't worked out here, and nothing is promised.
+                                ("/data/alex/a/keep", false), ("/data/alex/a/keep/x", false)] {
+            XCTAssertEqual(entries.cover(path), covered, path)
+        }
+        XCTAssertFalse(LeftOut.Entries([]).cover("/data/alex/a"))
+    }
+
     func testCommentsAndEmptyLinesAreNoEntries() {
         XCTAssertEqual(LeftOut.entries("# made by hand\n\n/a\n  /b  \n  # c\n"), ["/a", "/b"])
         XCTAssertEqual(LeftOut.entries(""), [])

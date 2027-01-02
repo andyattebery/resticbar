@@ -61,9 +61,9 @@ final class SettingsEditorTests: XCTestCase {
         let before = SettingsState.right(try values())
         _ = try save(.title(set: "home", title: "Another"))
         let after = SettingsState.right(try values())
-        let wrong = SettingsState.wrong(["a"])
+        let wrong = SettingsState.wrong(WrongSettings(["a"]))
         XCTAssertNotEqual(before, after)
-        for (new, shown) in [(after, before), (.wrong(["b"]), wrong)] {
+        for (new, shown) in [(after, before), (.wrong(WrongSettings(["b"])), wrong)] {
             XCTAssertTrue(new.replaces(shown, isOpen: false))
             XCTAssertTrue(new.replaces(shown, isOpen: true))
         }
@@ -82,9 +82,59 @@ final class SettingsEditorTests: XCTestCase {
         XCTAssertEqual(values.lists(of: "photos").count, 2)
         XCTAssertEqual(values.keysChangedHere, [])
         home.preferences.values["version"] = 1
-        XCTAssertEqual(editor.state(), .wrong(["\"version\" is 1, and this app reads version 2"]))
+        XCTAssertEqual(editor.state(), .wrong(WrongSettings(["\"version\" is 1, and this app reads version 2"])))
         home.preferences.values = [:]
-        XCTAssertEqual(editor.state(), .wrong(["no settings found: run the installer"]))
+        XCTAssertEqual(editor.state(), .wrong(WrongSettings(["no settings found: run the installer"])))
+    }
+
+    // MARK: - while they are wrong
+
+    /// restic was uninstalled, or its file can't be run any more. No setting is wrong then, so the window says something else.
+    func testWhenResticIsAllThatIsWrong() throws {
+        XCTAssertNil(editor.wrongRestic())
+        let path = home.restic
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        XCTAssertEqual(editor.wrongRestic(), path)
+        XCTAssertEqual(editor.state(), .wrong(WrongSettings(["\"restic\" must be an executable program: \(path)"], restic: path)))
+        try FileManager.default.removeItem(atPath: path)
+        XCTAssertEqual(editor.wrongRestic(), path)
+        XCTAssertEqual(editor.state(), .wrong(WrongSettings(["\"restic\" in the settings names a path that can’t be found: \(path)"], restic: path)))
+        // As it is saved, which can begin with "~".
+        home.preferences.values["restic"] = "~/gone/restic"
+        XCTAssertEqual(editor.wrongRestic(), "~/gone/restic")
+        // With a second mistake both are listed like any others.
+        home.preferences.values["version"] = 1
+        XCTAssertNil(editor.wrongRestic())
+        guard case .wrong(let two) = editor.state() else { return XCTFail("the settings are right") }
+        XCTAssertEqual(two.problems.count, 2)
+        XCTAssertNil(two.restic)
+        // No path at all is a mistake in the settings themselves.
+        home.preferences.values["version"] = 2
+        home.preferences.values["restic"] = nil
+        XCTAssertNil(editor.wrongRestic())
+        home.preferences.values = [:]
+        XCTAssertNil(editor.wrongRestic())
+    }
+
+    func testWhatTheWindowSaysWhileTheSettingsAreWrong() {
+        let two = WrongSettings(["unknown key in \"repository\": \"hots\"", "\"lockWaitMinutes\" is below 0"])
+        XCTAssertEqual(two.title, "Backups are stopped until these errors are fixed.")
+        XCTAssertEqual(two.rows, two.problems)
+        XCTAssertEqual(two.advice, "Correct them with the “defaults” command (io.github.andyattebery.resticbar), or run the installer again.")
+        let one = WrongSettings(["\"lockWaitMinutes\" is below 0"])
+        XCTAssertEqual(one.title, "Backups are stopped until this error is fixed.")
+        XCTAssertEqual(one.rows, one.problems)
+        XCTAssertEqual(one.advice, "Correct it with the “defaults” command (io.github.andyattebery.resticbar), or run the installer again.")
+        let restic = WrongSettings(["\"restic\" in the settings names a path that can’t be found: /opt/homebrew/bin/restic"], restic: "/opt/homebrew/bin/restic")
+        XCTAssertEqual(restic.title, "Backups are stopped until restic is found.")
+        XCTAssertEqual(restic.rows, [])
+        XCTAssertEqual(restic.advice, "Install it with Homebrew: brew install restic")
+        // Without any settings there is nothing to correct.
+        home.preferences.values = [:]
+        guard case .wrong(let none) = editor.state() else { return XCTFail("the settings are right") }
+        XCTAssertEqual(none.title, "No settings found: run the installer.")
+        XCTAssertEqual(none.rows, [])
+        XCTAssertNil(none.advice)
     }
 
     // MARK: - each change

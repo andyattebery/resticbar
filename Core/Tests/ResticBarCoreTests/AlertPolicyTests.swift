@@ -219,7 +219,7 @@ final class AlertPolicyTests: XCTestCase {
 
     func testThePhonesCopyHasNoneOfResticsOwnWords() throws {
         clock.addTimeInterval(60)
-        let words = "Fatal: unable to open config file: Head \"http://alex:***@backup.example.com:8000/config\": dial tcp 192.0.2.10:8000: connect: connection refused"
+        let words = "Fatal: unable to open config file: http://alex:***@backup.example.com:8000/config at 192.0.2.10: unexpected HTTP response (502): 502 Bad Gateway"
         let failed = madeUpResult(outcome: .failed, ended: clock, message: words, exitCode: 1)
         let message = try XCTUnwrap(AlertPolicy.record(result: failed, title: "Home", store: home.store, now: clock, zone: utc, locale: british, forThePhone: true))
         // The Mac's own notification has restic's words. What leaves the Mac doesn't.
@@ -232,6 +232,13 @@ final class AlertPolicyTests: XCTestCase {
         for part in ["backup.example.com", "192.0.2.10", "alex", "http"] {
             XCTAssertFalse(phone.text.contains(part) || phone.title.contains(part), part)
         }
+        // For a server that isn't reached the Mac says why, and the phone the same as for any other failure of restic's.
+        clock.addTimeInterval(60)
+        let gone = madeUpResult(set: "music", outcome: .failed, ended: clock, message: "Fatal: unable to open config file: Head \"http://alex:***@backup.example.com:8000/config\": "
+                                + "dial tcp 192.0.2.10:8000: connect: connection refused", exitCode: 1)
+        XCTAssertEqual(AlertPolicy.record(result: gone, title: "Music", store: home.store, now: clock, zone: utc, locale: british, forThePhone: true)?.text,
+                       "The repository can’t be reached: connection refused.")
+        XCTAssertEqual(alerts().unsent.last?.text, phone.text)
         // Every other failure's text is fixed words and a count, the same for both.
         clock.addTimeInterval(60)
         let unreadable = madeUpResult(set: "containers", outcome: .unreadable, ended: clock, unreadable: 2)

@@ -62,6 +62,8 @@ public enum SettingsReader {
 
     /// The app's own keys. In the preferences AppKit keeps keys of its own beside them.
     static let keys = ["version", "restic", "repository", "sets", "pauseChoicesDays", "pauseScript", "openAtLogin", "applesOwnFolders", "pushover"]
+    /// What is wrong where nothing was ever saved.
+    static let noSettings = "no settings found: run the installer"
     /// Keys of versions before 0.7.0. Nothing reads them, and `settings write` removes them.
     static let retiredKeys = ["healthchecks", "grafana"]
 
@@ -78,7 +80,7 @@ public enum SettingsReader {
     /// The saved settings.
     public static func read(locations: Locations) -> SettingsResult {
         let saved = locations.preferences.read(keys)
-        guard !saved.isEmpty else { return .wrong(["no settings found: run the installer"]) }
+        guard !saved.isEmpty else { return .wrong([noSettings]) }
         return check(saved, locations: locations, folders: .none)
     }
 

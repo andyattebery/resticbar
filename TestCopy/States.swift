@@ -29,12 +29,15 @@ struct MadeUpState {
         [normal],
         [
             problem("3 Unreadable Files", "failure-home") {
-                $0.failed(.unreadable, unreadable: ["Documents/letter.txt", "Documents/Taxes/2025/letter.txt", "Projects/notes/plan.md"], code: 3)
+                $0.writeTheList()
+                $0.failed(.unreadable, unreadable: ["Documents/budget.xlsx", "Documents/Budget 2025/budget.xlsx", "Projects/notes/plan.md"], code: 3)
             },
+            problem("600 Unreadable Files", "failure-home") { $0.writeTheList(); $0.failedOnMany() },
             problem("Repository Locked", "failure-home", backupEnds: .locked) { $0.flag("locked"); $0.failed(.locked, code: 11) },
             problem("Repository Unreachable", "failure-home", backupEnds: .failed) {
                 $0.flag("gone")
-                $0.failed(.failed, "Fatal: unable to open repository at rest:http://192.0.2.10:8000/: connect: host is down", code: 1)
+                // As restic has printed it, recorded in `Fixtures/backup-unreachable.stderr`.
+                $0.failed(.failed, "Fatal: unable to open config file: Head \"http://192.0.2.10:8000/config\": dial tcp 192.0.2.10:8000: connect: connection refused\nrest:http://192.0.2.10:8000/", code: 1)
             },
             problem("Incorrect Repository Password", "failure-home", backupEnds: .wrongPassword) {
                 $0.remember()
@@ -43,7 +46,12 @@ struct MadeUpState {
             },
             problem("Keychain Locked", "failure-home", backupEnds: .keychainRefused) {
                 $0.keychain.isLocked = true
-                $0.failed(.keychainRefused, SecretsMissing(secret: .repository, why: .locked).message)
+                $0.failed(.keychainRefused, refusal: SecretsMissing(secret: .repository, why: .locked))
+            },
+            problem("Password Not in Keychain", "failure-home", backupEnds: .keychainRefused) {
+                $0.remember()
+                $0.keychain.values[.password] = nil
+                $0.failed(.keychainRefused, refusal: SecretsMissing(secret: .password, why: .missing))
             },
             problem("No Full Disk Access", "failure-home", backupEnds: .noFullDiskAccess) { $0.letFoldersBeRead(false); $0.failed(.noFullDiskAccess) },
             problem("Folder Missing", "failure-home") { $0.failed(.noFiles, ProblemText.missingFolder("~/Projects")) },
@@ -52,13 +60,14 @@ struct MadeUpState {
             problem("Backup Overdue", "overdue-home") { $0.beOverdue() },
             problem("Not Scheduled", "not-scheduled-home") { _ = $0.launchd.bootout(label: Locations.label(forSet: "home")) },
             problem("Background App Activity Turned Off", "switched-off") { $0.backgroundItems.switchedOff = [$0.locations.jobFile(forSet: "home").lastPathComponent] },
-            problem("Settings Error", "settings") { $0.remember(); $0.preferences.values["restic"] = "/opt/homebrew/bin/no-such-restic" },
+            problem("Settings Error", "settings") { $0.changeSettingsFromOutside() },
+            problem("restic Missing", "settings") { $0.remember(); $0.preferences.values["restic"] = "/opt/homebrew/bin/no-such-restic" },
             problem("No Settings", "settings") { $0.neverHadResticBar() },
             problem("Pause Script Failed", MenuState.pauseScriptID) { $0.pauseEndedWithoutTheScript() },
             MadeUpState(title: "Notifications Turned Off", shows: { $0.problems.isEmpty && $0.notes == [MenuState.notificationsOffText] }) { $0.notificationsAreOn = false },
         ],
         [
-            MadeUpState(title: "Protected macOS Files Skipped", shows: { $0.problems.isEmpty && $0.applesOwnLines.map(\.id) == ["apples-own-home"] }, showsInSettings: ["Skipped", "2 protected macOS files"]) { $0.skippedProtectedFiles() },
+            MadeUpState(title: "Protected macOS Files Skipped", shows: { $0.problems.isEmpty && $0.applesOwnLines.map(\.set) == ["home"] }, showsInSettings: ["Skipped", "2 protected macOS files"]) { $0.skippedProtectedFiles() },
             MadeUpState(title: "Ping Failed", shows: { $0.problems.isEmpty && $0.failedPings.keys.sorted() == ["home"] },
                         showsInSettings: ["Ping URL", "Last ping failed: server returned 404"]) { $0.pingFailed() },
             MadeUpState(title: "Unfinished Restore", shows: { $0.problems.isEmpty && $0.restoreLine == .unfinished }) { $0.stoppedARestore() },
@@ -113,10 +122,48 @@ extension MadeUpMac {
     }
 
     /// The last backup of Home failed, and so did those of the three hours before it.
-    func failed(_ outcome: Outcome, _ message: String = "", unreadable: [String] = [], code: Int32? = nil) {
-        let one = result(outcome, message, unreadable: unreadable.map { .init(item: home + "/" + $0, message: "open \(home)/\($0): permission denied") }, code: code)
+    func failed(_ outcome: Outcome, _ message: String = "", unreadable: [String] = [], refusal: SecretsMissing? = nil, code: Int32? = nil) {
+        var one = result(outcome, refusal?.message ?? message, unreadable: unreadable.map { item($0, "permission denied") }, code: code)
+        one.keychain = refusal
+        fail(one)
+    }
+
+    /// An item of a record, and the file too: what a window lists can be looked at and excluded like on a real Mac.
+    private func item(_ path: String, _ why: String, _ kind: Int? = nil) -> LastResult.UnreadableItem {
+        let file = home + "/" + path
+        if !FileManager.default.fileExists(atPath: file) {
+            try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: file, contents: Data("A made-up file.\n".utf8))
+        }
+        return .init(item: file, message: "open \(file): \(why)", protectionClass: kind)
+    }
+
+    private func fail(_ one: LastResult) {
+        var one = one
+        // A run that couldn't read some files has stored a backup of the rest: the newest that the repository lists.
+        if one.outcome == .unreadable, let stored = store.read(RepositoryState.self, from: store.repositoryFile)?.sets["home"]?.time { one.started = stored.addingTimeInterval(-20) }
         try? store.write(one, to: store.lastFile(set: "home"))
-        try? store.write(AlertsState(sets: ["home": .init(since: Date().addingTimeInterval(-3 * 3600), reported: outcome == .unreadable ? .unreadable : .nothingStored, result: one)]), to: store.alertsFile)
+        try? store.write(AlertsState(sets: ["home": .init(since: Date().addingTimeInterval(-3 * 3600), reported: one.outcome == .unreadable ? .unreadable : .nothingStored, result: one)]), to: store.alertsFile)
+    }
+
+    /// The first 500 of them are in the record. Long paths, odd names and each kind of reason are among them.
+    func failedOnMany() {
+        let folders = ["Projects/exports", "Library/Application Support/Example/Logs", "Projects/exports/2026/Summer in the garden and at the lake/Selected", "Library/Application Support/Example/Caches",
+                       "Projects/exports/a/very/deep/tree/of/folders/that/goes/down/twelve/levels/and/then/a/few/more"]
+        let odd = ["star*.txt", "a [1].txt", "price in $.txt", "café ünï.txt", "back\\slash.txt", "ends in a space ", "Report v1.2 final", ".DS_Store",
+                   "a file with a very long name that goes on and on so that the table has to cut it in its middle and show the whole of it in a tooltip.txt"]
+        var items = odd.enumerated().map { item(folders[$0 % folders.count] + "/" + $1, "permission denied") }
+        items += [item("Library/Other/state.db", "operation not permitted", 1), item("Library/Other/keys", "operation not permitted", 6)]
+        items += (items.count..<LastResult.maxUnreadableItems).map { item(folders[$0 % folders.count] + "/store-\($0)." + ["sqlite", "log", "plist"][$0 % 3], $0 % 7 == 0 ? "input/output error" : "permission denied") }
+        var one = result(.unreadable, unreadable: items, code: 3)
+        one.unreadable.count = 600
+        fail(one)
+    }
+
+    /// With the `defaults` command, or by an installer of another version.
+    func changeSettingsFromOutside() {
+        remember()
+        preferences.values["repository"] = ["host": "example-mac", "hots": "example-mac", "lockWaitMinutes": -1] as [String: Any]
     }
 
     func beOverdue() {
@@ -149,8 +196,7 @@ extension MadeUpMac {
     }
 
     func skippedProtectedFiles() {
-        func item(_ path: String, _ kind: Int) -> LastResult.UnreadableItem { .init(item: home + "/Library/" + path, message: "open \(home)/Library/\(path): operation not permitted", protectionClass: kind) }
-        let own = [item("com.apple.example/state.db", 1), item("Group Containers/group.com.apple.example/keys.db", 6)]
+        let own = [item("Library/com.apple.example/state.db", "operation not permitted", 1), item("Library/Group Containers/group.com.apple.example/keys", "operation not permitted", 6)]
         try? store.write(result(.ok, own: own, code: 3), to: store.lastFile(set: "home"))
     }
 

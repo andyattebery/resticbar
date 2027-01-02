@@ -25,8 +25,8 @@ struct SettingsWindow: View {
             switch model.state {
             case nil:
                 ProgressView().controlSize(.small).padding(40)
-            case .wrong(let problems):
-                WrongSettings(problems: problems).navigationTitle("Settings")
+            case .wrong(let wrong):
+                WrongSettingsForm(wrong: wrong).navigationTitle("Settings")
             case .right(let values):
                 TabView(selection: $pane) {
                     Tab("General", systemImage: Symbols.general, value: SettingsPane.general) {
@@ -55,21 +55,22 @@ struct SettingsWindow: View {
     }
 }
 
-/// With wrong settings there is nothing to change here: what is wrong, in the words of the window "Details".
-private struct WrongSettings: View {
-    let problems: [String]
+/// With wrong settings there is nothing to change here: what is wrong, and below it how that is put right.
+struct WrongSettingsForm: View {
+    let wrong: WrongSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label { Text(MenuState.settingsText) } icon: { Image(systemName: Symbols.warning).foregroundStyle(.orange) }
-                .font(.headline)
-            Text("Backups are stopped until these errors are fixed. Run the installer again.")
-            ForEach(problems, id: \.self) { Text($0).foregroundStyle(.secondary) }
+        Form {
+            Section {
+                Label { Text(wrong.title) } icon: { Image(systemName: Symbols.warning).foregroundStyle(.orange) }
+                if let restic = wrong.restic { LabeledContent("Path to restic") { Text(restic) } }
+                ForEach(Array(wrong.rows.enumerated()), id: \.offset) { Text($0.element) }
+            } footer: {
+                if let advice = wrong.advice { Text(advice).frame(maxWidth: .infinity, alignment: .leading) }
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .paneForm()
         .textSelection(.enabled)
-        .padding()
     }
 }
 

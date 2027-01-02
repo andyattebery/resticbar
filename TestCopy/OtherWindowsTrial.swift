@@ -6,11 +6,10 @@ import AppKit
 extension Trial {
     func otherWindows() async {
         await theWindowBackups()
-        await theWindowDetails()
         await theWindowPause()
     }
 
-    private func open(_ name: String, _ click: () -> Void) async -> NSWindow? {
+    func open(_ name: String, _ click: () -> Void) async -> NSWindow? {
         func window() -> NSWindow? { NSApp.windows.first { $0.identifier?.rawValue == name && $0.isVisible } }
         click()
         guard await until(10, "the window \(name)", { window() != nil }) else { return nil }
@@ -19,16 +18,18 @@ extension Trial {
         return window()
     }
 
-    private func close(_ window: NSWindow?) async {
+    func close(_ window: NSWindow?) async {
         window?.performClose(nil)
         await until(10, "the end of a window") { window?.isVisible != true }
         await pause(0.3)
     }
 
+    /// The names of what is in its toolbar.
+    func toolbar(_ window: NSWindow?) -> [String] { window?.toolbar?.items.map(\.label).filter { !$0.isEmpty } ?? [] }
+
     private func theWindowBackups() async {
         let model = status.backups
         func click() { choose("Browse Backups", in: iconMenu) }
-        func toolbar(_ window: NSWindow?) -> [String] { window?.toolbar?.items.map(\.label).filter { !$0.isEmpty } ?? [] }
 
         var window = await open("backups", click)
         // SwiftUI hands the window its title a moment after the rows are there.
@@ -65,24 +66,6 @@ extension Trial {
         await pause(0.5)
         check(toolbar(window) == first, "and back at the folders: \(toolbar(window))")
         await close(window)
-        await begin(.normal)
-    }
-
-    private func theWindowDetails() async {
-        for title in ["Repository Locked", "3 Unreadable Files", "Backup Overdue", "Settings Error"] {
-            await begin(state(title))
-            guard let problem = status.menu.problems.first else { check(false, "no problem in \(title)"); continue }
-            let window = await open("details") { choose(problem.text + "…", in: iconMenu) }
-            check(window?.title == status.menu.windowTitle(for: problem.id, read: true) && status.detailID == problem.id, "Details of \(title): “\(window?.title ?? "no title")”, \(Int(window?.frame.width ?? 0)) × \(Int(window?.frame.height ?? 0))")
-            if title == "Backup Overdue" {
-                // It is over while the window is open: the title stays, and the text says so.
-                let before = window?.title
-                await begin(.normal)
-                await pause(0.5)
-                check(window?.title == before, "a problem that is over leaves the title “\(window?.title ?? "no title")”")
-            }
-            await close(window)
-        }
         await begin(.normal)
     }
 

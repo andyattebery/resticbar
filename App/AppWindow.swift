@@ -1,10 +1,12 @@
 import AppKit
+import ResticBarCore
 import SwiftUI
 
 /// The app's windows, by the identifiers of their scenes.
 enum AppWindow: String {
     case backups
-    case details
+    /// The files that a backup couldn't read.
+    case files
     case pause
 
     /// Opens the window in front of other apps' windows, with the app in the Dock.
@@ -17,11 +19,15 @@ enum AppWindow: String {
     /// The icon's menu asked for the settings window, and it is there now.
     static let settingsAsked = Notification.Name("settingsWindowAsked")
 
-    /// The settings window is a scene of its own kind. With a set it opens at that set.
-    static func openSettings(with openSettings: OpenSettingsAction, model: SettingsModel, set: String? = nil) {
-        if let set {
+    /// The settings window is a scene of its own kind.
+    static func openSettings(with openSettings: OpenSettingsAction, model: SettingsModel, at place: MenuState.Place = .lastPane) {
+        func show(_ pane: SettingsPane) { UserDefaults.standard.set(pane.rawValue, forKey: SettingsPane.key) }
+        switch place {
+        case .lastPane: break
+        case .general: show(.general)
+        case .backup(let set):
             model.selected = set
-            UserDefaults.standard.set(SettingsPane.backups.rawValue, forKey: SettingsPane.key)
+            show(.backups)
         }
         DockPresence.shared.show()
         openSettings()

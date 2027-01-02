@@ -90,6 +90,9 @@ public enum ResticOutput {
                 totalBytesProcessed: int(json["total_bytes_processed"]),
                 totalDuration: double(json["total_duration"])))
         case "error":
+            // From restic's estimate of the size, which goes through the folders on its own. What is missing in the backup comes from the
+            // backup itself, and a folder that can't be listed would count twice.
+            if json["during"] as? String == "scan" { return .passedOver }
             let message: String
             if let error = json["error"] as? [String: Any] {
                 message = error["message"] as? String ?? ""

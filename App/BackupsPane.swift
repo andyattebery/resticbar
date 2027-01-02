@@ -6,18 +6,17 @@ struct BackupsPane: View {
     @ObservedObject var status: StatusModel
     @ObservedObject var model: SettingsModel
     let values: SettingsValues
-    @Environment(\.openWindow) private var openWindow
     @State private var sheet: SetSheet?
     @State private var removes = false
 
     /// A sheet with the name of the set it is about. It stays with that set, whatever is selected behind it meanwhile.
     private enum SetSheet: Hashable, Identifiable {
-        case folders(String), schedule(String), leftOut(String), new
+        case folders(String), schedule(String), leftOut(String), skipped(String), new
         var id: SetSheet { self }
 
         var set: String? {
             switch self {
-            case .folders(let set), .schedule(let set), .leftOut(let set): return set
+            case .folders(let set), .schedule(let set), .leftOut(let set), .skipped(let set): return set
             case .new: return nil
             }
         }
@@ -52,6 +51,7 @@ struct BackupsPane: View {
             case (.folders, let set?): FoldersSheet(model: model, set: set)
             case (.schedule, let set?): ScheduleSheet(model: model, set: set)
             case (.leftOut, let set?): LeftOutSheet(model: model, set: set, values: values)
+            case (.skipped, let set?): SkippedSheet(now: skipped(in: set.name))
             default: EmptyView()
             }
         }
@@ -64,6 +64,8 @@ struct BackupsPane: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text(removalText($0)) }
     }
+
+    private func skipped(in set: String) -> MenuState.FilesLine? { status.menu.applesOwnLines.first { $0.set == set } }
 
     private func removalText(_ set: SavedSettings.BackupSet) -> String {
         let folders = set.paths.map { $0 == Surroundings.locations.home.path ? "your home folder" : folderName($0) }.formatted(.list(type: .and))
@@ -93,7 +95,8 @@ struct BackupsPane: View {
                     Text(ScheduleChoice(set.schedule).words(locale: .autoupdatingCurrent))
                     ChangeButton(what: "Change the schedule of \(set.title)") { sheet = .schedule(set.name) }.disabled(isBusy)
                 }
-                if status.menu.problems.contains(where: { $0.setToSchedule == set.name }) {
+                // Where a click on that line of the menu leads.
+                if status.menu.problems.contains(where: { $0.click == .settings(.backup(set.name)) }) {
                     LabeledContent {
                         if model.saving.contains(.schedule(set.name)) { ProgressView().controlSize(.small).accessibilityLabel("Loading") }
                         Button("Try Again") { model.change(.schedule(set: set.name, entries: set.schedule), at: .schedule(set.name)) }
@@ -124,13 +127,10 @@ struct BackupsPane: View {
                 }
                 .help("Ping this URL after each successful backup")
                 // What its last run couldn't read and nobody can change: only said here, and only when there is any.
-                if let files = status.menu.applesOwnLines.first(where: { $0.set == set.name }) {
+                if let files = skipped(in: set.name) {
                     SettingRow("Skipped") {
                         Text(files.text)
-                        ChangeButton(title: "Details…", what: "Show the files skipped in \(set.title)") {
-                            status.detailID = files.id
-                            AppWindow.details.open(with: openWindow)
-                        }
+                        ChangeButton(title: "Details…", what: "Show the files skipped in \(set.title)") { sheet = .skipped(set.name) }
                     }
                 }
                 if let why = model.refused[.removed(set.name)] { Problem(text: "\(set.title) couldn’t be removed. \(why)") }

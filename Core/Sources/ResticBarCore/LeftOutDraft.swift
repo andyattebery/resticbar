@@ -13,6 +13,8 @@ public struct LeftOutDraft: Equatable {
     }
 
     public private(set) var rows: [Row]
+    /// The rows of the entries that it was started with, for the sheet to select.
+    public let added: Set<Int>
     /// The set's lists: first those of all sets, and the one of this set alone at the end, also when there is nothing in it yet.
     public let lists: [SettingsValues.List]
     private let set: Settings.BackupSet
@@ -20,8 +22,9 @@ public struct LeftOutDraft: Equatable {
     private let home: String
     private var nextID: Int
 
-    /// `ownList` is the file for a list of this set alone, for a set that has none.
-    public init(set: String, values: SettingsValues, home: String, ownList: String) {
+    /// `ownList` is the file for a list of this set alone, for a set that has none. `adding` are new entries for that list, in restic's
+    /// form, as the window with the files that couldn't be read hands them over.
+    public init(set: String, values: SettingsValues, home: String, ownList: String, adding: [String] = []) {
         self.home = home
         settings = values.settings
         self.set = values.settings.set(named: set) ?? Settings.BackupSet(name: set, title: set, paths: [], excludeFiles: [], skipCloudOnlyFiles: false, schedule: [])
@@ -33,7 +36,20 @@ public struct LeftOutDraft: Equatable {
         for list in lists {
             for line in list.entries { rows.append(Row(id: rows.count, list: list.file, text: LeftOut.shown(line, home: home), line: line)) }
         }
+        var added: Set<Int> = []
+        if let own = lists.last {
+            for line in adding {
+                // One that is there already isn't put in twice.
+                if let known = rows.first(where: { $0.list == own.file && ($0.line ?? LeftOut.line(typed: $0.text, home: home)).isSame(line) }) {
+                    added.insert(known.id)
+                } else {
+                    added.insert(rows.count)
+                    rows.append(Row(id: rows.count, list: own.file, text: LeftOut.shown(line, home: home), line: nil))
+                }
+            }
+        }
         self.rows = rows
+        self.added = added
         nextID = rows.count
     }
 

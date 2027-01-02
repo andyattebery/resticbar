@@ -7,13 +7,19 @@ final class Notifier {
         var identifier: String
         var set: String?
         var overdue: Bool
-        var detail: String?
+        var problem: String?
     }
+
+    /// The one that the app made: the trial clicks what it would have shown.
+    private(set) static weak var made: Notifier?
 
     var onClick: ((Click) -> Void)?
     var allowed: Bool? { MadeUpMac.shared.notificationsAreOn }
 
-    func start(onAnswer: @escaping () -> Void) { DispatchQueue.main.async(execute: onAnswer) }
+    func start(onAnswer: @escaping () -> Void) {
+        Notifier.made = self
+        DispatchQueue.main.async(execute: onAnswer)
+    }
     func readPermission(onChange: @escaping () -> Void) {}
     func showNew(store: StateStore) {}
     func showOverdue(set: String, title: String, text: String) { Run.note("notification: \(title): \(text)") }

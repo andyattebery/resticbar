@@ -9,49 +9,57 @@ public struct MenuState: Equatable {
         case paused
     }
 
-    /// The whole of a line of the menu, for the window "Details".
-    public struct Detail: Equatable {
-        /// A page of System Settings that the window has a button for.
-        public enum Page: String, Equatable, CaseIterable {
-            case backgroundActivity
-            case fullDiskAccess
-            case notifications
-        }
-
-        /// What is the matter, in a sentence of its own: what it is about is the window's title (`windowTitle`).
-        public var title: String
-        /// Whether this is a problem, and not only something to know.
-        public var isProblem: Bool
-        /// Since when a set's failure is on.
-        public var since: Date?
-        /// When the last run that failed ended.
-        public var lastTried: Date?
-        /// The explanation. Empty where the rows say it all.
-        public var text: String
-        /// What is wrong with the settings, one entry for each mistake.
-        public var list: [String]
-        public var unreadable: [LastResult.UnreadableItem]
-        /// How many more items couldn't be read than the record keeps.
-        public var more: Int
-        public var button: Page?
-
-        /// Whether it has rows to show, beside its text.
-        public var hasRows: Bool { !list.isEmpty || !unreadable.isEmpty }
+    /// A page of System Settings.
+    public enum Page: String, Equatable, CaseIterable {
+        case backgroundActivity
+        case fullDiskAccess
+        case notifications
     }
 
-    /// What the window "Details" shows for the line it was opened with, as things are now.
-    public enum Details: Equatable {
-        /// Nothing has been read yet.
-        case reading
-        case detail(Detail)
-        /// What it was opened with is gone. With the set's line, when it was about one.
-        case gone(text: String, set: SetLine?)
+    /// Where the settings window opens.
+    public enum Place: Equatable {
+        /// The pane that was shown last. With wrong settings there are no panes.
+        case lastPane
+        case general
+        /// The pane "Backups", at this set.
+        case backup(String)
+    }
 
-        /// Whether what the window was opened with is over, and not only gone.
-        public var isOver: Bool {
-            if case .gone(MenuState.overText, _) = self { return true }
-            return false
+    /// What an alert's first button does.
+    public enum Step: Equatable {
+        /// The same as the menu's item: it starts every set.
+        case backUpNow
+        case settings(Place)
+        case systemSettings(Page)
+
+        public var title: String {
+            switch self {
+            case .backUpNow: return "Back Up Now"
+            case .settings: return "Open Settings…"
+            case .systemSettings: return "Open System Settings…"
+            }
         }
+    }
+
+    /// A message, as macOS's own alert has it.
+    public struct Alert: Equatable {
+        /// What happened, in a sentence.
+        public var title: String
+        /// Why, in another one, or restic's own words.
+        public var text: String
+        /// What can be done about it, beside "Cancel". nil: nothing at the moment, and the alert has "OK" alone.
+        public var step: Step?
+    }
+
+    /// What a click opens, on a line of the menu or on a notification.
+    public enum Click: Equatable {
+        case alert(Alert)
+        /// The window with the files that the set's latest backup couldn't read.
+        case files(set: String)
+        case settings(Place)
+        case systemSettings(Page)
+        /// The window "Backups".
+        case backups
     }
 
     public struct Problem: Equatable, Identifiable {
@@ -72,12 +80,9 @@ public struct MenuState: Equatable {
         public var id: String
         public var kind: Kind
         public var text: String
-        public var detail: Detail
+        public var click: Click
         /// The sets it is about, by name.
         public var sets: [String] = []
-
-        /// The set whose schedule can be loaded anew in the settings window. A click on the line opens it there.
-        public var setToSchedule: String? { [.notScheduled, .scheduleNotLoaded].contains(kind) ? sets.first : nil }
     }
 
     public struct SetLine: Equatable, Identifiable {
@@ -102,14 +107,15 @@ public struct MenuState: Equatable {
         case none
     }
 
-    /// A set's files of Apple's own that macOS kept closed in its last run: a row of the settings window, with the whole of
-    /// it for the window "Details". Never a problem, and not in the menu.
-    public struct FilesLine: Equatable, Identifiable {
-        public var id: String
+    /// A set's files of Apple's own that macOS kept closed in its last run: a row of the settings window, and a sheet with them. Never a
+    /// problem, and not in the menu.
+    public struct FilesLine: Equatable {
         /// The set's name.
         public var set: String
         public var text: String
-        public var detail: Detail
+        /// The sheet's title.
+        public var title: String
+        public var files: LastResult.Unreadable
     }
 
     /// The menu's one line about a restore. A click on it opens the window with the backups.
@@ -154,10 +160,8 @@ public struct MenuState: Equatable {
     public var isBusy = false
     /// A restore that runs, else one that didn't finish, else the last one's end while nobody has seen it. It never changes the icon.
     public var restoreLine: RestoreLine?
-    /// What stands behind the plain line about notifications, when that is one of `notes`.
-    public var notificationsDetail: Detail?
-    /// What the window "Details" shows for a problem that is gone, by its identifier, where it isn't simply over.
-    var instead: [String: Details] = [:]
+    /// The alert for each set that is late, whether the menu says so already or not: for a click on a notification that said it.
+    var late: [String: Alert] = [:]
 
     /// What the menu bar item shows before it has read anything.
     public static let starting = MenuState(icon: .idle, headline: nil, setLines: [], problems: [],
@@ -166,13 +170,15 @@ public struct MenuState: Equatable {
 
     public static let settingsText = "Settings error"
     public static let switchedOffText = "Background App Activity is turned off"
-    static let tryAgainText = "Click Try Again next to the schedule in Settings."
     public static let unfinishedRestoreText = "Unfinished restore"
     public static let pauseScriptText = "Pause script failed"
     public static let phoneNote = "Pushover notification not sent yet"
     /// How long a message for the phone can wait before the menu says so.
     static let phonePatience: TimeInterval = 86400
+    /// As `notes` and the log have it. The menu's item says what a click does.
     public static let notificationsOffText = "Notifications are turned off"
+    public static let notificationsTitle = "Turn On Notifications…"
+    static let noBackupYet = "no backup yet"
 
     /// How much of macOS's own words a line of the menu has room for: a long line makes the whole menu wide.
     static let maxErrorLength = 80
@@ -212,17 +218,7 @@ public struct MenuState: Equatable {
 
         var setLines: [SetLine] = []
         for set in sets {
-            let lastBackup: String
-            let listed = inputs.repository?.sets[set.name]?.time
-            let lastOk = inputs.lastResults[set.name]?.lastOk
-            // A good backup that the repository hasn't been asked about since.
-            if let lastOk, inputs.repository?.askFailed != nil, lastOk > (inputs.repository?.asked ?? .distantPast) {
-                lastBackup = TimeText.time(lastOk, now: now, calendar: calendar, locale: locale)
-            } else if let listed {
-                lastBackup = TimeText.time(listed, now: now, calendar: calendar, locale: locale)
-            } else {
-                lastBackup = "no backup yet"
-            }
+            let lastBackup = latestBackup(of: set.name, inputs).map { TimeText.time($0, now: now, calendar: calendar, locale: locale) } ?? noBackupYet
             var text = "\(set.title): \(lastBackup)"
             if someoneRuns, runs.contains(where: { $0.set == set.name && $0.phase == .waiting }) {
                 text += " · waiting"
@@ -237,89 +233,65 @@ public struct MenuState: Equatable {
             : paused ? nil
             : .backUpNow(enabled: settingsRight && inputs.finishing.isEmpty && inputs.jobs.contains { $0.loaded })
 
-        func sentence(_ words: String) -> String { words.prefix(1).uppercased() + words.dropFirst() }
-        func overdueDetail(_ late: LateBackup) -> Detail {
-            // Just after a wake, or after the app was opened, it is late and not yet overdue.
-            Detail(title: late.overdue ? sentence(ProblemText.overdueLine) : "Backup due",
-                   text: ProblemText.overdueText(late, now: now, calendar: calendar, locale: locale)
-                       + (action == .backUpNow(enabled: true) ? " Choose Back Up Now to run it." : ""))
+        // A button that would start nothing isn't offered.
+        let startable = action == .backUpNow(enabled: true) ? Actions.startable(inputs) : []
+        func alert(_ title: String, _ text: String, _ step: Step, for set: String) -> Alert {
+            Alert(title: title, text: text, step: step == .backUpNow && !startable.contains(set) ? nil : step)
+        }
+        func overdueAlert(_ set: Settings.BackupSet, _ late: LateBackup) -> Alert {
+            alert(ProblemText.overdueAlertTitle(set.title), ProblemText.overdueReason(late, now: now, calendar: calendar, locale: locale), .backUpNow, for: set.name)
         }
 
         var problems: [Problem] = []
-        if case .wrong(let wrong) = inputs.settings {
-            problems.append(Problem(id: "settings", kind: .settings, text: settingsText,
-                                    detail: Detail(title: settingsText, text: "Backups are stopped until these errors are fixed.", list: wrong)))
+        if case .wrong = inputs.settings {
+            problems.append(Problem(id: "settings", kind: .settings, text: settingsText, click: .settings(.lastPane)))
         } else {
             let switchedOff = Set(inputs.jobs.filter { $0.background == .requiresApproval }.map { $0.set })
             if !switchedOff.isEmpty {
-                problems.append(Problem(id: "switched-off", kind: .switchedOff, text: switchedOffText, detail: Detail(
-                    title: switchedOffText,
-                    text: "Backups can’t run until every ResticBar and resticbar-helper item is turned on under Background App Activity "
-                        + "in System Settings.",
-                    button: .backgroundActivity), sets: sets.map { $0.name }.filter(switchedOff.contains)))
+                problems.append(Problem(id: "switched-off", kind: .switchedOff, text: switchedOffText, click: .alert(Alert(
+                    title: switchedOffText + ".", text: "To run backups, turn on every ResticBar and resticbar-helper item.",
+                    step: .systemSettings(.backgroundActivity))), sets: sets.map { $0.name }.filter(switchedOff.contains)))
             }
             for job in inputs.jobs where !switchedOff.contains(job.set) && !(job.loaded && job.fileExists) {
-                let text = "\(title(job.set)): not scheduled"
-                problems.append(Problem(id: "not-scheduled-\(job.set)", kind: .notScheduled, text: text, detail: Detail(
-                    title: text,
-                    text: "The launchd job isn’t loaded. "
-                        + MenuState.tryAgainText), sets: [job.set]))
+                problems.append(Problem(id: "not-scheduled-\(job.set)", kind: .notScheduled, text: "\(title(job.set)): not scheduled", click: .settings(.backup(job.set)),
+                                        sets: [job.set]))
             }
             for job in inputs.jobs where !switchedOff.contains(job.set) && job.loaded && job.fileExists && inputs.behind.contains(job.set) {
-                let line = "new schedule not applied"
-                problems.append(Problem(id: "schedule-\(job.set)", kind: .scheduleNotLoaded, text: "\(title(job.set)): \(line)", detail: Detail(
-                    title: sentence(line), text: "This backup still runs on its previous schedule. " + MenuState.tryAgainText), sets: [job.set]))
+                problems.append(Problem(id: "schedule-\(job.set)", kind: .scheduleNotLoaded, text: "\(title(job.set)): new schedule not applied",
+                                        click: .settings(.backup(job.set)), sets: [job.set]))
             }
             for set in sets {
-                guard let failure = inputs.alerts.sets[set.name], failure.result.outcome != .badSettings else { continue }
-                let line = ProblemText.line(for: failure.result)
-                let result = failure.result
-                problems.append(Problem(id: "failure-\(set.name)", kind: .failure, text: "\(set.title): \(line)", detail: Detail(
-                    title: sentence(line), since: failure.since, lastTried: result.ended,
-                    text: result.message.isEmpty || [.keychainRefused, .noFiles].contains(result.outcome) ? ProblemText.message(for: result) : result.message,
-                    unreadable: result.unreadable.items, more: max(0, result.unreadable.count - result.unreadable.items.count),
-                    button: result.outcome == .noFullDiskAccess ? .fullDiskAccess : nil), sets: [set.name]))
+                guard let result = inputs.alerts.sets[set.name]?.result, result.outcome != .badSettings else { continue }
+                problems.append(Problem(id: "failure-\(set.name)", kind: .failure, text: "\(set.title): \(ProblemText.line(for: result))",
+                                        click: result.outcome == .unreadable ? .files(set: set.name)
+                                            : .alert(alert(ProblemText.alertTitle(set.title), ProblemText.reason(for: result), step(for: result, of: set.name), for: set.name)),
+                                        sets: [set.name]))
             }
             for set in sets {
                 guard let late = inputs.late.first(where: { $0.set == set.name }), late.overdue else { continue }
                 problems.append(Problem(id: "overdue-\(set.name)", kind: .overdue, text: "\(set.title): \(ProblemText.overdueLine)",
-                                        detail: overdueDetail(late), sets: [set.name]))
+                                        click: .alert(overdueAlert(set, late)), sets: [set.name]))
             }
             if case .ok(let settings) = inputs.settings, settings.pauseScript != nil, let failed = inputs.pauseScript, failed.stands(pause: inputs.pause, now: now) {
-                problems.append(Problem(id: pauseScriptID, kind: .pauseScript, text: pauseScriptText, detail: Detail(
-                    title: pauseScriptText, since: nil, lastTried: failed.time, text: failed.failed ?? PauseScriptState.interruptedText)))
+                problems.append(Problem(id: pauseScriptID, kind: .pauseScript, text: pauseScriptText,
+                                        click: .alert(Alert(title: "The pause script failed.", text: failed.failed ?? PauseScriptState.interruptedText, step: .settings(.general)))))
             }
         }
 
         let failedPings = inputs.pings.compactMapValues { $0.failed.map { "Last ping failed: \($0)" } }
 
-        // What isn't in the menu any more and isn't over either.
-        var instead: [String: Details] = [:]
-        for (set, line) in zip(sets, setLines) {
-            let late = inputs.late.first { $0.set == set.name }
-            let phase = runs.first { $0.set == set.name }?.phase
-            let last = inputs.lastResults[set.name]?.outcome
-            instead["overdue-\(set.name)"] = phase == .running ? .gone(text: "A backup of \(set.title) is running now.", set: line)
-                : phase == .waiting ? .gone(text: "Waiting to back up \(set.title).", set: line)
-                : late != nil && paused ? .gone(text: "Backups are paused.", set: line)
-                : late.map { .detail(overdueDetail($0)) }
-                ?? (last == .cancelled ? .gone(text: "The last backup was canceled.", set: line) : nil)
-            // The record of wrong settings has taken the place of an earlier failure's, and only a good run ends either.
-            if inputs.alerts.sets[set.name]?.result.outcome == .badSettings {
-                instead["failure-\(set.name)"] = .gone(text: "The settings error is fixed. Waiting for the next backup.", set: line)
-            }
+        // It isn't said during a pause, and not of a set that is being backed up.
+        var late: [String: Alert] = [:]
+        for set in sets where !paused && !runs.contains(where: { $0.set == set.name }) {
+            late[set.name] = inputs.late.first { $0.set == set.name }.map { overdueAlert(set, $0) }
         }
-        // Switched on again, and launchd doesn't have the jobs yet.
-        if let unscheduled = problems.first(where: { $0.kind == .notScheduled }) { instead["switched-off"] = .detail(unscheduled.detail) }
 
         // The sets are the settings' own, so with wrong settings there is none.
         var applesOwnLines: [FilesLine] = []
         for set in sets {
             guard let result = inputs.lastResults[set.name], result.applesOwn.count > 0 else { continue }
-            let ended = TimeText.time(result.ended, now: now, calendar: calendar, locale: locale)
-            applesOwnLines.append(FilesLine(id: "apples-own-\(set.name)", set: set.name, text: ProblemText.applesOwnCount(result.applesOwn.count), detail: Detail(
-                title: ProblemText.applesOwnLine(count: result.applesOwn.count), isProblem: false, text: ProblemText.applesOwnDetail(ended: ended), unreadable: result.applesOwn.items,
-                more: max(0, result.applesOwn.count - result.applesOwn.items.count))))
+            applesOwnLines.append(FilesLine(set: set.name, text: ProblemText.applesOwnCount(result.applesOwn.count), title: ProblemText.applesOwnLine(count: result.applesOwn.count),
+                                            files: result.applesOwn))
         }
 
         // A set that no clock starts: said plainly, and never a problem. "<Title> isn't scheduled" is the problem
@@ -336,13 +308,32 @@ public struct MenuState: Equatable {
         } else if case .ok(let settings) = inputs.settings {
             pauseRow = .offer(settings.pauseChoicesDays)
         }
-        let notificationsDetail = !notes.contains(notificationsOffText) ? nil
-            : Detail(title: notificationsOffText, isProblem: false, text: "Failed and overdue backups show only in the menu bar.", button: .notifications)
         return MenuState(icon: icon, headline: headline, setLines: setLines, problems: problems, failedPings: failedPings,
                          applesOwnLines: applesOwnLines, notes: notes, action: action, pauseRow: pauseRow,
                          isBusy: !runs.isEmpty || !inputs.finishing.isEmpty,
-                         restoreLine: restoreLine(inputs),
-                         notificationsDetail: notificationsDetail, instead: instead)
+                         restoreLine: restoreLine(inputs), late: late)
+    }
+
+    /// When the set's latest backup was: the time of the one that the repository lists, or of a good one since that it hasn't been asked about.
+    static func latestBackup(of set: String, _ inputs: StatusInputs) -> Date? {
+        if let lastOk = inputs.lastResults[set]?.lastOk, inputs.repository?.askFailed != nil, lastOk > (inputs.repository?.asked ?? .distantPast) { return lastOk }
+        return inputs.repository?.sets[set]?.time
+    }
+
+    /// What can be done about a failure. A run that only has to be tried again is "Back Up Now".
+    private static func step(for result: LastResult, of set: String) -> Step {
+        switch result.outcome {
+        case .wrongPassword, .noRepository: return .settings(.general)
+        case .keychainRefused:
+            switch result.keychain?.why {
+            case .locked, .noAnswer: return .backUpNow
+            // A record from before 0.7.1 doesn't say which way it was. Mostly it is the password that has to be entered again.
+            case .missing, .refused, nil: return .settings(.general)
+            }
+        case .noFiles: return .settings(.backup(set))
+        case .noFullDiskAccess: return .systemSettings(.fullDiskAccess)
+        case .locked, .failed, .unreadable, .badSettings, .ok, .cancelled, .interrupted: return .backUpNow
+        }
     }
 
     /// Whether a message for the phone waits for more than the next start of a backup: Pushover refused one less than a day ago, as
@@ -362,60 +353,25 @@ public struct MenuState: Equatable {
         return inputs.restore.last.map { .last($0) }
     }
 
-    // MARK: - the window "Details"
+    // MARK: - a click on a notification
 
-    /// The identifier that the window goes by, beside the problems' own and those of Apple's files.
-    public static let notificationsID = "notifications"
     /// The problem that the notification about the pause script leads to.
     public static let pauseScriptID = "pause-script"
 
-    /// What the window shows for the line it was opened with. `read` is whether everything has been read once.
-    public func details(for id: String?, read: Bool) -> Details {
-        guard read else { return .reading }
-        // Wrong settings are the only problem there is, whatever the window was opened for.
-        if let settings = problems.first(where: { $0.kind == .settings }) { return .detail(settings.detail) }
-        guard let id else { return .gone(text: MenuState.nothingText, set: nil) }
-        if let problem = problems.first(where: { $0.id == id }) { return .detail(problem.detail) }
-        if id == MenuState.notificationsID, let notificationsDetail { return .detail(notificationsDetail) }
-        if let line = applesOwnLines.first(where: { $0.id == id }) { return .detail(line.detail) }
-
-        // It is gone. Apple's own files never were a problem.
-        if id.hasPrefix("apples-own-") { return .gone(text: MenuState.nothingText, set: nil) }
-        // Something else is wrong with the same set: "no longer a problem" would be false.
-        let set = setLines.first { MenuState.setIDs($0.id).contains(id) }
-        if let set, let other = problems.first(where: { $0.sets.contains(set.id) }) { return .detail(other.detail) }
-        return instead[id] ?? .gone(text: MenuState.overText, set: set)
+    /// What a click on a notification about a set opens, as things are now: wrong settings, else the set's failure, else its other
+    /// problems. `overdue`: it said that the set is overdue. The set can be that still though the menu doesn't say it, as just after
+    /// the app was opened by that very click. With none of these it is over, and the newest backup shows that.
+    public func click(set: String, overdue: Bool) -> Click {
+        if let settings = problems.first(where: { $0.kind == .settings }) { return settings.click }
+        let own = problems.filter { $0.sets.contains(set) }
+        if let problem = own.first(where: { $0.kind == .failure }) ?? own.first { return problem.click }
+        if overdue, let late = late[set] { return .alert(late) }
+        return .backups
     }
 
-    /// The window's title: what it is about. It goes by the identifier, so it stays when the matter itself is over.
-    public func windowTitle(for id: String?, read: Bool) -> String {
-        guard read else { return "ResticBar" }
-        if problems.contains(where: { $0.kind == .settings }) { return "Settings" }
-        guard let id else { return "ResticBar" }
-        switch id {
-        case "settings": return "Settings"
-        case "switched-off": return "Background App Activity"
-        case MenuState.pauseScriptID: return "Pause Script"
-        case MenuState.notificationsID: return "Notifications"
-        default: break
-        }
-        let set = setLines.first { MenuState.setIDs($0.id).contains(id) || id == "apples-own-\($0.id)" }
-        return set.map { "\($0.title) Backup" } ?? "Backup"
-    }
-
-    static let overText = "Resolved"
-    static let nothingText = "No details available"
-
-    /// The identifiers of the problems a set can have.
-    private static func setIDs(_ set: String) -> [String] {
-        ["failure-\(set)", "overdue-\(set)", "not-scheduled-\(set)", "schedule-\(set)"]
-    }
-
-    /// What a click on a notification about a set opens: its failure, else its overdue backup, else what the
-    /// notification was about, which is over by now.
-    public func detailID(set: String, overdue: Bool) -> String {
-        let ids = ["failure-\(set)", "overdue-\(set)"]
-        return ids.first { id in problems.contains { $0.id == id } } ?? ids[overdue ? 1 : 0]
+    /// The same for a notification that is about no set, by its problem's identifier.
+    public func click(problem id: String) -> Click {
+        (problems.first { $0.kind == .settings } ?? problems.first { $0.id == id })?.click ?? .backups
     }
 
     /// A length of a pause, as the menu offers it.
@@ -456,19 +412,5 @@ public struct MenuState: Equatable {
         case .none: break
         }
         return "menu: " + parts.joined(separator: " | ")
-    }
-}
-
-extension MenuState.Detail {
-    init(title: String, isProblem: Bool = true, text: String, list: [String] = [], unreadable: [LastResult.UnreadableItem] = [], more: Int = 0,
-         button: Page? = nil) {
-        self.init(title: title, isProblem: isProblem, since: nil, lastTried: nil, text: text, list: list, unreadable: unreadable, more: more,
-                  button: button)
-    }
-
-    init(title: String, since: Date?, lastTried: Date? = nil, text: String, unreadable: [LastResult.UnreadableItem] = [], more: Int = 0,
-         button: Page? = nil) {
-        self.init(title: title, isProblem: true, since: since, lastTried: lastTried, text: text, list: [], unreadable: unreadable, more: more,
-                  button: button)
     }
 }

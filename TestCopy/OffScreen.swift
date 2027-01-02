@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import Vision
 
@@ -15,6 +16,8 @@ enum OffScreen {
     /// By macOS's own list of windows, looked at every 10 ms: those of this process that were on a screen.
     private(set) static var seen: [String] = []
     private static var watch: Timer?
+    /// Whether the app asked to be in the Dock last.
+    fileprivate(set) static var isInTheDock = false
     private static let shift: CGFloat = 40_000
 
     /// False when a window can't be kept away. Then the trial doesn't go on.
@@ -32,7 +35,12 @@ enum OffScreen {
               exchange(NSApplication.self, #selector(getter: NSApplication.mainWindow), #selector(getter: NSApplication.offScreenMainWindow)),
               exchange(NSApplication.self, #selector(NSApplication.setActivationPolicy(_:)), #selector(NSApplication.offScreenPolicy(_:))),
               exchange(NSApplication.self, #selector(NSApplication.activate(ignoringOtherApps:)), #selector(NSApplication.offScreenActivate(_:))),
-              exchange(NSWorkspace.self, #selector(NSWorkspace.activateFileViewerSelecting(_:)), #selector(NSWorkspace.offScreenReveal(_:))) else { return false }
+              exchange(NSRunningApplication.self, #selector(NSRunningApplication.activate(from:options:)), #selector(NSRunningApplication.offScreenActivate(from:options:))),
+              exchange(NSWorkspace.self, #selector(NSWorkspace.activateFileViewerSelecting(_:)), #selector(NSWorkspace.offScreenReveal(_:))),
+              exchange(NSWorkspace.self, #selector(NSWorkspace.open(_:) as (NSWorkspace) -> (URL) -> Bool), #selector(NSWorkspace.offScreenOpen(_:))),
+              let list = class_getClassMethod(SMAppService.self, #selector(SMAppService.openSystemSettingsLoginItems)) else { return false }
+        let noted: @convention(block) (AnyObject) -> Void = { _ in Run.note("System Settings would open its list of background activity") }
+        method_setImplementation(list, imp_implementationWithBlock(noted))
         // Drawn as the window in front. Where macOS no longer has one of these, the pictures look as if another app were in front.
         for name in ["hasKeyAppearance", "hasMainAppearance", "_hasKeyAppearance", "_hasMainAppearance", "_hasActiveAppearance", "_hasActiveAppearanceIgnoringKeyFocus"] {
             let selector = NSSelectorFromString(name)
@@ -95,20 +103,41 @@ enum OffScreen {
 
     /// The window as a screen would show it, the sidebar's glass too. The function is no longer in the SDK's headers, so it is looked up by its name.
     static func picture(of window: NSWindow) -> NSBitmapImageRep? {
+        // An alert is drawn by a window of glass that macOS hangs on it, and is empty itself.
+        let window = window.childWindows?.first { String(describing: type(of: $0)).contains("GlassEffect") } ?? window
         typealias Function = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
         // This window alone, with its frame's shape and nothing around it.
         return unsafeBitCast(symbol, to: Function.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0).map { NSBitmapImageRep(cgImage: $0.takeRetainedValue()) }
     }
 
-    /// The texts that can be read in a window, from its picture: what a person sees, whatever the app's data say.
-    static func words(in window: NSWindow) -> [String] {
+    /// The texts that can be read in a window, from its picture: what a person sees, whatever the app's data say. The quick way mistakes
+    /// signs such as `~/` and `*`. The accurate one has macOS compile its model for every newly built copy, which took up to 146 s.
+    static func words(in window: NSWindow) -> [String] { read(window).map(\.string) }
+
+    private static func read(_ window: NSWindow) -> [VNRecognizedText] {
         guard let drawn = picture(of: window)?.cgImage else { return [] }
         let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
         request.recognitionLanguages = ["en-US"]
         request.usesLanguageCorrection = false
         try? VNImageRequestHandler(cgImage: drawn).perform([request])
-        return request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+        return request.results?.compactMap { $0.topCandidates(1).first } ?? []
+    }
+
+    /// Where in the window this can be read, for a click on it.
+    static func place(of text: String, in window: NSWindow) -> NSPoint? {
+        for one in read(window) {
+            guard let range = one.string.range(of: text), let box = try? one.boundingBox(for: range)?.boundingBox else { continue }
+            return NSPoint(x: box.midX * window.frame.width, y: box.midY * window.frame.height)
+        }
+        return nil
+    }
+
+    /// Whether one of these texts has this in it. Now and then the quick way reads a space into a word, and an apostrophe is a straight one.
+    static func finds(_ text: String, in words: [String]) -> Bool {
+        func joined(_ text: String) -> String { text.filter { !$0.isWhitespace }.replacingOccurrences(of: "’", with: "'") }
+        return words.contains { joined($0).contains(joined(text)) }
     }
 }
 
@@ -123,11 +152,27 @@ extension NSWindow {
 extension NSApplication {
     @objc var offScreenKeyWindow: NSWindow? { OffScreen.front?.attachedSheet ?? OffScreen.front }
     @objc var offScreenMainWindow: NSWindow? { OffScreen.front }
-    @objc func offScreenPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool { true }
+    @objc func offScreenPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
+        OffScreen.isInTheDock = policy == .regular
+        return true
+    }
     @objc func offScreenActivate(_ ignoringOtherApps: Bool) {}
+}
+
+extension NSRunningApplication {
+    /// No app on the Mac comes to the front by the trial.
+    @objc func offScreenActivate(from application: NSRunningApplication, options: NSApplication.ActivationOptions) -> Bool {
+        Run.note("the app before would come back to the front")
+        return true
+    }
 }
 
 extension NSWorkspace {
     /// The Finder isn't asked to show a restored folder.
     @objc func offScreenReveal(_ urls: [URL]) { Run.note("the Finder would show \(urls.map(\.lastPathComponent))") }
+    /// Nor System Settings, or the Finder, to open anything.
+    @objc func offScreenOpen(_ url: URL) -> Bool {
+        Run.note("macOS would open \(url.isFileURL ? url.lastPathComponent : url.absoluteString)")
+        return true
+    }
 }

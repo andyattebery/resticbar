@@ -95,6 +95,23 @@ final class LeftOutDraftTests: XCTestCase {
         XCTAssertEqual([removing.count, added.count], [1, 1])
     }
 
+    /// From the window with the files that couldn't be read: the new entries are in the set's own list, and nothing else is touched.
+    func testItCanStartWithNewEntries() {
+        let adding = ["/data/alex/Caches/a \\[1]", "/data/alex/Caches/*.sqlite"]
+        let draft = LeftOutDraft(set: "home", values: values(), home: home, ownList: "/lists/excluded-home", adding: adding)
+        XCTAssertEqual(draft.rows(in: draft.lists[1]).map { $0.text }, ["~/x", "~/Caches/a \\[1]", "~/Caches/*.sqlite"])
+        XCTAssertEqual(draft.rows.filter { draft.added.contains($0.id) }.map { $0.text }, ["~/Caches/a \\[1]", "~/Caches/*.sqlite"])
+        XCTAssertEqual(draft.changes, [.excluded(set: "home", list: own, removing: [], adding: adding)])
+        XCTAssertEqual(draft.problems, [:])
+        XCTAssertEqual(draft.takenOff, [])
+        // Containers has no list of its own yet, and gets one. Both share the other list.
+        let other = LeftOutDraft(set: "containers", values: values(), home: home, ownList: "/lists/excluded-containers", adding: ["/data/alex/Library/Containers/y"])
+        XCTAssertEqual(other.changes, [.excluded(set: "containers", list: "/lists/excluded-containers", removing: [], adding: ["/data/alex/Library/Containers/y"])])
+        XCTAssertEqual(self.draft().added, [])
+        // One that is in the list already changes nothing.
+        XCTAssertEqual(LeftOutDraft(set: "home", values: values(), home: home, ownList: "", adding: ["/data/alex/x"]).changes, [])
+    }
+
     func testEditingRemovingAndPuttingBack() {
         var draft = draft()
         draft.change(0, to: "~/A")

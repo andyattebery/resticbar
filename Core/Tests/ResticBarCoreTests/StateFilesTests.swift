@@ -89,6 +89,39 @@ final class StateFilesTests: XCTestCase {
         XCTAssertTrue(text.contains("\"protectionClass\" : 6"))
     }
 
+    /// Which way the keychain refused is in the record, and never what it holds.
+    func testWhyTheKeychainRefusedIsWrittenAndReadBack() throws {
+        let rows: [(SecretsMissing, String)] = [
+            (SecretsMissing(secret: .password, why: .missing), #"{"secret":"password","why":"missing"}"#),
+            (SecretsMissing(secret: .repository, why: .locked), #"{"secret":"repository","why":"locked"}"#),
+            (SecretsMissing(secret: .password, why: .noAnswer), #"{"secret":"password","why":"no-answer"}"#),
+            (SecretsMissing(secret: .password, why: .refused(-25293)), #"{"secret":"password","status":-25293,"why":"refused"}"#),
+        ]
+        for (refusal, json) in rows {
+            var result = madeUpResult(outcome: .keychainRefused, ended: time, message: "x")
+            result.keychain = refusal
+            try home.store.write(result, to: home.store.lastFile(set: "home"))
+            XCTAssertEqual(home.store.read(LastResult.self, from: home.store.lastFile(set: "home")), result)
+            let written = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: home.store.lastFile(set: "home"))) as? [String: Any])
+            XCTAssertEqual(String(decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(written["keychain"]), options: .sortedKeys), as: UTF8.self), json)
+        }
+        try home.store.write(madeUpResult(outcome: .locked, ended: time), to: home.store.lastFile(set: "home"))
+        XCTAssertFalse(try String(contentsOf: home.store.lastFile(set: "home"), encoding: .utf8).contains("keychain"))
+    }
+
+    /// A record from before, and one of a later version with a reason that this one doesn't know: the run is read, the reason isn't.
+    func testARecordWithoutWhyTheKeychainRefused() throws {
+        for keychain in ["", #", "keychain": {"secret": "password", "why": "on strike"}"#, #", "keychain": {"secret": "another", "why": "missing"}"#, #", "keychain": {"secret": "password", "why": "refused"}"#] {
+            let text = #"{"set": "home", "started": "2026-01-05T15:00:02Z", "ended": "2026-01-05T15:04:10Z", "outcome": "keychain-refused", "#
+                + #""message": "why", "unreadable": {"count": 0, "items": []}"# + keychain + "}"
+            try Data(text.utf8).write(to: home.store.lastFile(set: "home"))
+            let result = try XCTUnwrap(home.store.read(LastResult.self, from: home.store.lastFile(set: "home")), keychain)
+            XCTAssertEqual(result.outcome, .keychainRefused)
+            XCTAssertEqual(result.message, "why")
+            XCTAssertNil(result.keychain, keychain)
+        }
+    }
+
     /// A record from before these fields is read as it was: with none of Apple's own, and no class.
     func testARecordWithoutApplesOwnFilesReadsAsNone() throws {
         let old = #"{"set": "home", "started": "2026-01-05T15:00:02Z", "ended": "2026-01-05T15:04:10Z", "outcome": "unreadable", "#

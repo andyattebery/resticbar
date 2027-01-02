@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// What the tables of the window "Backups" have in common, which is what Finder's list has: the names in the text's own colour and
+/// What the app's tables of files have in common, which is what Finder's list has: the names in the text's own colour and
 /// everything beside them grey, grey headings but for the one that the list is sorted by, "Name" above the names, and no scroll bar below
 /// a list whose columns fit.
 enum FinderList {

@@ -2,7 +2,7 @@ import AppKit
 import ResticBarCore
 import ServiceManagement
 
-extension MenuState.Detail.Page {
+extension MenuState.Page {
     /// Opens the page in System Settings. Apple documents the first one; the other two are addresses that System
     /// Settings understands.
     func open() {

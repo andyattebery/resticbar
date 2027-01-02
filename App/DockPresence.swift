@@ -24,7 +24,8 @@ final class DockPresence {
     }
 
     private func look() {
-        let open = NSApp.windows.contains { $0.styleMask.contains(.titled) && ($0.isVisible || $0.isMiniaturized) }
+        // An alert has a title bar too, and comes without the Dock.
+        let open = NSApp.windows.contains { $0.styleMask.contains(.titled) && ($0.isVisible || $0.isMiniaturized) && $0 !== NSApp.modalWindow }
         if open {
             show()
         } else if NSApp.activationPolicy() != .accessory {

@@ -61,8 +61,41 @@ public struct SettingsValues: Equatable {
     public func lists(of set: String) -> [List] { lists.filter { $0.sets.contains(set) } }
 }
 
+/// What the settings window shows in the place of its panes while the settings are wrong. It can't save such settings itself, so they come
+/// from outside, or something that they name is gone.
+public struct WrongSettings: Equatable {
+    /// One entry for each mistake.
+    public let problems: [String]
+    /// The path to restic, when it is all that is wrong: nothing is there, or nothing that can be run.
+    public let restic: String?
+
+    public init(_ problems: [String], restic: String? = nil) {
+        self.problems = problems
+        self.restic = restic
+    }
+
+    private var areThereNone: Bool { problems == [SettingsReader.noSettings] }
+
+    public var title: String {
+        if areThereNone { return ProblemText.sentence(SettingsReader.noSettings) }
+        if restic != nil { return "Backups are stopped until restic is found." }
+        return "Backups are stopped until \(problems.count == 1 ? "this error is" : "these errors are") fixed."
+    }
+
+    /// What is wrong, where the title doesn't say all of it.
+    public var rows: [String] { areThereNone || restic != nil ? [] : problems }
+
+    /// How it is put right. The `defaults` command and not the file: Apple warns against editing that, and a program that runs already
+    /// goes on with the old values.
+    public var advice: String? {
+        if areThereNone { return nil }
+        if restic != nil { return "Install it with Homebrew: brew install restic" }
+        return "Correct \(problems.count == 1 ? "it" : "them") with the “defaults” command (\(Locations.bundleIdentifier)), or run the installer again."
+    }
+}
+
 public enum SettingsState: Equatable {
-    case wrong([String])
+    case wrong(WrongSettings)
     case right(SettingsValues)
 
     /// Whether the window takes this in the place of what it has. While it is closed it doesn't exchange its panes for what is wrong, or
@@ -101,12 +134,24 @@ public struct SettingsEditor {
 
     public func state() -> SettingsState {
         switch SettingsReader.read(locations: locations) {
-        case .wrong(let problems): return .wrong(problems)
+        case .wrong(let problems): return .wrong(WrongSettings(problems, restic: wrongRestic()))
         case .ok(let settings):
             let extra = locations.preferences.read(Extra.all)
             return .right(SettingsValues(settings: settings, lists: SettingsEditor.lists(of: settings),
                                          keysChangedHere: Set((extra[Extra.keysChangedHere] as? [String] ?? []).compactMap(Secret.init(rawValue:)))))
         }
+    }
+
+    /// The saved path to restic, when it is all that is wrong with the settings: nothing is there, or nothing that can be run.
+    public func wrongRestic() -> String? {
+        let saved = locations.preferences.read(SettingsReader.keys)
+        func isRight(_ settings: [String: Any]) -> Bool {
+            if case .ok = SettingsReader.check(settings, locations: locations, folders: .none) { return true }
+            return false
+        }
+        guard let path = saved["restic"] as? String, !path.isEmpty, !isRight(saved) else { return nil }
+        // Once more with a program of macOS's in its place.
+        return isRight(saved.merging(["restic": "/usr/bin/true"]) { $1 }) ? path : nil
     }
 
     /// Every list that a set uses, once, in the settings' order.
